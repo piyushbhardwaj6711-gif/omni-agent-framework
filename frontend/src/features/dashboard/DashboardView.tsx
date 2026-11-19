@@ -18,8 +18,13 @@ import Card from '../../shared/components/Card';
 import LoadingSpinner from '../../shared/components/LoadingSpinner';
 import { api } from '../../services/api';
 import type { DashboardData } from '../../services/types';
+import { useAuth } from '../auth/AuthProvider';
+import { CURRENT_USER, formatRole } from '../../shared/constants';
 
 export default function DashboardView() {
+  const { user, role } = useAuth();
+  const displayName = user?.name ?? CURRENT_USER.name;
+  const displayRole = user ? formatRole(role) : 'Senior Sales Consultant';
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -74,7 +79,7 @@ export default function DashboardView() {
             </h1>
           </div>
           <p className="text-xs text-ivory-muted mt-1 flex items-center gap-2">
-            <span>Broker: <strong className="text-ivory">Rahul Sharma</strong> (Senior Sales Consultant)</span>
+            <span>Signed in: <strong className="text-ivory">{displayName}</strong> ({displayRole})</span>
             <span className="text-ivory-faint">•</span>
             <span className="flex items-center gap-1 text-success-400 font-medium">
               <ShieldCheck className="w-3.5 h-3.5" /> Multi-Tenant Ready

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Zap, LayoutGrid } from 'lucide-react';
+import { Zap, LayoutGrid } from 'lucide-react';
 import Sidebar, { type View } from './shared/components/Sidebar';
 import TopBar from './shared/components/TopBar';
 import HomeView from './features/home/HomeView';
@@ -10,6 +10,8 @@ import LeadsView from './features/leads/LeadsView';
 import SettingsView from './features/settings/SettingsView';
 import ComingSoonView from './features/placeholder/ComingSoonView';
 import VisionView from './features/vision/VisionView';
+import AgentsView from './features/agents/AgentsView';
+import ConnectorsView from './features/connectors/ConnectorsView';
 
 export default function App() {
   const [activeView, setActiveView] = useState<View>('home');
@@ -94,12 +96,15 @@ export default function App() {
                 transition={{ duration: 0.18 }}
                 className={activeView === 'chat' ? 'h-full' : ''}
               >
-                {activeView === 'home' && <HomeView onAsk={askPondo} />}
+                {activeView === 'home' && (
+                  <HomeView onAsk={askPondo} onNavigate={navigate} />
+                )}
 
                 {activeView === 'chat' && (
                   <ChatView
                     key={chatKey}
                     initialPrompt={chatPrompt ?? undefined}
+                    onNavigate={navigate}
                   />
                 )}
 
@@ -107,14 +112,9 @@ export default function App() {
 
                 {activeView === 'leads' && <LeadsView />}
 
-                {activeView === 'agents' && (
-                  <ComingSoonView
-                    icon={Sparkles}
-                    title="AI Agents"
-                    description="Design your own business agents — assistants that understand your business, answer customers and take action on your behalf. This area unlocks once the agent-building backend is connected."
-                    onNavigate={navigate}
-                  />
-                )}
+                {activeView === 'agents' && <AgentsView />}
+
+                {activeView === 'connectors' && <ConnectorsView />}
 
                 {activeView === 'automations' && (
                   <ComingSoonView

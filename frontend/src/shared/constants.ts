@@ -1,13 +1,9 @@
 /**
- * Centralised identity + workspace constants.
+ * Demo identity fallbacks.
  *
- * NOTE: There is no authentication/session layer in the current build, so the
- * signed-in identity shown in the UI is defined here — the same demo identity
- * the app already displayed ("Kohinoor Realtors", Tenant #001).
- *
- * When a real auth/session backend exists, this file should be replaced by a
- * session-aware hook (e.g. useSession()) — the UI must consume real user data,
- * never hardcoded values.
+ * These values are only shown when authentication is disabled (demo mode).
+ * Once a user is signed in, every component reads the real session through
+ * `useAuth()` — never these constants.
  */
 
 export interface CurrentUser {
@@ -37,4 +33,31 @@ export const TENANT: Tenant = {
 /** First name used in the home greeting, e.g. "Hi Piyush," */
 export function getGreetingName(): string {
   return CURRENT_USER.name.split(' ')[0] ?? CURRENT_USER.name;
+}
+
+export function initialsFromName(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2);
+  if (parts.length === 0) return '?';
+  return parts.map((part) => part[0]?.toUpperCase() ?? '').join('');
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  manager: 'Manager',
+  employee: 'Employee',
+  viewer: 'Viewer',
+  broker: 'Broker',
+};
+
+export function formatRole(role: string | null | undefined): string {
+  if (!role) return CURRENT_USER.role;
+  return (
+    ROLE_LABELS[role] ??
+    role.charAt(0).toUpperCase() + role.slice(1).replace(/_/g, ' ')
+  );
 }

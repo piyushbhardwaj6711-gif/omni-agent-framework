@@ -1,19 +1,26 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowUp, ArrowRight, Paperclip, Sparkles } from 'lucide-react';
+import { ArrowUp, ArrowRight, Sparkles } from 'lucide-react';
 import PondoMark from '../../shared/components/PondoMark';
+import ComposerActions from '../../shared/components/ComposerActions';
+import type { View } from '../../shared/components/Sidebar';
 import { getGreetingName } from '../../shared/constants';
+import { useAuth } from '../auth/AuthProvider';
 
 interface HomeViewProps {
   /** Sends a prompt into the PONDO AI conversation (existing chat pipeline). */
   onAsk: (prompt: string) => void;
+  /** Navigates to builder surfaces from the composer action menu. */
+  onNavigate: (view: View) => void;
 }
 
 const SUGGESTED_PROMPT = 'Why did my bookings decrease last week?';
 
-export default function HomeView({ onAsk }: HomeViewProps) {
+export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
+  const { user } = useAuth();
   const [prompt, setPrompt] = useState('');
   const canSend = prompt.trim().length > 0;
+  const greetingName = user?.name.split(/\s+/)[0] ?? getGreetingName();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,7 +49,7 @@ export default function HomeView({ onAsk }: HomeViewProps) {
           <PondoMark size="xl" />
 
           <h2 className="mt-9 text-2xl sm:text-3xl font-semibold text-brand-400 tracking-tight">
-            Hi {getGreetingName()},
+            Hi {greetingName},
           </h2>
           <h1 className="mt-1 text-4xl sm:text-5xl lg:text-[3.4rem] font-bold text-ivory tracking-tight leading-[1.08]">
             What would you like to do today?
@@ -64,14 +71,7 @@ export default function HomeView({ onAsk }: HomeViewProps) {
             onSubmit={handleSubmit}
             className="flex-1 flex items-center gap-2 rounded-full bg-canvas-soft/90 backdrop-blur border border-bronze pl-3 pr-2 py-2 shadow-pill focus-within:border-brand-500/50 transition-colors"
           >
-            {/* Attachments are not supported by the backend yet — the control
-                stays visible but disabled rather than faking behaviour. */}
-            <span
-              title="Attachments coming soon"
-              className="p-2.5 rounded-full text-ivory-faint"
-            >
-              <Paperclip className="w-5 h-5" />
-            </span>
+            <ComposerActions onNavigate={onNavigate} />
             <input
               type="text"
               value={prompt}

@@ -1,14 +1,206 @@
-import { Route, ShieldCheck, Building2, Sparkles, UserCircle2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Building2,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  LogOut,
+  MonitorSmartphone,
+  Route,
+  ShieldCheck,
+  Sparkles,
+  UserCircle2,
+} from 'lucide-react';
 import Card from '../../shared/components/Card';
 import PondoMark from '../../shared/components/PondoMark';
-import { CURRENT_USER, TENANT } from '../../shared/constants';
+import { useAuth } from '../auth/AuthProvider';
+import TeamCard from './TeamCard';
+import {
+  changePassword,
+  listSessions,
+  revokeSession,
+  type AuthSessionInfo,
+} from '../../services/auth';
+import {
+  CURRENT_USER,
+  TENANT,
+  formatRole,
+  initialsFromName,
+} from '../../shared/constants';
 import type { View } from '../../shared/components/Sidebar';
 
 interface SettingsViewProps {
   onNavigate: (view: View) => void;
 }
 
+function asUtc(value: string): Date {
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
+  return new Date(hasZone ? value : `${value}Z`);
+}
+
+function formatTimestamp(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = asUtc(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+}
+
+function describeDevice(userAgent: string | null): string {
+  if (!userAgent) return 'Unknown device';
+  if (/Edg\//.test(userAgent)) return 'Microsoft Edge';
+  if (/OPR\//.test(userAgent)) return 'Opera';
+  if (/Chrome\//.test(userAgent)) return 'Chrome';
+  if (/Firefox\//.test(userAgent)) return 'Firefox';
+  if (/Safari\//.test(userAgent)) return 'Safari';
+  return 'Browser session';
+}
+
 export default function SettingsView({ onNavigate }: SettingsViewProps) {
+  const { user, workspace, role, isAuthenticated, logout, hasPermission } =
+    useAuth();
+
+  const displayName = user?.name ?? CURRENT_USER.name;
+  const displayRole = user ? formatRole(role) : CURRENT_USER.role;
+  const displayEmail = user?.email ?? 'Demo identity — authentication disabled';
+  const workspaceName = workspace?.name ?? TENANT.name;
+  const workspaceId = workspace?.id ?? TENANT.id;
+  const initials = user ? initialsFromName(user.name) : CURRENT_USER.initials;
+
+  // ---------------------------------------------------------------- password
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+
+  // ---------------------------------------------------------------- sessions
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const loadSessions = async () => {
+    setSessionsLoading(true);
+    setSessionsError(null);
+    try {
+      setSessions(await listSessions());
+    } catch (error) {
+      setSessionsError(
+        error instanceof Error ? error.message : 'Unable to load sessions.',
+      );
+    } finally {
+      setSessionsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!user) {
+      setSessions([]);
+      return;
+    }
+    let active = true;
+    setSessionsLoading(true);
+    setSessionsError(null);
+    listSessions()
+      .then((list) => {
+        if (active) setSessions(list);
+      })
+      .catch((error) => {
+        if (active) {
+          setSessionsError(
+            error instanceof Error ? error.message : 'Unable to load sessions.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setSessionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  const handlePasswordSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (passwordBusy) return;
+    setPasswordError(null);
+    setPasswordSuccess(null);
+
+    if (!currentPassword || !newPassword) {
+      setPasswordError('Enter your current and new password.');
+      return;
+    }
+    if (newPassword.length < 10) {
+      setPasswordError('New password must be at least 10 characters.');
+      return;
+    }
+    if (!/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      setPasswordError(
+        'New password must contain at least one letter and one number.',
+      );
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New passwords do not match.');
+      return;
+    }
+
+    setPasswordBusy(true);
+    try {
+      const result = await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordSuccess(
+        result.revoked_sessions > 0
+          ? `Password updated. ${result.revoked_sessions} other session${
+              result.revoked_sessions === 1 ? '' : 's'
+            } signed out.`
+          : 'Password updated.',
+      );
+      await loadSessions();
+    } catch (error) {
+      setPasswordError(
+        error instanceof Error ? error.message : 'Unable to update password.',
+      );
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
+  const handleRevoke = async (sessionId: string) => {
+    if (revokingId) return;
+    setRevokingId(sessionId);
+    setSessionsError(null);
+    try {
+      await revokeSession(sessionId);
+      await loadSessions();
+    } catch (error) {
+      setSessionsError(
+        error instanceof Error ? error.message : 'Unable to revoke session.',
+      );
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await logout();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   return (
     <div className="max-w-3xl space-y-6 pb-16">
       {/* Header */}
@@ -25,19 +217,49 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
           <UserCircle2 className="w-4 h-4 text-brand-400" />
           Account
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-start gap-4">
           <span className="w-14 h-14 rounded-full bg-peach-300 text-[#171411] flex items-center justify-center text-base font-bold shrink-0">
-            {CURRENT_USER.initials}
+            {initials}
           </span>
           <div className="min-w-0">
-            <div className="text-base font-semibold text-ivory">
-              {CURRENT_USER.name}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-base font-semibold text-ivory">
+                {displayName}
+              </span>
+              <span className="inline-flex rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+                {displayRole}
+              </span>
+              {user && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    user.email_verified
+                      ? 'bg-success-100 text-success-400'
+                      : 'bg-warning-100 text-warning-400'
+                  }`}
+                >
+                  {user.email_verified ? (
+                    <CheckCircle2 className="w-3 h-3" />
+                  ) : (
+                    <AlertCircle className="w-3 h-3" />
+                  )}
+                  {user.email_verified ? 'Verified' : 'Verification pending'}
+                </span>
+              )}
             </div>
-            <div className="text-sm text-ivory-muted">{CURRENT_USER.role}</div>
-            <p className="text-[11px] text-ivory-faint mt-1.5">
-              Profile and account management become editable once authentication
-              is connected.
-            </p>
+            <div className="text-sm text-ivory-muted mt-1 truncate">
+              {displayEmail}
+            </div>
+            {user && (
+              <p className="text-[11px] text-ivory-faint mt-1.5">
+                Member since {formatTimestamp(user.created_at)}
+              </p>
+            )}
+            {!user && (
+              <p className="text-[11px] text-ivory-faint mt-1.5">
+                This is the built-in demo identity. Sign-in is not enabled on
+                this installation.
+              </p>
+            )}
           </div>
         </div>
       </Card>
@@ -53,13 +275,13 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
             <dt className="text-[11px] uppercase tracking-wider text-ivory-faint font-semibold">
               Workspace
             </dt>
-            <dd className="text-sm text-ivory mt-1">{TENANT.name}</dd>
+            <dd className="text-sm text-ivory mt-1">{workspaceName}</dd>
           </div>
           <div>
             <dt className="text-[11px] uppercase tracking-wider text-ivory-faint font-semibold">
-              Tenant ID
+              Workspace ID
             </dt>
-            <dd className="text-sm text-ivory mt-1">#{TENANT.id}</dd>
+            <dd className="text-sm text-ivory mt-1 break-all">{workspaceId}</dd>
           </div>
           <div>
             <dt className="text-[11px] uppercase tracking-wider text-ivory-faint font-semibold">
@@ -67,15 +289,197 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
             </dt>
             <dd className="text-sm mt-1 flex items-center gap-1.5 text-success-400">
               <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
-              {TENANT.status}
+              {isAuthenticated ? 'Active' : 'Demo mode'}
             </dd>
           </div>
         </dl>
         <div className="mt-5 pt-4 border-t border-bronze-faint flex items-center gap-2 text-xs text-ivory-faint">
-          <ShieldCheck className="w-3.5 h-3.5 text-success-500" />
-          Multi-tenant isolation is enforced by the backend middleware.
+          <ShieldCheck className="w-3.5 h-3.5 text-success-500 shrink-0" />
+          {isAuthenticated
+            ? 'Workspace isolation is enforced by the server from your signed-in session. Client-supplied tenant IDs are ignored.'
+            : 'Demo mode uses a single seeded workspace. Enable authentication to enforce workspace isolation.'}
         </div>
       </Card>
+
+      {/* Security */}
+      {isAuthenticated ? (
+        <Card className="p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-5">
+            <ShieldCheck className="w-4 h-4 text-brand-400" />
+            Security
+          </div>
+
+          {/* Password */}
+          <div>
+            <div className="flex items-center gap-2 text-xs font-semibold text-ivory-muted uppercase tracking-wider">
+              <KeyRound className="w-3.5 h-3.5 text-ivory-faint" />
+              Change password
+            </div>
+
+            {passwordError && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3 py-2.5 text-xs text-danger-400"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{passwordError}</span>
+              </div>
+            )}
+            {passwordSuccess && (
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs text-success-400">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{passwordSuccess}</span>
+              </div>
+            )}
+
+            <form onSubmit={handlePasswordSubmit} className="mt-3 space-y-3">
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                placeholder="Current password"
+                aria-label="Current password"
+                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  placeholder="New password (10+ characters)"
+                  aria-label="New password"
+                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                />
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Confirm new password"
+                  aria-label="Confirm new password"
+                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={passwordBusy}
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-[#171411] hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {passwordBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                {passwordBusy ? 'Updating…' : 'Update password'}
+              </button>
+            </form>
+          </div>
+
+          {/* Sessions */}
+          <div className="mt-7 pt-6 border-t border-bronze-faint">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ivory-muted uppercase tracking-wider">
+                <MonitorSmartphone className="w-3.5 h-3.5 text-ivory-faint" />
+                Active sessions
+              </div>
+              <button
+                onClick={loadSessions}
+                disabled={sessionsLoading}
+                className="text-[11px] font-medium text-brand-400 hover:text-brand-300 disabled:opacity-50 transition-colors"
+              >
+                Refresh
+              </button>
+            </div>
+
+            {sessionsError && (
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3 py-2.5 text-xs text-danger-400">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{sessionsError}</span>
+              </div>
+            )}
+
+            {sessionsLoading ? (
+              <div className="flex items-center gap-2 py-5 text-xs text-ivory-faint">
+                <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
+                Loading sessions…
+              </div>
+            ) : sessions.length === 0 ? (
+              <p className="py-5 text-xs text-ivory-faint">
+                No active sessions recorded.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-bronze-faint">
+                {sessions.map((session) => (
+                  <li
+                    key={session.id}
+                    className="py-3.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm text-ivory">
+                          {describeDevice(session.user_agent)}
+                        </span>
+                        {session.current && (
+                          <span className="rounded-full bg-success-100 px-2 py-0.5 text-[10px] font-semibold text-success-400">
+                            This device
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-ivory-faint mt-1">
+                        Signed in {formatTimestamp(session.created_at)}
+                        {session.last_used_at
+                          ? ` · Last used ${formatTimestamp(session.last_used_at)}`
+                          : ''}
+                      </div>
+                      <div className="text-[11px] text-ivory-faint">
+                        Expires {formatTimestamp(session.expires_at)}
+                        {session.ip_address ? ` · ${session.ip_address}` : ''}
+                      </div>
+                    </div>
+                    {!session.current && (
+                      <button
+                        onClick={() => handleRevoke(session.id)}
+                        disabled={revokingId === session.id}
+                        className="shrink-0 rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] font-medium text-ivory-muted hover:text-danger-400 hover:border-danger-700/60 disabled:opacity-50 transition-colors"
+                      >
+                        {revokingId === session.id ? 'Revoking…' : 'Revoke'}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Sign out */}
+          <div className="mt-6 pt-5 border-t border-bronze-faint">
+            <button
+              onClick={handleSignOut}
+              disabled={signingOut}
+              className="inline-flex items-center gap-2 rounded-xl border border-bronze px-4 py-2.5 text-sm font-medium text-ivory-muted hover:text-danger-400 hover:border-danger-700/60 disabled:opacity-50 transition-colors"
+            >
+              {signingOut ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LogOut className="w-4 h-4" />
+              )}
+              {signingOut ? 'Signing out…' : 'Sign out of this device'}
+            </button>
+          </div>
+        </Card>
+      ) : (
+        <Card className="p-6">
+          <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-2">
+            <ShieldCheck className="w-4 h-4 text-brand-400" />
+            Security
+          </div>
+          <p className="text-sm text-ivory-muted leading-relaxed">
+            Password management and active-session controls appear here once
+            authentication is enabled for this installation.
+          </p>
+        </Card>
+      )}
+
+      {/* Team */}
+      {isAuthenticated && hasPermission('members:read') && <TeamCard />}
 
       {/* Product Roadmap */}
       <Card className="p-6">
@@ -84,8 +488,8 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
           Product Roadmap
         </div>
         <p className="text-sm text-ivory-muted leading-relaxed">
-          Explore the planned evolution of PONDO — from the current vertical
-          demo to the full multi-industry AI operating layer.
+          Explore the planned evolution of PONDO — from the current vertical demo
+          to the full multi-industry AI operating layer.
         </p>
         <button
           onClick={() => onNavigate('vision')}

@@ -1,16 +1,21 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send } from 'lucide-react';
+import ComposerActions from '../../shared/components/ComposerActions';
+import type { View } from '../../shared/components/Sidebar';
 
 interface ChatInputProps {
   onSend: (message: string) => void;
   disabled?: boolean;
   quickReplies?: string[];
+  /** Enables the composer action menu when the shell can navigate. */
+  onNavigate?: (view: View) => void;
 }
 
 export default function ChatInput({
   onSend,
   disabled = false,
   quickReplies = [],
+  onNavigate,
 }: ChatInputProps) {
   const [text, setText] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,6 +62,9 @@ export default function ChatInput({
 
       {/* Input area */}
       <div className="flex items-center gap-2 px-4 py-3">
+        {onNavigate && (
+          <ComposerActions onNavigate={onNavigate} disabled={disabled} />
+        )}
         <input
           ref={inputRef}
           type="text"

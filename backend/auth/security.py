@@ -275,3 +275,20 @@ class SlidingWindowLimiter:
 
 
 auth_rate_limiter = SlidingWindowLimiter()
+
+
+def record_email_issued(purpose: str, email: str) -> None:
+    """Start the server-side resend cooldown for an address/purpose pair.
+
+    Called after a verification or invitation email is accepted by SMTP, so a
+    user cannot request another message immediately even if the UI is bypassed.
+    Unknown addresses are recorded by the resend endpoint too, which keeps the
+    response indistinguishable from a known address.
+    """
+    if settings.resend_cooldown_seconds <= 0:
+        return
+    auth_rate_limiter.allow(
+        f"resend:cooldown:{purpose}:{email}",
+        1,
+        settings.resend_cooldown_seconds,
+    )

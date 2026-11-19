@@ -3,6 +3,7 @@ import {
   BarChart3,
   Users,
   Sparkles,
+  Plug,
   Zap,
   LayoutGrid,
   Settings,
@@ -10,7 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import PondoMark from './PondoMark';
-import { CURRENT_USER } from '../constants';
+import {
+  CURRENT_USER,
+  formatRole,
+  initialsFromName,
+} from '../constants';
+import { useAuth } from '../../features/auth/AuthProvider';
 
 export type View =
   | 'home'
@@ -18,6 +24,7 @@ export type View =
   | 'analytics'
   | 'leads'
   | 'agents'
+  | 'connectors'
   | 'automations'
   | 'templates'
   | 'settings'
@@ -40,6 +47,7 @@ const NAV_ITEMS: Array<{
   { view: 'analytics', label: 'Analytics', icon: BarChart3 },
   { view: 'leads', label: 'Leads', icon: Users },
   { view: 'agents', label: 'AI Agents', icon: Sparkles },
+  { view: 'connectors', label: 'Connectors', icon: Plug },
   { view: 'automations', label: 'Automations', icon: Zap },
   { view: 'templates', label: 'Templates', icon: LayoutGrid },
   { view: 'settings', label: 'Settings', icon: Settings },
@@ -51,6 +59,11 @@ export default function Sidebar({
   mobile = false,
   onClose,
 }: SidebarProps) {
+  const { user, role } = useAuth();
+  const displayName = user?.name ?? CURRENT_USER.name;
+  const displayRole = user ? formatRole(role) : CURRENT_USER.role;
+  const initials = user ? initialsFromName(user.name) : CURRENT_USER.initials;
+
   return (
     <div className="flex flex-col h-full bg-canvas-soft border-r border-bronze-faint w-[248px] shrink-0">
       {/* Brand */}
@@ -104,14 +117,14 @@ export default function Sidebar({
             className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-white/[0.04] transition-colors text-left"
           >
             <span className="w-9 h-9 rounded-full bg-peach-300 text-[#171411] flex items-center justify-center text-xs font-bold shrink-0">
-              {CURRENT_USER.initials}
+              {initials}
             </span>
             <span className="flex-1 min-w-0">
               <span className="block text-sm font-semibold text-ivory truncate">
-                {CURRENT_USER.name}
+                {displayName}
               </span>
               <span className="block text-xs text-ivory-faint truncate">
-                {CURRENT_USER.role}
+                {displayRole}
               </span>
             </span>
             <ChevronRight className="w-4 h-4 text-ivory-faint shrink-0" />

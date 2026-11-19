@@ -7,6 +7,7 @@ import PropertyCard from './PropertyCard';
 import TypingIndicator from './TypingIndicator';
 import { api } from '../../services/api';
 import type { Message, Property, AgentResponse } from '../../services/types';
+import type { View } from '../../shared/components/Sidebar';
 
 const QUICK_REPLIES = [
   '3BHK in Baner under 90L',
@@ -31,9 +32,11 @@ interface ChatViewProps {
    * when this prop is not provided.
    */
   initialPrompt?: string;
+  /** Enables composer actions that navigate elsewhere in the shell. */
+  onNavigate?: (view: View) => void;
 }
 
-export default function ChatView({ initialPrompt }: ChatViewProps) {
+export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -257,6 +260,7 @@ export default function ChatView({ initialPrompt }: ChatViewProps) {
         onSend={handleSend}
         disabled={isTyping}
         quickReplies={QUICK_REPLIES}
+        onNavigate={onNavigate}
       />
     </div>
   );

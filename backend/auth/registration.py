@@ -6,19 +6,25 @@ before an email code is verified, and it never returns the code to the client.
 
 from __future__ import annotations
 
+import functools
 import re
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session as OrmSession
 
 from auth import email as email_delivery
 from auth import service as auth_service
 from auth.permissions import ROLE_ADMIN, ROLE_OWNER
-from auth.security import PasswordPolicyError, validate_password_strength
+from auth.security import (
+    PasswordPolicyError,
+    record_email_issued,
+    validate_password_strength,
+)
 from auth.verification import (
     PURPOSE_INVITE,
     PURPOSE_SIGNUP,
@@ -62,6 +68,22 @@ class InvalidInvitationRole(RegistrationError):
     code = "invalid_role"
 
 
+# Verification mutates several rows and must behave as one unit. This lock
+# serialises the in-process path (important for SQLite, which can raise a stale
+# snapshot error when two writers race). The atomic claims below also protect
+# against concurrent requests handled by different worker processes.
+_VERIFICATION_LOCK = threading.Lock()
+
+
+def _serialized_verification(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _VERIFICATION_LOCK:
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
 @dataclass
 class VerificationChallenge:
     email: str
@@ -101,11 +123,7 @@ def _new_id(prefix: str) -> str:
 
 
 def _guard_email_configured() -> None:
-    if not email_delivery.email_is_configured():
-        raise email_delivery.EmailNotConfigured(
-            "Email delivery is not configured. Add the ESTATEIQ_SMTP_* settings "
-            "before creating an account or inviting a teammate."
-        )
+    email_delivery.ensure_configured()
 
 
 def _send_code(
@@ -121,6 +139,7 @@ def _send_code(
         purpose=purpose,
         workspace_name=workspace_name,
     )
+    record_email_issued(purpose, email)
 
 
 def start_signup(
@@ -278,6 +297,7 @@ def resend_code(
     return VerificationChallenge(email=email, purpose=purpose, expires_in=expires_in)
 
 
+@_serialized_verification
 def verify_signup(
     db: OrmSession,
     *,
@@ -322,6 +342,16 @@ def verify_signup(
         )
 
     now = utcnow()
+    claim = db.execute(
+        update(User)
+        .where(User.id == user.id, User.email_verified_at.is_(None))
+        .values(email_verified_at=now)
+    )
+    if claim.rowcount != 1:
+        # Another request verified the same account first. Rolling back leaves
+        # the winning request's session and code consumption untouched.
+        db.rollback()
+        raise AlreadyVerified("This email is already verified. Sign in instead.")
     user.email_verified_at = now
     membership.status = "active"
     consume(record)
@@ -457,6 +487,7 @@ def create_invitation(
     )
 
 
+@_serialized_verification
 def accept_invitation(
     db: OrmSession,
     *,
@@ -481,6 +512,22 @@ def accept_invitation(
             "This invitation has expired. Ask the workspace owner to send a new one."
         )
 
+    workspace = db.get(Workspace, invitation.workspace_id)
+    if workspace is None:
+        raise InvitationNotFound("That workspace is no longer available.")
+
+    user = auth_service.get_user_by_email(db, email)
+    if user is not None and user.disabled_at is not None:
+        raise InvitationNotFound("This account is disabled.")
+    if user is None:
+        # Validate the profile before checking the code so a missing field does
+        # not burn a verification attempt.
+        if not name or not name.strip():
+            raise PasswordPolicyError("Enter your name to join the workspace.")
+        if not password:
+            raise PasswordPolicyError("Create a password to join the workspace.")
+        validate_password_strength(password)
+
     record = verify_code(
         db,
         email=email,
@@ -489,33 +536,36 @@ def accept_invitation(
         invitation_id=invitation.id,
     )
 
-    workspace = db.get(Workspace, invitation.workspace_id)
-    if workspace is None:
-        raise InvitationNotFound("That workspace is no longer available.")
+    now = utcnow()
+    claim = db.execute(
+        update(Invitation)
+        .where(Invitation.id == invitation.id, Invitation.status == "pending")
+        .values(status="accepted", accepted_at=now)
+    )
+    if claim.rowcount != 1:
+        # Another request used this invitation first.
+        db.rollback()
+        raise InvitationNotFound(
+            "This invitation has already been used. Ask the workspace owner "
+            "for a new one."
+        )
+    invitation.status = "accepted"
+    invitation.accepted_at = now
 
-    user = auth_service.get_user_by_email(db, email)
     if user is None:
-        if not name or not name.strip():
-            raise PasswordPolicyError("Enter your name to join the workspace.")
-        if not password:
-            raise PasswordPolicyError("Create a password to join the workspace.")
-        validate_password_strength(password)
         user = User(
             id=_new_id("user"),
             email=email,
             name=name.strip()[:160],
             password_hash=auth_service.hash_password(password),
-            email_verified_at=utcnow(),
+            email_verified_at=now,
         )
         db.add(user)
         db.flush()
-    elif user.disabled_at is not None:
-        raise InvitationNotFound("This account is disabled.")
-    else:
+    elif user.email_verified_at is None:
         # The emailed code proves control of the address. Existing accounts do
         # not get their password changed by an invitation.
-        if user.email_verified_at is None:
-            user.email_verified_at = utcnow()
+        user.email_verified_at = now
 
     membership = db.scalar(
         select(Membership).where(
@@ -539,8 +589,6 @@ def accept_invitation(
         membership.role = invitation.role
         membership.status = "active"
 
-    invitation.status = "accepted"
-    invitation.accepted_at = utcnow()
     consume(record)
     auth_service.record_audit(
         db,

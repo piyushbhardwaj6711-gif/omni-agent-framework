@@ -1,8 +1,9 @@
-"""EstateIQ — Autonomous Real Estate Intelligence Platform (V0 API)."""
+"""PONDO — AI Business Operating Platform (V0 API)."""
 
 from __future__ import annotations
 
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 # Ensure backend root is on sys.path for local imports
@@ -16,18 +17,49 @@ from fastapi.middleware.cors import CORSMiddleware
 # Force registration of mock AI provider and sales agent
 import agents.sales_agent  # noqa: F401
 import ai.mock_provider  # noqa: F401
+from agent_builder import router as agent_builder_router
 from api.middleware import TenantMiddleware
 from api.routes import conversations, dashboard, leads, properties
+from auth import router as auth_router
+from config.production import validate_production_settings
 from config.settings import settings
+from connectors import router as connectors_router
+from db.base import init_db
+from workspaces import router as workspaces_router
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Fail before accepting traffic rather than running with development
+    # defaults in production.
+    if settings.is_production:
+        validate_production_settings()
+    if settings.auth_required and not (settings.jwt_secret or "").strip():
+        raise RuntimeError(
+            "ESTATEIQ_AUTH_REQUIRED=true requires ESTATEIQ_JWT_SECRET to be set."
+        )
+    init_db()
+    if not settings.is_production:
+        from auth.email import ensure_dev_mail_sink_running
+        ensure_dev_mail_sink_running()
+    yield
+    if not settings.is_production:
+        from auth.email import stop_dev_mail_sink
+        stop_dev_mail_sink()
+
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.version,
-    description="Agentic AI Sales & Operations Platform for Real Estate Businesses (India-First).",
+    description="AI Business Operating Platform — secure multi-workspace intelligence.",
     debug=settings.debug,
+    lifespan=lifespan,
 )
 
-# CORS middleware for frontend communication
+# Multi-tenancy context middleware (inner)
+app.add_middleware(TenantMiddleware)
+
+# CORS middleware for frontend communication (outermost so errors carry CORS headers)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -36,10 +68,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Multi-tenancy context middleware
-app.add_middleware(TenantMiddleware)
-
 # Register route modules under /api
+app.include_router(auth_router.router, prefix=settings.api_prefix)
+app.include_router(agent_builder_router.router, prefix=settings.api_prefix)
+app.include_router(connectors_router.router, prefix=settings.api_prefix)
+app.include_router(workspaces_router.router, prefix=settings.api_prefix)
 app.include_router(conversations.router, prefix=settings.api_prefix)
 app.include_router(leads.router, prefix=settings.api_prefix)
 app.include_router(properties.router, prefix=settings.api_prefix)

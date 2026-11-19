@@ -7,6 +7,52 @@
   NextBestAction,
   Property,
 } from './types';
+import type {
+  Agent,
+  AgentCatalog,
+  AgentInput,
+  AgentTestResult,
+  AgentUpdateInput,
+  AgentVersion,
+  ValidationReport,
+} from './agentTypes';
+import type { Connector, ConnectorCatalog } from './connectorTypes';
+import { clearAuthTokens, getAccessToken, refreshSession } from './auth';
+import { notifyAuthExpired } from './events';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(message: string, status = 0, code = 'request_failed') {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function parseApiError(response: Response): Promise<ApiError> {
+  let code = 'request_failed';
+  let message = `API Error ${response.status}: ${response.statusText}`;
+
+  try {
+    const body = await response.json();
+    const detail = body?.detail;
+    if (typeof detail === 'string') {
+      message = detail;
+    } else if (Array.isArray(detail) && detail.length > 0) {
+      message = detail[0]?.msg ?? message;
+    } else if (detail && typeof detail === 'object') {
+      code = detail.code ?? code;
+      message = detail.message ?? message;
+    }
+  } catch {
+    // Non-JSON error body — keep the status-based message.
+  }
+
+  return new ApiError(message, response.status, code);
+}
 
 class ApiClient {
   private baseUrl: string;
@@ -20,25 +66,51 @@ class ApiClient {
   private async request<T>(
     endpoint: string,
     options: RequestInit = {},
+    allowRetry = true,
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`;
-    const config: RequestInit = {
-      headers: {
-        'Content-Type': 'application/json',
-        ...options.headers,
-      },
-      ...options,
-    };
+    const headers = new Headers(options.headers);
+    if (options.body && !(options.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+    }
 
-    const response = await fetch(url, config);
+    const token = getAccessToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
 
-    if (!response.ok) {
-      const errorBody = await response.text().catch(() => 'Unknown error');
-      throw new Error(
-        `API Error ${response.status}: ${response.statusText} — ${errorBody}`,
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers,
+        credentials: 'same-origin',
+      });
+    } catch {
+      throw new ApiError(
+        'Unable to reach the PONDO server. Check your connection.',
+        0,
+        'network_error',
       );
     }
 
+    if (!response.ok) {
+      if (response.status === 401 && allowRetry) {
+        try {
+          // Rotate the refresh token, then retry once with the new access token.
+          await refreshSession();
+          return this.request<T>(endpoint, options, false);
+        } catch {
+          clearAuthTokens();
+          notifyAuthExpired();
+        }
+      }
+      throw await parseApiError(response);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
     return response.json() as Promise<T>;
   }
 
@@ -103,6 +175,121 @@ class ApiClient {
 
   async getDashboard(): Promise<DashboardData> {
     return this.request('/dashboard');
+  }
+
+  // -------------------------------------------------------------------------
+  // Agent Builder (Phase 3)
+  // -------------------------------------------------------------------------
+
+  async getAgentCatalog(): Promise<AgentCatalog> {
+    return this.request('/agents/catalog');
+  }
+
+  async listAgents(): Promise<Agent[]> {
+    const res = await this.request<{ agents: Agent[] }>('/agents');
+    return res.agents;
+  }
+
+  async createAgent(input: AgentInput): Promise<Agent> {
+    return this.request('/agents', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async getAgent(agentId: string): Promise<Agent> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}`);
+  }
+
+  async updateAgent(agentId: string, changes: AgentUpdateInput): Promise<Agent> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    });
+  }
+
+  async deleteAgent(agentId: string): Promise<void> {
+    await this.request(`/agents/${encodeURIComponent(agentId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async validateAgent(agentId: string): Promise<ValidationReport> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}/validate`, {
+      method: 'POST',
+    });
+  }
+
+  async publishAgent(agentId: string): Promise<Agent> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}/publish`, {
+      method: 'POST',
+    });
+  }
+
+  async pauseAgent(agentId: string): Promise<Agent> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}/pause`, {
+      method: 'POST',
+    });
+  }
+
+  async duplicateAgent(agentId: string): Promise<Agent> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}/duplicate`, {
+      method: 'POST',
+    });
+  }
+
+  async listAgentVersions(agentId: string): Promise<AgentVersion[]> {
+    const res = await this.request<{ versions: AgentVersion[] }>(
+      `/agents/${encodeURIComponent(agentId)}/versions`,
+    );
+    return res.versions;
+  }
+
+  async testAgent(agentId: string, message: string): Promise<AgentTestResult> {
+    return this.request(`/agents/${encodeURIComponent(agentId)}/test`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Connectors (Phase 4 — catalogue + WhatsApp connector)
+  // -------------------------------------------------------------------------
+
+  async getConnectors(): Promise<ConnectorCatalog> {
+    return this.request('/connectors');
+  }
+
+  async getConnector(connectorId: string): Promise<Connector> {
+    return this.request(`/connectors/${encodeURIComponent(connectorId)}`);
+  }
+
+  // -------------------------------------------------------------------------
+  // WhatsApp Business Connector
+  // -------------------------------------------------------------------------
+
+  async getWhatsAppStatus(): Promise<any> {
+    return this.request('/connectors/whatsapp/status');
+  }
+
+  async connectWhatsApp(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/connect', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async disconnectWhatsApp(): Promise<any> {
+    return this.request('/connectors/whatsapp/disconnect', {
+      method: 'POST',
+    });
+  }
+
+  async sendWhatsAppTestMessage(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/test-message', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 }
 

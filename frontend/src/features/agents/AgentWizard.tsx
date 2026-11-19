@@ -1,0 +1,637 @@
+import { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Info,
+  Loader2,
+  Lock,
+  Sparkles,
+} from 'lucide-react';
+import { createAgent, updateAgent } from '../../services/agents';
+import type {
+  Agent,
+  AgentCatalog,
+  AgentInput,
+  CatalogEntry,
+} from '../../services/agentTypes';
+import { ApiError } from '../../services/api';
+
+interface AgentWizardProps {
+  catalog: AgentCatalog;
+  /** When provided the wizard edits this draft/paused agent. */
+  initial?: Agent | null;
+  onCancel: () => void;
+  onSaved: (agent: Agent) => void;
+}
+
+interface DraftState {
+  name: string;
+  description: string;
+  purpose: string;
+  instructions: string;
+  capabilities: string[];
+  channel: string;
+  autonomy: string;
+}
+
+const STEPS = [
+  { id: 'identity', label: 'Identity' },
+  { id: 'instructions', label: 'Instructions' },
+  { id: 'capabilities', label: 'Capabilities' },
+  { id: 'delivery', label: 'Delivery' },
+  { id: 'review', label: 'Review' },
+] as const;
+
+type StepId = (typeof STEPS)[number]['id'];
+
+function defaultDraft(catalog: AgentCatalog): DraftState {
+  const channel =
+    catalog.channels.find((entry) => entry.available)?.id ??
+    catalog.channels[0]?.id ??
+    'internal_chat';
+  const autonomy =
+    catalog.autonomy.find((entry) => entry.available)?.id ??
+    catalog.autonomy[0]?.id ??
+    'suggest';
+  return {
+    name: '',
+    description: '',
+    purpose: '',
+    instructions: '',
+    capabilities: [],
+    channel,
+    autonomy,
+  };
+}
+
+function draftFromAgent(agent: Agent): DraftState {
+  return {
+    name: agent.name,
+    description: agent.description,
+    purpose: agent.purpose,
+    instructions: agent.instructions,
+    capabilities: [...agent.capabilities],
+    channel: agent.channel,
+    autonomy: agent.autonomy,
+  };
+}
+
+function starterInstructions(name: string): string {
+  const agentName = name.trim() || 'this workspace agent';
+  return `You are ${agentName}, an AI assistant for this business.
+
+Goals:
+- Answer customer questions using workspace data only.
+- Help customers shortlist properties and understand EMI and affordability.
+- Offer site visits and hand hot leads to the sales team.
+
+Tone: warm, concise and professional. Reply in the customer's language, including natural Hinglish when they use it.
+
+Boundaries:
+- Never invent inventory, prices, availability or approvals.
+- Never confirm a booking, payment or discount without a human decision.
+- Escalate to a human for legal questions, price exceptions or complaints.`;
+}
+
+function localIssues(draft: DraftState): string[] {
+  const issues: string[] = [];
+  if (draft.name.trim().length < 2) issues.push('Add an agent name (2+ characters).');
+  if (draft.description.trim().length < 10)
+    issues.push('Describe the agent in at least 10 characters.');
+  if (draft.purpose.trim().length < 10)
+    issues.push('State the agent’s job in at least 10 characters.');
+  if (draft.instructions.trim().length < 20)
+    issues.push('Add instructions covering tone, boundaries and escalation.');
+  if (draft.capabilities.length === 0)
+    issues.push('Enable at least one capability.');
+  return issues;
+}
+
+function labelFor(entries: CatalogEntry[], id: string): string {
+  return entries.find((entry) => entry.id === id)?.label ?? id;
+}
+
+export default function AgentWizard({
+  catalog,
+  initial = null,
+  onCancel,
+  onSaved,
+}: AgentWizardProps) {
+  const editing = initial !== null;
+  const [step, setStep] = useState<StepId>('identity');
+  const [draft, setDraft] = useState<DraftState>(
+    initial ? draftFromAgent(initial) : defaultDraft(catalog),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showAllCaps, setShowAllCaps] = useState(false);
+
+  const stepIndex = STEPS.findIndex((entry) => entry.id === step);
+  const issues = useMemo(() => localIssues(draft), [draft]);
+  const canName = draft.name.trim().length >= 2;
+
+  const update = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
+    setDraft((current) => ({ ...current, [key]: value }));
+  };
+
+  const toggleCapability = (id: string) => {
+    setDraft((current) => ({
+      ...current,
+      capabilities: current.capabilities.includes(id)
+        ? current.capabilities.filter((item) => item !== id)
+        : [...current.capabilities, id],
+    }));
+  };
+
+  const goNext = () => {
+    const next = STEPS[stepIndex + 1];
+    if (next) setStep(next.id);
+  };
+
+  const goBack = () => {
+    if (stepIndex === 0) {
+      onCancel();
+      return;
+    }
+    const previous = STEPS[stepIndex - 1];
+    if (previous) setStep(previous.id);
+  };
+
+  const submit = async () => {
+    if (!canName || saving) return;
+    setSaving(true);
+    setError(null);
+    const payload: AgentInput = {
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      purpose: draft.purpose.trim(),
+      instructions: draft.instructions.trim(),
+      capabilities: draft.capabilities,
+      channel: draft.channel,
+      autonomy: draft.autonomy,
+    };
+    try {
+      const saved = editing && initial
+        ? await updateAgent(initial.id, payload)
+        : await createAgent(payload);
+      onSaved(saved);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not save this agent. Check your connection and try again.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const visibleCapabilities = showAllCaps
+    ? catalog.capabilities
+    : catalog.capabilities.filter((entry) => entry.available);
+  const hiddenCount = catalog.capabilities.length - visibleCapabilities.length;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18 }}
+      className="max-w-4xl mx-auto pb-16"
+    >
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="inline-flex items-center gap-1.5 text-xs text-ivory-muted hover:text-ivory transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            All agents
+          </button>
+          <h1 className="mt-2 text-2xl font-bold text-ivory tracking-tight">
+            {editing ? `Edit ${initial?.name}` : 'Build an agent'}
+          </h1>
+          <p className="mt-1 text-sm text-ivory-muted">
+            Saved as a draft first. Publishing snapshots an immutable version.
+          </p>
+        </div>
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-ivory-faint">
+          <Lock className="w-3.5 h-3.5" />
+          Workspace-scoped
+        </span>
+      </div>
+
+      {/* Step rail */}
+      <ol className="mt-6 flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+        {STEPS.map((entry, index) => {
+          const state =
+            index < stepIndex ? 'done' : index === stepIndex ? 'current' : 'todo';
+          return (
+            <li key={entry.id} className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (index <= stepIndex) setStep(entry.id);
+                }}
+                disabled={index > stepIndex}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                  state === 'current'
+                    ? 'border-brand-500/60 bg-brand-500/10 text-peach-200'
+                    : state === 'done'
+                      ? 'border-bronze bg-canvas-raised text-ivory-muted hover:border-bronze-light'
+                      : 'border-bronze-faint text-ivory-faint cursor-default'
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-semibold ${
+                    state === 'done'
+                      ? 'bg-success-600/30 text-success-400'
+                      : state === 'current'
+                        ? 'bg-brand-500 text-canvas-deep'
+                        : 'bg-canvas-raised text-ivory-faint'
+                  }`}
+                >
+                  {state === 'done' ? <Check className="w-2.5 h-2.5" /> : index + 1}
+                </span>
+                {entry.label}
+              </button>
+              {index < STEPS.length - 1 && (
+                <ChevronRight className="w-3 h-3 text-ivory-faint" />
+              )}
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className="mt-5 rounded-2xl border border-bronze bg-canvas-overlay shadow-card p-5 sm:p-7">
+        {step === 'identity' && (
+          <div className="space-y-5">
+            <div>
+              <label htmlFor="agent-name" className="block text-xs font-semibold text-ivory-muted uppercase tracking-wider">
+                Agent name
+              </label>
+              <input
+                id="agent-name"
+                value={draft.name}
+                onChange={(e) => update('name', e.target.value)}
+                maxLength={120}
+                placeholder="e.g. Ananya — Buyer Qualification Agent"
+                className="mt-2 w-full rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+              />
+              <p className="mt-1 text-[11px] text-ivory-faint">
+                Unique within your workspace. Letters, numbers and spaces.
+              </p>
+            </div>
+            <div>
+              <label htmlFor="agent-purpose" className="block text-xs font-semibold text-ivory-muted uppercase tracking-wider">
+                One-line purpose
+              </label>
+              <input
+                id="agent-purpose"
+                value={draft.purpose}
+                onChange={(e) => update('purpose', e.target.value)}
+                maxLength={300}
+                placeholder="Qualify inbound buyers and book site visits"
+                className="mt-2 w-full rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+              />
+            </div>
+            <div>
+              <label htmlFor="agent-description" className="block text-xs font-semibold text-ivory-muted uppercase tracking-wider">
+                Description
+              </label>
+              <textarea
+                id="agent-description"
+                value={draft.description}
+                onChange={(e) => update('description', e.target.value)}
+                maxLength={600}
+                rows={3}
+                placeholder="What this agent handles, who it serves, and where it hands off to a human."
+                className="mt-2 w-full resize-y rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+              />
+            </div>
+          </div>
+        )}
+
+        {step === 'instructions' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-ivory">Operating instructions</h2>
+                <p className="mt-1 text-xs text-ivory-muted max-w-xl">
+                  Define goals, tone and hard boundaries. These instructions are
+                  stored with the agent and snapshotted on publish.
+                </p>
+              </div>
+              {draft.instructions.trim().length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => update('instructions', starterInstructions(draft.name))}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3 py-1.5 text-[11px] text-peach-200 hover:border-brand-500/50 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Use starter template
+                </button>
+              )}
+            </div>
+            <textarea
+              value={draft.instructions}
+              onChange={(e) => update('instructions', e.target.value)}
+              maxLength={4000}
+              rows={14}
+              placeholder="You are…&#10;&#10;Goals:&#10;- …&#10;&#10;Tone:&#10;- …&#10;&#10;Boundaries:&#10;- …"
+              className="w-full resize-y rounded-xl border border-bronze bg-canvas-raised px-3.5 py-3 text-sm leading-relaxed text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent font-mono"
+            />
+            <div className="flex items-center justify-between text-[11px] text-ivory-faint">
+              <span>Minimum 20 characters before publishing.</span>
+              <span>{draft.instructions.length} / 4000</span>
+            </div>
+          </div>
+        )}
+
+        {step === 'capabilities' && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-ivory">Capabilities</h2>
+              <p className="mt-1 text-xs text-ivory-muted max-w-xl">
+                Only enabled capabilities can be used by this agent. Unavailable
+                entries need connectors that do not exist yet — they cannot be
+                enabled or published.
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              {visibleCapabilities.map((entry) => {
+                const selected = draft.capabilities.includes(entry.id);
+                const disabled = !entry.available;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => {
+                      if (!disabled) toggleCapability(entry.id);
+                    }}
+                    aria-pressed={selected}
+                    disabled={disabled}
+                    className={`text-left rounded-xl border p-3.5 transition-colors ${
+                      disabled
+                        ? 'border-bronze-faint bg-canvas-soft/40 opacity-55 cursor-not-allowed'
+                        : selected
+                          ? 'border-brand-500/60 bg-brand-500/[0.08]'
+                          : 'border-bronze bg-canvas-raised hover:border-bronze-light'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                          selected && !disabled
+                            ? 'bg-brand-500 border-brand-500 text-canvas-deep'
+                            : 'border-bronze-light'
+                        }`}
+                      >
+                        {selected && !disabled && <Check className="w-3 h-3" />}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-medium text-ivory">
+                            {entry.label}
+                          </span>
+                          <span className="text-[9px] uppercase tracking-wider text-ivory-faint">
+                            {entry.kind}
+                          </span>
+                          {disabled && (
+                            <span className="text-[9px] rounded-full border border-bronze px-1.5 py-0.5 text-ivory-faint">
+                              {entry.requires_connector
+                                ? `needs ${entry.requires_connector}`
+                                : 'unavailable'}
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-1 block text-[11px] leading-snug text-ivory-muted">
+                          {entry.description}
+                        </span>
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllCaps((value) => !value)}
+                className="text-[11px] text-peach-200 hover:text-peach-100 transition-colors"
+              >
+                {showAllCaps
+                  ? `Hide ${hiddenCount} unavailable capabilities`
+                  : `Show ${hiddenCount} unavailable capabilities`}
+              </button>
+            )}
+          </div>
+        )}
+
+        {step === 'delivery' && (
+          <div className="space-y-6">
+            <div>
+              <h2 className="text-sm font-semibold text-ivory">Channel</h2>
+              <p className="mt-1 text-xs text-ivory-muted">
+                Where this agent will reply. Only PONDO chat exists today.
+              </p>
+              <div className="mt-3 grid sm:grid-cols-2 gap-2.5">
+                {catalog.channels.map((entry) => {
+                  const selected = draft.channel === entry.id;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      disabled={!entry.available}
+                      onClick={() => update('channel', entry.id)}
+                      className={`text-left rounded-xl border p-3.5 transition-colors ${
+                        !entry.available
+                          ? 'border-bronze-faint bg-canvas-soft/40 opacity-55 cursor-not-allowed'
+                          : selected
+                            ? 'border-brand-500/60 bg-brand-500/[0.08]'
+                            : 'border-bronze bg-canvas-raised hover:border-bronze-light'
+                      }`}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-ivory">{entry.label}</span>
+                        {!entry.available && (
+                          <span className="text-[9px] rounded-full border border-bronze px-1.5 py-0.5 text-ivory-faint">
+                            {entry.requires_connector} connector
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-snug text-ivory-muted">
+                        {entry.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-ivory">Autonomy</h2>
+              <p className="mt-1 text-xs text-ivory-muted">
+                How much the agent is allowed to do without a human.
+              </p>
+              <div className="mt-3 grid sm:grid-cols-2 gap-2.5">
+                {catalog.autonomy.map((entry) => {
+                  const selected = draft.autonomy === entry.id;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      disabled={!entry.available}
+                      onClick={() => update('autonomy', entry.id)}
+                      className={`text-left rounded-xl border p-3.5 transition-colors ${
+                        !entry.available
+                          ? 'border-bronze-faint bg-canvas-soft/40 opacity-55 cursor-not-allowed'
+                          : selected
+                            ? 'border-brand-500/60 bg-brand-500/[0.08]'
+                            : 'border-bronze bg-canvas-raised hover:border-bronze-light'
+                      }`}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-ivory">{entry.label}</span>
+                        {!entry.available && (
+                          <span className="text-[9px] rounded-full border border-bronze px-1.5 py-0.5 text-ivory-faint">
+                            not built
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-snug text-ivory-muted">
+                        {entry.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {step === 'review' && (
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-sm font-semibold text-ivory">Review</h2>
+              <p className="mt-1 text-xs text-ivory-muted">
+                The server re-validates on publish; this preview mirrors the
+                publish checks.
+              </p>
+            </div>
+            <dl className="grid sm:grid-cols-2 gap-3 text-sm">
+              <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
+                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Name</dt>
+                <dd className="mt-1 text-ivory break-words">{draft.name.trim() || '—'}</dd>
+              </div>
+              <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
+                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Purpose</dt>
+                <dd className="mt-1 text-ivory break-words">{draft.purpose.trim() || '—'}</dd>
+              </div>
+              <div className="sm:col-span-2 rounded-xl border border-bronze bg-canvas-raised p-3.5">
+                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Description</dt>
+                <dd className="mt-1 text-ivory whitespace-pre-wrap break-words">
+                  {draft.description.trim() || '—'}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
+                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Channel</dt>
+                <dd className="mt-1 text-ivory">{labelFor(catalog.channels, draft.channel)}</dd>
+              </div>
+              <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
+                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Autonomy</dt>
+                <dd className="mt-1 text-ivory">{labelFor(catalog.autonomy, draft.autonomy)}</dd>
+              </div>
+              <div className="sm:col-span-2 rounded-xl border border-bronze bg-canvas-raised p-3.5">
+                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Capabilities</dt>
+                <dd className="mt-1.5 flex flex-wrap gap-1.5">
+                  {draft.capabilities.length === 0 ? (
+                    <span className="text-ivory-muted">None selected</span>
+                  ) : (
+                    draft.capabilities.map((id) => (
+                      <span
+                        key={id}
+                        className="rounded-full border border-bronze px-2 py-0.5 text-[11px] text-peach-200"
+                      >
+                        {labelFor(catalog.capabilities, id)}
+                      </span>
+                    ))
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            <div
+              className={`rounded-xl border p-3.5 text-xs leading-relaxed ${
+                issues.length === 0
+                  ? 'border-success-600/40 bg-success-100/40 text-success-400'
+                  : 'border-warning-600/40 bg-warning-100/40 text-warning-400'
+              }`}
+            >
+              <p className="font-medium">
+                {issues.length === 0
+                  ? 'Ready to publish after saving.'
+                  : 'Still needed before publishing:'}
+              </p>
+              {issues.length > 0 && (
+                <ul className="mt-1.5 list-disc pl-4 space-y-0.5">
+                  {issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="mt-5 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-2.5 text-xs text-danger-400">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-bronze-faint pt-4">
+          <button
+            type="button"
+            onClick={goBack}
+            className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3.5 py-2 text-xs text-ivory-muted hover:text-ivory hover:border-bronze-light transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            {stepIndex === 0 ? 'Cancel' : 'Back'}
+          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={submit}
+              disabled={!canName || saving}
+              className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3.5 py-2 text-xs text-ivory hover:border-brand-500/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+              {editing ? 'Save changes' : 'Save draft'}
+            </button>
+            {step !== 'review' && (
+              <button
+                type="button"
+                onClick={goNext}
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-canvas-deep hover:bg-brand-400 transition-colors"
+              >
+                Continue
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 flex items-start gap-2 text-[11px] text-ivory-faint">
+        <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+        <p>
+          Drafts are private to your workspace. Published agents are versioned
+          and cannot be edited until paused.
+        </p>
+      </div>
+    </motion.div>
+  );
+}

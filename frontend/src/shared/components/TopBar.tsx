@@ -1,8 +1,14 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Menu, Bell, ChevronDown, Route } from 'lucide-react';
+import { Menu, Bell, ChevronDown, Route, LogOut, Loader2 } from 'lucide-react';
 import SimulatedBanner from './SimulatedBanner';
-import { CURRENT_USER, TENANT } from '../constants';
+import {
+  CURRENT_USER,
+  TENANT,
+  formatRole,
+  initialsFromName,
+} from '../constants';
+import { useAuth } from '../../features/auth/AuthProvider';
 import type { View } from './Sidebar';
 
 interface TopBarProps {
@@ -12,6 +18,26 @@ interface TopBarProps {
 
 export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const { user, workspace, role, logout } = useAuth();
+
+  const displayName = user?.name ?? CURRENT_USER.name;
+  const displayRole = user ? formatRole(role) : CURRENT_USER.role;
+  const initials = user ? initialsFromName(user.name) : CURRENT_USER.initials;
+  const workspaceName = workspace?.name ?? TENANT.name;
+  const workspaceId = workspace?.id ?? TENANT.id;
+  const workspaceStatus = user ? 'Active' : 'Demo mode';
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await logout();
+      setMenuOpen(false);
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <div className="relative z-30 flex items-center justify-between h-16 px-4 sm:px-8 lg:px-12">
@@ -52,10 +78,10 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
             className="flex items-center gap-2 p-1.5 sm:pl-2.5 sm:pr-2 rounded-full bg-canvas-raised/60 border border-bronze-faint hover:border-bronze-light transition-colors"
           >
             <span className="hidden sm:block text-sm font-semibold text-ivory">
-              {CURRENT_USER.name}
+              {displayName}
             </span>
             <span className="w-7 h-7 rounded-full bg-peach-300 text-[#171411] flex items-center justify-center text-[11px] font-bold">
-              {CURRENT_USER.initials}
+              {initials}
             </span>
             <ChevronDown
               className={`w-4 h-4 text-ivory-faint transition-transform ${
@@ -83,25 +109,28 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
                 >
                   <div className="px-4 py-3.5 border-b border-bronze-faint">
                     <div className="text-sm font-semibold text-ivory">
-                      {CURRENT_USER.name}
+                      {displayName}
                     </div>
-                    <div className="text-xs text-ivory-faint mt-0.5">
-                      {CURRENT_USER.role}
+                    <div className="text-xs text-ivory-faint mt-0.5 truncate">
+                      {user?.email ?? 'Demo workspace'}
                     </div>
+                    <span className="inline-flex mt-2 rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+                      {displayRole}
+                    </span>
                   </div>
                   <div className="px-4 py-3 border-b border-bronze-faint">
                     <div className="text-xs text-ivory-faint">Workspace</div>
                     <div className="flex items-center gap-2 mt-1">
-                      <span className="text-sm font-medium text-ivory">
-                        {TENANT.name}
+                      <span className="text-sm font-medium text-ivory truncate">
+                        {workspaceName}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-success-400 font-medium">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-success-400 font-medium shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
-                        {TENANT.status}
+                        {workspaceStatus}
                       </span>
                     </div>
-                    <div className="text-[10px] text-ivory-faint mt-0.5">
-                      Tenant #{TENANT.id}
+                    <div className="text-[10px] text-ivory-faint mt-0.5 truncate">
+                      Workspace {workspaceId}
                     </div>
                   </div>
                   <button
@@ -115,6 +144,21 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
                     <Route className="w-4 h-4 text-ivory-faint" />
                     Product Roadmap
                   </button>
+                  {user && (
+                    <button
+                      role="menuitem"
+                      onClick={handleSignOut}
+                      disabled={signingOut}
+                      className="w-full flex items-center gap-2.5 px-4 py-3 text-sm text-danger-400 hover:text-danger-400 hover:bg-danger-100/40 border-t border-bronze-faint transition-colors text-left disabled:opacity-60"
+                    >
+                      {signingOut ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <LogOut className="w-4 h-4" />
+                      )}
+                      {signingOut ? 'Signing out…' : 'Sign out'}
+                    </button>
+                  )}
                 </motion.div>
               </>
             )}

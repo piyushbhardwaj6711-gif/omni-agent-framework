@@ -51,6 +51,16 @@ yarn-debug.log*
 backend/.env
 frontend/.env
 
+# SQLite databases (local development)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+backend/pondo.db
+
+# Local development mailbox (OTP emails must never be committed)
+backend/dev_mail/
+
 
 # ==========================================
 # 4. Editors & Operating System

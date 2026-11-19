@@ -177,6 +177,32 @@ def _refresh_cookie(request: Request) -> str | None:
     return request.cookies.get(REFRESH_COOKIE_NAME)
 
 
+def _enforce_resend_cooldown(purpose: str, email: str) -> None:
+    """Reject a second message for the same address/purpose too soon.
+
+    The cooldown key is recorded for unknown addresses as well, so this does
+    not reveal whether an account or invitation exists.
+    """
+    seconds = settings.resend_cooldown_seconds
+    if seconds <= 0:
+        return
+    from auth.security import auth_rate_limiter
+
+    if not auth_rate_limiter.allow(
+        f"resend:cooldown:{purpose}:{email}", 1, seconds
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "resend_too_soon",
+                "message": (
+                    f"Please wait {seconds} seconds before requesting another code."
+                ),
+            },
+            headers={"Retry-After": str(seconds)},
+        )
+
+
 # ---------------------------------------------------------------------------
 # Status & first-run setup
 # ---------------------------------------------------------------------------
@@ -353,6 +379,7 @@ def resend_verification(
         f"resend:email:{email_key}",
         settings.resend_rate_limit_per_email,
     )
+    _enforce_resend_cooldown(payload.purpose, email_key)
     try:
         challenge = registration.resend_code(
             db,
