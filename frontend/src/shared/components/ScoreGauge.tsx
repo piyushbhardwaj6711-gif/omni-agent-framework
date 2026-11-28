@@ -8,15 +8,15 @@ interface ScoreGaugeProps {
 }
 
 function getScoreColor(score: number): string {
-  if (score <= 30) return '#CE6B59'; // danger-500 (warm rose)
-  if (score <= 60) return '#C99A55'; // warning-500 (warm amber)
-  return '#7FA584'; // success-500 (warm sage)
+  if (score <= 30) return '#B4452F'; // danger-400
+  if (score <= 60) return '#94651A'; // warning-400
+  return '#3F7A4C'; // success-400
 }
 
 function getScoreTrackColor(score: number): string {
-  if (score <= 30) return '#332320'; // danger-100
-  if (score <= 60) return '#332B1E'; // warning-100
-  return '#2A2E26'; // success-100
+  if (score <= 30) return '#F6D6CF'; // danger-200
+  if (score <= 60) return '#F6E3BF'; // warning-200
+  return '#DCE9D7'; // success-200
 }
 
 export default function ScoreGauge({

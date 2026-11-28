@@ -265,7 +265,7 @@ class ApiClient {
   }
 
   // -------------------------------------------------------------------------
-  // WhatsApp Business Connector
+  // WhatsApp Business Connector & Embedded Signup
   // -------------------------------------------------------------------------
 
   async getWhatsAppStatus(): Promise<any> {
@@ -275,6 +275,27 @@ class ApiClient {
   async connectWhatsApp(payload: any): Promise<any> {
     return this.request('/connectors/whatsapp/connect', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async startWhatsAppEmbeddedSignup(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/embedded-signup/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async completeWhatsAppEmbeddedSignup(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/embedded-signup/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateWhatsAppSettings(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/settings', {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
   }
@@ -289,6 +310,139 @@ class ApiClient {
     return this.request('/connectors/whatsapp/test-message', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  }
+
+  async getWhatsAppStats(): Promise<any> {
+    return this.request('/connectors/whatsapp/stats');
+  }
+
+  async getWhatsAppTemplates(): Promise<any> {
+    return this.request('/connectors/whatsapp/templates');
+  }
+
+  // -------------------------------------------------------------------------
+  // WhatsApp Inbox & Human Handoff
+  // -------------------------------------------------------------------------
+
+  async listWhatsAppConversations(params?: {
+    status?: string;
+    handler?: string;
+    unread_only?: boolean;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<any> {
+    const sp = new URLSearchParams();
+    if (params?.status && params.status !== 'all') sp.set('status', params.status);
+    if (params?.handler && params.handler !== 'all') sp.set('handler', params.handler);
+    if (params?.unread_only) sp.set('unread_only', 'true');
+    if (params?.q) sp.set('q', params.q);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    if (params?.offset) sp.set('offset', String(params.offset));
+    const qs = sp.toString();
+    return this.request(`/connectors/whatsapp/conversations${qs ? `?${qs}` : ''}`);
+  }
+
+  async getWhatsAppConversation(conversationId: string): Promise<any> {
+    return this.request(`/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}`);
+  }
+
+  async getWhatsAppConversationMessages(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/messages`,
+    );
+  }
+
+  async sendWhatsAppConversationMessage(
+    conversationId: string,
+    message: string,
+  ): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ message }),
+      },
+    );
+  }
+
+  async sendWhatsAppConversationTemplate(
+    conversationId: string,
+    template_name: string,
+    language_code = 'en_US',
+  ): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/template`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ template_name, language_code }),
+      },
+    );
+  }
+
+  async markWhatsAppConversationRead(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/read`,
+      { method: 'POST' },
+    );
+  }
+
+  async handoffWhatsAppToHuman(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/handoff`,
+      { method: 'POST' },
+    );
+  }
+
+  async resumeWhatsAppAI(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/resume-ai`,
+      { method: 'POST' },
+    );
+  }
+
+  async pauseWhatsAppAI(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/pause-ai`,
+      { method: 'POST' },
+    );
+  }
+
+  async closeWhatsAppConversation(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/close`,
+      { method: 'POST' },
+    );
+  }
+
+  async assignWhatsAppConversationAgent(
+    conversationId: string,
+    agentId: string | null,
+  ): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/agent`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ agent_id: agentId }),
+      },
+    );
+  }
+
+  async getWhatsAppConversationExecutions(conversationId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/executions`,
+    );
+  }
+
+  async getWhatsAppCustomer(customerId: string): Promise<any> {
+    return this.request(`/connectors/whatsapp/customers/${encodeURIComponent(customerId)}`);
+  }
+
+  async updateWhatsAppCustomer(customerId: string, updates: any): Promise<any> {
+    return this.request(`/connectors/whatsapp/customers/${encodeURIComponent(customerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
     });
   }
 }

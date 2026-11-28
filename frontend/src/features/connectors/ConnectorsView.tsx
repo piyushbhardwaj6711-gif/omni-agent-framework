@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   AlertTriangle,
+  Bot,
   CalendarDays,
   Check,
+  CheckCircle2,
   ChevronDown,
   ClipboardCopy,
   ExternalLink,
+  Inbox,
   KeyRound,
   Loader2,
   Mail,
   MessageCircle,
+  PauseCircle,
   Phone,
   Plug,
   RefreshCw,
@@ -18,19 +22,28 @@ import {
   ShieldCheck,
   Table2,
   Unplug,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
   listConnectors,
   getWhatsAppStatus,
   connectWhatsApp,
+  startWhatsAppEmbeddedSignup,
+  completeWhatsAppEmbeddedSignup,
+  updateWhatsAppSettings,
   disconnectWhatsApp,
   sendWhatsAppTestMessage,
 } from '../../services/connectors';
-import type { Connector, WhatsAppStatus } from '../../services/connectorTypes';
+import type {
+  Connector,
+  WhatsAppEmbeddedSignupStartResult,
+  WhatsAppStatus,
+} from '../../services/connectorTypes';
 import type { Agent } from '../../services/agentTypes';
 import { ApiError, api } from '../../services/api';
 import { useAuth } from '../auth/AuthProvider';
+import type { View } from '../../shared/components/Sidebar';
 
 const CATEGORY_ICONS: Record<string, typeof Plug> = {
   Messaging: MessageCircle,
@@ -46,6 +59,27 @@ const STATUS_STYLES: Record<string, string> = {
   connected: 'border-success-600/40 bg-success-100/50 text-success-400',
 };
 
+const COUNTRY_CODES = [
+  { code: '+91', label: 'India (+91)' },
+  { code: '+1', label: 'USA / Canada (+1)' },
+  { code: '+44', label: 'UK (+44)' },
+  { code: '+971', label: 'UAE (+971)' },
+  { code: '+65', label: 'Singapore (+65)' },
+  { code: '+61', label: 'Australia (+61)' },
+];
+
+declare global {
+  interface Window {
+    FB?: {
+      init: (cfg: Record<string, unknown>) => void;
+      login: (
+        cb: (res: { authResponse?: { code?: string }; status?: string }) => void,
+        opts: Record<string, unknown>,
+      ) => void;
+    };
+  }
+}
+
 function StatusBadge({ connector }: { connector: Connector }) {
   return (
     <span
@@ -59,10 +93,6 @@ function StatusBadge({ connector }: { connector: Connector }) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Clipboard helper
-// ---------------------------------------------------------------------------
-
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -72,7 +102,7 @@ function CopyButton({ text }: { text: string }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback: select the text so user can Ctrl+C
+      // Clipboard fallback ignored
     }
   };
 
@@ -96,7 +126,7 @@ function CopyButton({ text }: { text: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// WhatsApp Configuration Modal
+// Number-First WhatsApp Connection Modal (with Meta Embedded Signup)
 // ---------------------------------------------------------------------------
 
 function WhatsAppConfigModal({
@@ -108,23 +138,145 @@ function WhatsAppConfigModal({
   onClose: () => void;
   onConnected: () => void;
 }) {
+  const [step, setStep] = useState<'phone' | 'oauth' | 'advanced'>('phone');
+  const [countryCode, setCountryCode] = useState('+91');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [agentId, setAgentId] = useState('');
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [startInfo, setStartInfo] = useState<WhatsAppEmbeddedSignupStartResult | null>(null);
+
+  // Advanced / System User Token credentials (shown only if Embedded Signup is unconfigured or chosen explicitly)
   const [wabaId, setWabaId] = useState('');
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [accessToken, setAccessToken] = useState('');
   const [verifyToken, setVerifyToken] = useState('');
   const [appSecret, setAppSecret] = useState('');
-  const [agentId, setAgentId] = useState('');
-  const [agents, setAgents] = useState<Agent[]>([]);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
+      setStep('phone');
+      setError(null);
+      setStartInfo(null);
       api.listAgents().then(setAgents).catch(() => setAgents([]));
     }
   }, [open]);
 
-  const handleConnect = async () => {
+  const handleContinuePhone = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await startWhatsAppEmbeddedSignup({
+        country_code: countryCode,
+        phone_number: phoneNumber,
+        agent_id: agentId || undefined,
+      });
+      setStartInfo(res);
+      setStep('oauth');
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Please enter a valid WhatsApp Business phone number.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLaunchMetaEmbeddedSignup = () => {
+    if (!startInfo?.meta_app_id || !startInfo?.embedded_signup_config_id) {
+      setError('Meta Embedded Signup is not configured on this server.');
+      return;
+    }
+
+    const launchSdk = () => {
+      if (!window.FB) {
+        setError('Meta SDK failed to load. Check network or ad-blocker settings.');
+        return;
+      }
+      window.FB.init({
+        appId: startInfo.meta_app_id,
+        autoLogAppEvents: true,
+        xfbml: true,
+        version: 'v21.0',
+      });
+
+      let capturedWabaId = '';
+      let capturedPhoneId = '';
+
+      const onMsg = (event: MessageEvent) => {
+        if (event.origin !== 'https://www.facebook.com' && event.origin !== 'https://web.facebook.com') {
+          return;
+        }
+        try {
+          const parsed = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          if (parsed?.type === 'WA_EMBEDDED_SIGNUP' && parsed?.event === 'FINISH') {
+            capturedWabaId = parsed.data?.waba_id || '';
+            capturedPhoneId = parsed.data?.phone_number_id || '';
+          }
+        } catch {
+          // Ignore non-JSON postMessages
+        }
+      };
+      window.addEventListener('message', onMsg);
+
+      window.FB.login(
+        async (response) => {
+          window.removeEventListener('message', onMsg);
+          const code = response?.authResponse?.code;
+          if (!code) {
+            setError('Meta authorization was cancelled or did not return an auth code.');
+            return;
+          }
+          if (!capturedWabaId) {
+            setError('Did not receive WhatsApp Business Account ID from Meta Embedded Signup.');
+            return;
+          }
+          setLoading(true);
+          setError(null);
+          try {
+            await completeWhatsAppEmbeddedSignup({
+              code,
+              waba_id: capturedWabaId,
+              phone_number_id: capturedPhoneId || undefined,
+              agent_id: agentId || undefined,
+            });
+            onConnected();
+            onClose();
+          } catch (err) {
+            setError(err instanceof ApiError ? err.message : 'Failed to complete Meta signup.');
+          } finally {
+            setLoading(false);
+          }
+        },
+        {
+          config_id: startInfo.embedded_signup_config_id,
+          response_type: 'code',
+          override_default_response_type: true,
+          extras: { setup: {}, featureType: '', sessionInfoVersion: '2' },
+        },
+      );
+    };
+
+    if (window.FB) {
+      launchSdk();
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://connect.facebook.net/en_US/sdk.js';
+    script.async = true;
+    script.defer = true;
+    script.onload = launchSdk;
+    script.onerror = () =>
+      setError('Unable to load Meta SDK (connect.facebook.net).');
+    document.body.appendChild(script);
+  };
+
+  const handleAdvancedConnect = async () => {
     if (!wabaId || !phoneNumberId || !accessToken) {
       setError('WABA ID, Phone Number ID, and Access Token are required.');
       return;
@@ -146,7 +298,7 @@ function WhatsAppConfigModal({
       setError(
         err instanceof ApiError
           ? err.message
-          : 'Failed to connect. Check your credentials and try again.',
+          : 'Failed to verify credentials with Meta Cloud API.',
       );
     } finally {
       setLoading(false);
@@ -161,19 +313,19 @@ function WhatsAppConfigModal({
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.95 }}
-        className="w-full max-w-lg mx-4 rounded-2xl border border-bronze bg-canvas-overlay p-6 shadow-2xl"
+        className="w-full max-w-lg mx-4 rounded-2xl border border-bronze bg-canvas-overlay p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
       >
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-xl border border-bronze bg-canvas-raised flex items-center justify-center">
               <MessageCircle className="w-4 h-4 text-success-400" />
             </span>
             <div>
               <h2 className="text-base font-semibold text-ivory">
-                Connect WhatsApp Business
+                Connect your WhatsApp
               </h2>
-              <p className="text-[10px] text-ivory-faint">
-                Meta Cloud API · Production
+              <p className="text-[11px] text-ivory-faint">
+                Official Meta WhatsApp Business Platform
               </p>
             </div>
           </div>
@@ -186,103 +338,275 @@ function WhatsAppConfigModal({
           </button>
         </div>
 
-        <div className="space-y-3.5">
-          <InputField
-            label="WhatsApp Business Account ID *"
-            placeholder="123456789012345"
-            value={wabaId}
-            onChange={setWabaId}
-            hint="From Meta Business Suite → WhatsApp Manager → Account details"
-          />
-          <InputField
-            label="Phone Number ID *"
-            placeholder="109876543210123"
-            value={phoneNumberId}
-            onChange={setPhoneNumberId}
-            hint="From Meta Business Suite → WhatsApp Manager → Phone numbers"
-          />
-          <InputField
-            label="Permanent System User Access Token *"
-            placeholder="EAAG..."
-            value={accessToken}
-            onChange={setAccessToken}
-            type="password"
-            hint="From Meta Business Suite → System Users → Generate token with whatsapp_business_messaging permission"
-          />
-          <InputField
-            label="Webhook Verify Token"
-            placeholder="auto-generated if empty"
-            value={verifyToken}
-            onChange={setVerifyToken}
-            hint="Custom string for Meta to verify your webhook. Leave empty to auto-generate."
-          />
-          <InputField
-            label="Meta App Secret"
-            placeholder="Optional — for X-Hub-Signature-256 verification"
-            value={appSecret}
-            onChange={setAppSecret}
-            type="password"
-            hint="From Meta App Dashboard → Settings → Basic → App Secret"
-          />
-
-          {/* Agent selector */}
-          <div>
-            <label className="block text-[11px] font-medium text-ivory-muted mb-1">
-              Bind PONDO AI Agent
-            </label>
-            <select
-              value={agentId}
-              onChange={(e) => setAgentId(e.target.value)}
-              className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500 transition-colors"
-            >
-              <option value="">— None (manual only) —</option>
-              {agents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name} ({agent.status})
-                </option>
-              ))}
-            </select>
-            <p className="mt-0.5 text-[10px] text-ivory-faint">
-              Incoming WhatsApp messages will be routed to this agent for
-              autonomous responses.
+        {/* STEP 1: Number-first minimal screen */}
+        {step === 'phone' && (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-ivory-muted">
+              Enter your WhatsApp Business number to get started. PONDO will
+              guide you through the secure connection process.
             </p>
-          </div>
-        </div>
 
-        {error && (
-          <div className="mt-4 flex items-start gap-2 rounded-lg border border-danger-600/40 bg-danger-100/40 px-3 py-2 text-xs text-danger-400">
-            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-            {error}
+            <div className="flex gap-2">
+              <div className="w-36 shrink-0">
+                <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                  Country
+                </label>
+                <select
+                  value={countryCode}
+                  onChange={(e) => setCountryCode(e.target.value)}
+                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                >
+                  {COUNTRY_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex-1">
+                <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                  WhatsApp Business Number
+                </label>
+                <input
+                  type="tel"
+                  placeholder="9876543210"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                Assign AI Agent (optional)
+              </label>
+              <select
+                value={agentId}
+                onChange={(e) => setAgentId(e.target.value)}
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+              >
+                <option value="">Default PONDO Sales Agent</option>
+                {agents.map((ag) => (
+                  <option key={ag.id} value={ag.id}>
+                    {ag.name} ({ag.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-danger-600/40 bg-danger-100/40 px-3 py-2 text-xs text-danger-400">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setStep('advanced');
+                }}
+                className="text-[11px] text-ivory-faint hover:text-ivory underline"
+              >
+                Use Meta System User Credentials
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-lg border border-bronze text-xs text-ivory-muted hover:text-ivory"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleContinuePhone()}
+                  disabled={loading || !phoneNumber.trim()}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
+                >
+                  {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Continue
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
-        <div className="mt-5 flex items-center gap-3 justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-lg border border-bronze text-xs text-ivory-muted hover:text-ivory hover:border-bronze-light transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleConnect}
-            disabled={loading || !wabaId || !phoneNumberId || !accessToken}
-            className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            {loading ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Verifying…
-              </>
+        {/* STEP 2: Meta Embedded Signup OAuth */}
+        {step === 'oauth' && startInfo && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-bronze bg-canvas-soft p-3.5 space-y-1.5">
+              <p className="text-xs font-medium text-ivory">
+                Number verified: <span className="font-mono">{startInfo.normalized_phone}</span>
+              </p>
+              <p className="text-[11px] text-ivory-muted leading-relaxed">
+                {startInfo.message}
+              </p>
+            </div>
+
+            {startInfo.embedded_signup_available ? (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleLaunchMetaEmbeddedSignup}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ExternalLink className="w-4 h-4" />
+                )}
+                Continue with Meta Business Login
+              </button>
             ) : (
-              <>
-                <Plug className="w-3.5 h-3.5" />
-                Connect
-              </>
+              <div className="space-y-3 rounded-xl border border-warning-600/30 bg-warning-100/20 p-3.5">
+                <p className="text-[11px] text-warning-400 leading-relaxed">
+                  Meta Embedded Signup OAuth requires your Meta App ID &amp;
+                  Configuration ID on the backend. Until configured, authorized
+                  administrators can connect directly with Meta System User
+                  credentials.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setStep('advanced');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-[11px] font-medium text-ivory hover:border-bronze-light"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Enter Meta Cloud API Credentials
+                </button>
+              </div>
             )}
-          </button>
-        </div>
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-danger-600/40 bg-danger-100/40 px-3 py-2 text-xs text-danger-400">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {error}
+              </div>
+            )}
+
+            <div className="flex justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setStep('phone');
+                }}
+                className="text-xs text-ivory-muted hover:text-ivory"
+              >
+                ← Back
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3 (Admin/Developer Direct Meta Cloud API Fallback) */}
+        {step === 'advanced' && (
+          <div className="space-y-3">
+            <InputField
+              label="WhatsApp Business Account ID *"
+              placeholder="123456789012345"
+              value={wabaId}
+              onChange={setWabaId}
+            />
+            <InputField
+              label="Phone Number ID *"
+              placeholder="109876543210123"
+              value={phoneNumberId}
+              onChange={setPhoneNumberId}
+            />
+            <InputField
+              label="Permanent System User Access Token *"
+              placeholder="EAAG..."
+              value={accessToken}
+              onChange={setAccessToken}
+              type="password"
+            />
+            <InputField
+              label="Webhook Verify Token (optional)"
+              placeholder="auto-generated if empty"
+              value={verifyToken}
+              onChange={setVerifyToken}
+            />
+            <InputField
+              label="Meta App Secret (optional)"
+              placeholder="For X-Hub-Signature-256 verification"
+              value={appSecret}
+              onChange={setAppSecret}
+              type="password"
+            />
+            <div>
+              <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                Bind AI Agent
+              </label>
+              <select
+                value={agentId}
+                onChange={(e) => setAgentId(e.target.value)}
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+              >
+                <option value="">Default PONDO Sales Agent</option>
+                {agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name} ({agent.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-danger-600/40 bg-danger-100/40 px-3 py-2 text-xs text-danger-400">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setStep('phone');
+                }}
+                className="text-xs text-ivory-muted hover:text-ivory"
+              >
+                ← Back
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-lg border border-bronze text-xs text-ivory-muted hover:text-ivory"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAdvancedConnect()}
+                  disabled={loading || !wabaId || !phoneNumberId || !accessToken}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Verifying…
+                    </>
+                  ) : (
+                    <>
+                      <Plug className="w-3.5 h-3.5" />
+                      Verify &amp; Connect
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </motion.div>
     </div>
   );
@@ -294,14 +618,12 @@ function InputField({
   value,
   onChange,
   type = 'text',
-  hint,
 }: {
   label: string;
   placeholder: string;
   value: string;
   onChange: (v: string) => void;
   type?: string;
-  hint?: string;
 }) {
   return (
     <div>
@@ -315,25 +637,26 @@ function InputField({
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
       />
-      {hint && (
-        <p className="mt-0.5 text-[10px] text-ivory-faint">{hint}</p>
-      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// WhatsApp Connected Panel (shows inside the connector card)
+// WhatsApp Connected Management Panel
 // ---------------------------------------------------------------------------
 
 function WhatsAppConnectedPanel({
   waStatus,
+  agents,
   onDisconnect,
   onRefresh,
+  onOpenInbox,
 }: {
   waStatus: WhatsAppStatus;
+  agents: Agent[];
   onDisconnect: () => void;
   onRefresh: () => void;
+  onOpenInbox?: () => void;
 }) {
   const [testPhone, setTestPhone] = useState('');
   const [testMessage, setTestMessage] = useState(
@@ -342,6 +665,21 @@ function WhatsAppConnectedPanel({
   const [testLoading, setTestLoading] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const handleSettingsChange = async (patch: {
+    agent_id?: string | null;
+    automation_paused?: boolean;
+    handoff_enabled?: boolean;
+  }) => {
+    setSavingSettings(true);
+    try {
+      await updateWhatsAppSettings(patch);
+      onRefresh();
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   const handleTest = async () => {
     if (!testPhone) return;
@@ -354,12 +692,12 @@ function WhatsAppConnectedPanel({
       });
       setTestResult(
         res.success
-          ? `✅ Sent! Message ID: ${res.message_id}`
-          : '❌ Failed to send test message.',
+          ? `Sent! Message ID: ${res.message_id}`
+          : 'Failed to send test message.',
       );
     } catch (err) {
       setTestResult(
-        `❌ ${err instanceof ApiError ? err.message : 'Failed to send test message.'}`,
+        err instanceof ApiError ? err.message : 'Failed to send test message.',
       );
     } finally {
       setTestLoading(false);
@@ -367,14 +705,17 @@ function WhatsAppConnectedPanel({
   };
 
   const handleDisconnect = async () => {
-    if (!confirm('Disconnect WhatsApp? Inbound messages will stop being processed.'))
+    if (
+      !confirm(
+        'Disconnect WhatsApp? AI agents will stop responding to customer WhatsApp messages.',
+      )
+    ) {
       return;
+    }
     setDisconnecting(true);
     try {
       await disconnectWhatsApp();
       onDisconnect();
-    } catch {
-      alert('Failed to disconnect.');
     } finally {
       setDisconnecting(false);
     }
@@ -382,52 +723,186 @@ function WhatsAppConnectedPanel({
 
   return (
     <div className="mt-3 space-y-3 border-t border-bronze-faint pt-3">
-      {/* Connection info */}
-      <div className="space-y-2">
-        <InfoRow label="Phone Number" value={waStatus.display_phone_number || '—'} />
-        <InfoRow label="Verified Name" value={waStatus.verified_name || '—'} />
-        <InfoRow label="WABA ID" value={waStatus.waba_id || '—'} />
-        <InfoRow label="Phone Number ID" value={waStatus.phone_number_id || '—'} />
-        {waStatus.agent_name && (
-          <InfoRow label="Bound Agent" value={waStatus.agent_name} />
-        )}
-        {waStatus.last_webhook_at && (
-          <InfoRow
-            label="Last Webhook"
-            value={new Date(waStatus.last_webhook_at).toLocaleString()}
-          />
+      {/* Success banner */}
+      <div className="rounded-xl border border-success-600/40 bg-success-100/30 p-3 flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2">
+          <CheckCircle2 className="w-4 h-4 text-success-400 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-xs font-semibold text-ivory">
+              Your WhatsApp is connected!
+            </p>
+            <p className="text-[11px] text-ivory-muted">
+              Your business is ready to start using AI-powered WhatsApp automation.
+            </p>
+          </div>
+        </div>
+        {onOpenInbox && (
+          <button
+            type="button"
+            onClick={onOpenInbox}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-[11px] font-semibold text-ivory hover:bg-brand-600 shrink-0"
+          >
+            <Inbox className="w-3.5 h-3.5" />
+            Open Inbox
+          </button>
         )}
       </div>
 
-      {/* Webhook URL */}
-      <div className="rounded-lg border border-bronze-faint bg-canvas-deep p-2.5">
-        <p className="text-[10px] uppercase tracking-wider text-ivory-faint mb-1">
-          Webhook URL — Paste this in Meta App Dashboard
-        </p>
-        <div className="flex items-center gap-2">
-          <code className="flex-1 text-[10px] text-peach-200 break-all">
-            {waStatus.webhook_url}
-          </code>
-          <CopyButton text={waStatus.webhook_url} />
+      {/* Status details */}
+      <div className="grid grid-cols-2 gap-2 rounded-xl border border-bronze-faint bg-canvas-soft/40 p-3 text-[11px]">
+        <div>
+          <span className="text-ivory-faint block text-[10px]">Connected Number</span>
+          <span className="text-ivory font-medium">
+            {waStatus.display_phone_number || '—'}
+          </span>
+        </div>
+        <div>
+          <span className="text-ivory-faint block text-[10px]">Business Name</span>
+          <span className="text-ivory font-medium">
+            {waStatus.verified_name || '—'}
+          </span>
+        </div>
+        <div>
+          <span className="text-ivory-faint block text-[10px]">Account Status</span>
+          <span className="text-success-400 font-medium">
+            {waStatus.business_account_status || 'VERIFIED'}
+          </span>
+        </div>
+        <div>
+          <span className="text-ivory-faint block text-[10px]">Messaging Capability</span>
+          <span className="text-success-400 font-medium">
+            {waStatus.messaging_capability_status || 'ENABLED'}
+          </span>
+        </div>
+        {waStatus.connected_at && (
+          <div className="col-span-2">
+            <span className="text-ivory-faint text-[10px]">Connected On: </span>
+            <span className="text-ivory-muted text-[10px]">
+              {new Date(waStatus.connected_at).toLocaleString()}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Agent Assignment & Automation Controls */}
+      <div className="rounded-xl border border-bronze-faint bg-canvas-soft/40 p-3 space-y-2.5">
+        <div>
+          <label className="flex items-center gap-1.5 text-[11px] font-medium text-ivory-muted mb-1">
+            <Bot className="w-3.5 h-3.5 text-brand-500" />
+            Assigned Default AI Agent
+          </label>
+          <select
+            disabled={savingSettings}
+            value={waStatus.agent_id || ''}
+            onChange={(e) =>
+              void handleSettingsChange({
+                agent_id: e.target.value ? e.target.value : null,
+              })
+            }
+            className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-xs text-ivory outline-none focus:border-brand-500"
+          >
+            <option value="">Default PONDO Sales Agent</option>
+            {agents.map((ag) => (
+              <option key={ag.id} value={ag.id}>
+                {ag.name} ({ag.status})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            disabled={savingSettings}
+            onClick={() =>
+              void handleSettingsChange({
+                automation_paused: !waStatus.automation_paused,
+              })
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+              waStatus.automation_paused
+                ? 'border-warning-600/40 bg-warning-100/30 text-warning-400'
+                : 'border-bronze text-ivory-muted hover:text-ivory'
+            }`}
+          >
+            <PauseCircle className="w-3.5 h-3.5" />
+            {waStatus.automation_paused ? 'Automation Paused' : 'Pause AI Automation'}
+          </button>
+
+          <button
+            type="button"
+            disabled={savingSettings}
+            onClick={() =>
+              void handleSettingsChange({
+                handoff_enabled: !(waStatus.handoff_enabled ?? true),
+              })
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+              waStatus.handoff_enabled ?? true
+                ? 'border-success-600/40 bg-success-100/20 text-success-400'
+                : 'border-bronze text-ivory-faint'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            Human Handoff: {(waStatus.handoff_enabled ?? true) ? 'On' : 'Off'}
+          </button>
         </div>
       </div>
 
-      {/* Verify Token */}
-      {waStatus.verify_token && (
-        <div className="rounded-lg border border-bronze-faint bg-canvas-deep p-2.5">
-          <p className="text-[10px] uppercase tracking-wider text-ivory-faint mb-1">
-            Verify Token
-          </p>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 text-[10px] text-peach-200 break-all">
-              {waStatus.verify_token}
-            </code>
-            <CopyButton text={waStatus.verify_token} />
+      {/* Live Usage Stats */}
+      {waStatus.stats && (
+        <div className="grid grid-cols-3 gap-2 text-center rounded-xl border border-bronze-faint bg-canvas-deep p-2.5">
+          <div>
+            <p className="text-sm font-bold text-ivory">
+              {waStatus.stats.total_conversations}
+            </p>
+            <p className="text-[10px] text-ivory-faint">Threads</p>
+          </div>
+          <div>
+            <p className="text-sm font-bold text-ivory">
+              {waStatus.stats.total_messages}
+            </p>
+            <p className="text-[10px] text-ivory-faint">Messages</p>
+          </div>
+          <div>
+            <p className="text-sm font-bold text-warning-400">
+              {waStatus.stats.human_handling}
+            </p>
+            <p className="text-[10px] text-ivory-faint">Human Handoff</p>
           </div>
         </div>
       )}
 
-      {/* Test Message */}
+      {/* Technical Webhook Details (collapsed look) */}
+      <details className="rounded-lg border border-bronze-faint bg-canvas-deep p-2.5 text-[11px]">
+        <summary className="cursor-pointer text-ivory-muted hover:text-ivory font-medium">
+          Webhook &amp; Technical Info
+        </summary>
+        <div className="mt-2 space-y-2">
+          <div>
+            <span className="text-[10px] text-ivory-faint block">Webhook URL</span>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 text-[10px] text-peach-200 break-all">
+                {waStatus.webhook_url}
+              </code>
+              <CopyButton text={waStatus.webhook_url} />
+            </div>
+          </div>
+          {waStatus.verify_token && (
+            <div>
+              <span className="text-[10px] text-ivory-faint block">Verify Token</span>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-[10px] text-peach-200 break-all">
+                  {waStatus.verify_token}
+                </code>
+                <CopyButton text={waStatus.verify_token} />
+              </div>
+            </div>
+          )}
+        </div>
+      </details>
+
+      {/* Send Test Message */}
       <div className="rounded-lg border border-bronze-faint bg-canvas-soft/50 p-2.5 space-y-2">
         <p className="text-[10px] uppercase tracking-wider text-ivory-faint">
           Send Test Message
@@ -438,13 +913,13 @@ function WhatsAppConnectedPanel({
             placeholder="+91XXXXXXXXXX"
             value={testPhone}
             onChange={(e) => setTestPhone(e.target.value)}
-            className="flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+            className="flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
           />
           <button
             type="button"
-            onClick={handleTest}
+            onClick={() => void handleTest()}
             disabled={testLoading || !testPhone}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-500 text-[11px] font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-500 text-[11px] font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
           >
             {testLoading ? (
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -459,12 +934,10 @@ function WhatsAppConnectedPanel({
           placeholder="Custom message (optional)"
           value={testMessage}
           onChange={(e) => setTestMessage(e.target.value)}
-          className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+          className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
         />
         {testResult && (
-          <p className={`text-[11px] ${testResult.startsWith('✅') ? 'text-success-400' : 'text-danger-400'}`}>
-            {testResult}
-          </p>
+          <p className="text-[11px] text-ivory-muted">{testResult}</p>
         )}
       </div>
 
@@ -473,16 +946,16 @@ function WhatsAppConnectedPanel({
         <button
           type="button"
           onClick={onRefresh}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-bronze text-[11px] text-ivory-muted hover:text-ivory hover:border-bronze-light transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-bronze text-[11px] text-ivory-muted hover:text-ivory"
         >
           <RefreshCw className="w-3 h-3" />
           Refresh
         </button>
         <button
           type="button"
-          onClick={handleDisconnect}
+          onClick={() => void handleDisconnect()}
           disabled={disconnecting}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-danger-600/40 bg-danger-100/20 text-[11px] text-danger-400 hover:bg-danger-100/40 disabled:opacity-40 transition-colors"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-danger-600/40 bg-danger-100/20 text-[11px] text-danger-400 hover:bg-danger-100/40 disabled:opacity-40"
         >
           {disconnecting ? (
             <Loader2 className="w-3 h-3 animate-spin" />
@@ -496,15 +969,6 @@ function WhatsAppConnectedPanel({
   );
 }
 
-function InfoRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center gap-2 text-[11px]">
-      <span className="text-ivory-faint w-28 shrink-0">{label}</span>
-      <span className="text-ivory">{value}</span>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Connector Card
 // ---------------------------------------------------------------------------
@@ -514,15 +978,19 @@ function ConnectorCard({
   expanded,
   onToggle,
   waStatus,
+  agents,
   onOpenConfig,
   onWhatsAppRefresh,
+  onOpenInbox,
 }: {
   connector: Connector;
   expanded: boolean;
   onToggle: () => void;
   waStatus: WhatsAppStatus | null;
+  agents: Agent[];
   onOpenConfig: () => void;
   onWhatsAppRefresh: () => void;
+  onOpenInbox?: () => void;
 }) {
   const Icon = CATEGORY_ICONS[connector.category] ?? Plug;
   const isWhatsApp = connector.id === 'whatsapp';
@@ -548,7 +1016,9 @@ function ConnectorCard({
       </div>
 
       <p className="mt-3 text-xs leading-relaxed text-ivory-muted">
-        {connector.description}
+        {isWhatsApp
+          ? 'Connect your WhatsApp Business account and let your AI agents handle conversations and business tasks.'
+          : connector.description}
       </p>
 
       <p className="mt-2.5 flex items-start gap-1.5 text-[11px] text-ivory-faint">
@@ -573,29 +1043,30 @@ function ConnectorCard({
         </p>
       )}
 
-      {/* WhatsApp: Configure / Connected panel */}
       {isWhatsApp && connector.available && (
         <div className="mt-3">
           {isConnected && waStatus ? (
             <WhatsAppConnectedPanel
               waStatus={waStatus}
+              agents={agents}
               onDisconnect={onWhatsAppRefresh}
               onRefresh={onWhatsAppRefresh}
+              onOpenInbox={onOpenInbox}
             />
           ) : (
             <button
               type="button"
               onClick={onOpenConfig}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-500 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
             >
-              <Plug className="w-3.5 h-3.5" />
-              Configure WhatsApp
+              <MessageCircle className="w-3.5 h-3.5" />
+              Connect WhatsApp
             </button>
           )}
         </div>
       )}
 
-      <div className="mt-auto border-t border-bronze-faint pt-2.5">
+      <div className="mt-auto border-t border-bronze-faint pt-2.5 mt-3">
         <button
           type="button"
           onClick={onToggle}
@@ -626,9 +1097,6 @@ function ConnectorCard({
                   </code>
                 ))}
               </div>
-              <p className="mt-1.5 text-[10px] text-ivory-faint">
-                Names only. This page never reads, displays or stores values.
-              </p>
             </div>
 
             {connector.scopes.length > 0 && (
@@ -680,7 +1148,11 @@ function ConnectorCard({
 // Main View
 // ---------------------------------------------------------------------------
 
-export default function ConnectorsView() {
+export default function ConnectorsView({
+  onNavigate,
+}: {
+  onNavigate?: (view: View) => void;
+}) {
   useAuth();
   const [connectors, setConnectors] = useState<Connector[] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -688,8 +1160,8 @@ export default function ConnectorsView() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState('All');
 
-  // WhatsApp state
   const [waStatus, setWaStatus] = useState<WhatsAppStatus | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
   const [configModalOpen, setConfigModalOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -714,13 +1186,16 @@ export default function ConnectorsView() {
       const status = await getWhatsAppStatus();
       setWaStatus(status);
     } catch {
-      // WhatsApp status unavailable — ignore silently
       setWaStatus(null);
     }
   }, []);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([load(), loadWhatsAppStatus()]);
+    await Promise.all([
+      load(),
+      loadWhatsAppStatus(),
+      api.listAgents().then(setAgents).catch(() => setAgents([])),
+    ]);
   }, [load, loadWhatsAppStatus]);
 
   useEffect(() => {
@@ -744,15 +1219,14 @@ export default function ConnectorsView() {
   const connected = (connectors ?? []).filter((item) => item.connected).length;
   const total = connectors?.length ?? 0;
 
-  // Dynamic info banner
   const infoBanner = useMemo(() => {
     if (connected > 0) {
-      return `${connected} integration${connected > 1 ? 's' : ''} connected. Webhook endpoints and credentials are secured.`;
+      return `${connected} integration${connected > 1 ? 's' : ''} connected. Credentials are encrypted at rest and webhooks are verified.`;
     }
     if (available > 0) {
-      return `${available} connector${available > 1 ? 's' : ''} available for configuration. Click "Configure" to connect your credentials.`;
+      return `${available} connector${available > 1 ? 's' : ''} ready to connect. Click "Connect WhatsApp" to link your Business account and bind an AI agent.`;
     }
-    return 'No integration is connected. Adapters, encrypted credential storage and webhook verification arrive with each provider\u2019s credentials — this page only shows the catalogue and setup requirements.';
+    return 'No integration is connected yet.';
   }, [connected, available]);
 
   return (
@@ -768,7 +1242,7 @@ export default function ConnectorsView() {
             Connectors
           </h1>
           <p className="mt-1 text-sm text-ivory-muted">
-            Manage integrations and connect PONDO to external channels.
+            Manage integrations and connect PONDO AI agents to external channels.
           </p>
         </div>
         <button
@@ -856,8 +1330,10 @@ export default function ConnectorsView() {
                 )
               }
               waStatus={connector.id === 'whatsapp' ? waStatus : null}
+              agents={agents}
               onOpenConfig={() => setConfigModalOpen(true)}
               onWhatsAppRefresh={() => void refreshAll()}
+              onOpenInbox={onNavigate ? () => onNavigate('whatsapp-inbox') : undefined}
             />
           ))}
         </div>
@@ -866,11 +1342,9 @@ export default function ConnectorsView() {
       <p className="mt-8 flex items-start gap-2 text-[11px] leading-relaxed text-ivory-faint">
         <Plug className="w-3.5 h-3.5 mt-0.5 shrink-0" />
         Agents can only use a connector once its adapter exists and the
-        workspace has connected an account. Until then, connector-dependent
-        capabilities stay unavailable and cannot be published.
+        workspace has connected an account.
       </p>
 
-      {/* WhatsApp Config Modal */}
       <AnimatePresence>
         {configModalOpen && (
           <WhatsAppConfigModal

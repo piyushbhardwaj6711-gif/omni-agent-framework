@@ -96,8 +96,8 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
       }`}
     >
       {!isUser && (
-        <div className="flex-shrink-0 w-8 h-8 rounded-full bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center shadow-pill">
-          <Bot className="h-4 w-4 text-canvas-deep" />
+        <div className="flex-shrink-0 w-8 h-8 rounded-full bg-gradient-to-br from-[#F0C273] to-[#D9A24A] flex items-center justify-center shadow-pill">
+          <Bot className="h-4 w-4 text-ink" />
         </div>
       )}
 
@@ -105,7 +105,7 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
         <div
           className={`px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
             isUser
-              ? 'bg-brand-500 text-[#171411] rounded-2xl rounded-br-sm shadow-pill'
+              ? 'bg-brand-500 text-ink rounded-2xl rounded-br-sm shadow-pill'
               : 'bg-canvas-overlay border border-bronze text-ivory rounded-2xl rounded-tl-sm shadow-pill'
           }`}
         >

@@ -57,7 +57,7 @@ export default function LeadsView() {
           <p className="text-sm text-danger-400 font-medium">{error}</p>
           <button
             onClick={handleRefresh}
-            className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-[#171411] text-sm font-semibold hover:bg-brand-400 transition-colors"
+            className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 transition-colors"
           >
             <RefreshCw className="w-4 h-4" />
             Retry
@@ -102,10 +102,10 @@ export default function LeadsView() {
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-peach-300">Cold</span>
-            <Snowflake className="w-4 h-4 text-peach-300" />
+            <span className="text-xs font-bold uppercase tracking-wider text-brand-700">Cold</span>
+            <Snowflake className="w-4 h-4 text-brand-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-peach-300">{coldCount}</div>
+          <div className="mt-2 text-2xl font-bold text-brand-700">{coldCount}</div>
         </Card>
       </div>
 

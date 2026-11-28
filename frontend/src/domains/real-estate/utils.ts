@@ -42,9 +42,9 @@ export function getTemperatureColor(temp: string): string {
     case 'WARM':
       return 'bg-warning-100 text-warning-400 border-warning-200';
     case 'COLD':
-      return 'bg-peach-500/10 text-peach-300 border-peach-500/20';
+      return 'bg-peach-500/10 text-brand-700 border-peach-500/20';
     default:
-      return 'bg-white/[0.06] text-ivory-muted border-bronze';
+      return 'bg-canvas-raised text-ivory-muted border-bronze';
   }
 }
 
@@ -55,7 +55,7 @@ export function getStatusColor(status: string): string {
   const upper = status.toUpperCase();
   switch (upper) {
     case 'NEW':
-      return 'bg-peach-500/10 text-peach-300';
+      return 'bg-peach-500/10 text-brand-700';
     case 'CONTACTED':
       return 'bg-brand-500/10 text-brand-300';
     case 'QUALIFIED':
@@ -65,11 +65,11 @@ export function getStatusColor(status: string): string {
     case 'CONVERTED':
       return 'bg-success-200 text-success-400';
     case 'LOST':
-      return 'bg-white/[0.06] text-ivory-faint';
+      return 'bg-canvas-raised text-ivory-faint';
     case 'SITE_VISIT_SCHEDULED':
       return 'bg-peach-200 text-peach-700';
     default:
-      return 'bg-white/[0.06] text-ivory-muted';
+      return 'bg-canvas-raised text-ivory-muted';
   }
 }
 

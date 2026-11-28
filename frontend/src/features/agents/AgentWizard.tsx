@@ -239,7 +239,7 @@ export default function AgentWizard({
                 disabled={index > stepIndex}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
                   state === 'current'
-                    ? 'border-brand-500/60 bg-brand-500/10 text-peach-200'
+                    ? 'border-brand-500/60 bg-brand-500/10 text-brand-700'
                     : state === 'done'
                       ? 'border-bronze bg-canvas-raised text-ivory-muted hover:border-bronze-light'
                       : 'border-bronze-faint text-ivory-faint cursor-default'
@@ -250,7 +250,7 @@ export default function AgentWizard({
                     state === 'done'
                       ? 'bg-success-600/30 text-success-400'
                       : state === 'current'
-                        ? 'bg-brand-500 text-canvas-deep'
+                        ? 'bg-brand-500 text-ink'
                         : 'bg-canvas-raised text-ivory-faint'
                   }`}
                 >
@@ -329,7 +329,7 @@ export default function AgentWizard({
                 <button
                   type="button"
                   onClick={() => update('instructions', starterInstructions(draft.name))}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3 py-1.5 text-[11px] text-peach-200 hover:border-brand-500/50 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3 py-1.5 text-[11px] text-brand-700 hover:border-brand-500/50 transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   Use starter template
@@ -386,7 +386,7 @@ export default function AgentWizard({
                       <span
                         className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                           selected && !disabled
-                            ? 'bg-brand-500 border-brand-500 text-canvas-deep'
+                            ? 'bg-brand-500 border-brand-500 text-ink'
                             : 'border-bronze-light'
                         }`}
                       >
@@ -421,7 +421,7 @@ export default function AgentWizard({
               <button
                 type="button"
                 onClick={() => setShowAllCaps((value) => !value)}
-                className="text-[11px] text-peach-200 hover:text-peach-100 transition-colors"
+                className="text-[11px] text-brand-700 hover:text-brand-800 transition-colors"
               >
                 {showAllCaps
                   ? `Hide ${hiddenCount} unavailable capabilities`
@@ -553,7 +553,7 @@ export default function AgentWizard({
                     draft.capabilities.map((id) => (
                       <span
                         key={id}
-                        className="rounded-full border border-bronze px-2 py-0.5 text-[11px] text-peach-200"
+                        className="rounded-full border border-bronze px-2 py-0.5 text-[11px] text-brand-700"
                       >
                         {labelFor(catalog.capabilities, id)}
                       </span>
@@ -615,7 +615,7 @@ export default function AgentWizard({
               <button
                 type="button"
                 onClick={goNext}
-                className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-canvas-deep hover:bg-brand-400 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-ink hover:bg-brand-400 transition-colors"
               >
                 Continue
                 <ArrowRight className="w-3.5 h-3.5" />

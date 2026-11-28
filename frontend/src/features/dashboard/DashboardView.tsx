@@ -148,10 +148,10 @@ export default function DashboardView() {
 
         <Card className="p-4 border-l-4 border-l-peach-400">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-peach-300">Cold Leads</span>
-            <Snowflake className="w-4 h-4 text-peach-300" />
+            <span className="text-xs font-bold uppercase tracking-wider text-brand-700">Cold Leads</span>
+            <Snowflake className="w-4 h-4 text-brand-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-peach-300">
+          <div className="mt-2 text-2xl font-bold text-brand-700">
             {data?.cold_leads || 1}
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Exploratory stage</div>

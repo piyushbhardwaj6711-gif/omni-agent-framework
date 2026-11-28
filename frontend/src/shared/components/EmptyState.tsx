@@ -30,7 +30,7 @@ export default function EmptyState({
       {action && (
         <button
           onClick={action.onClick}
-          className="mt-6 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-[#171411] text-sm font-semibold hover:bg-brand-400 transition-colors"
+          className="mt-6 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 transition-colors"
         >
           {action.label}
         </button>

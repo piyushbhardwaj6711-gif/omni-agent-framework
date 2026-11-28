@@ -36,11 +36,11 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-canvas font-sans">
-      {/* Ambient warm background — subtle brand waves across the workspace */}
+      {/* Ambient warm background — soft gold washes across the workspace */}
       <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-48 -right-32 w-[640px] h-[640px] rounded-full bg-[radial-gradient(circle,rgba(200,121,80,0.13),transparent_65%)] blur-3xl" />
-        <div className="absolute top-1/3 -left-48 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle,rgba(232,185,154,0.06),transparent_65%)] blur-3xl" />
-        <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(200,121,80,0.07),transparent_65%)] blur-3xl" />
+        <div className="absolute -top-48 -right-32 w-[640px] h-[640px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.16),transparent_65%)] blur-3xl" />
+        <div className="absolute top-1/3 -left-48 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle,rgba(234,190,140,0.16),transparent_65%)] blur-3xl" />
+        <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.08),transparent_65%)] blur-3xl" />
       </div>
 
       <div className="relative flex min-h-screen">
@@ -59,7 +59,7 @@ export default function App() {
                 exit={{ opacity: 0 }}
                 aria-label="Close navigation"
                 onClick={() => setMobileNavOpen(false)}
-                className="fixed inset-0 z-40 bg-black/60 lg:hidden cursor-default"
+                className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-sm lg:hidden cursor-default"
               />
               <motion.div
                 initial={{ x: -280 }}
@@ -86,7 +86,7 @@ export default function App() {
             onNavigate={navigate}
           />
 
-          <main className="flex-1 min-h-0 px-4 sm:px-8 lg:px-12 pb-6 overflow-y-auto">
+          <main className="flex-1 min-h-0 px-4 sm:px-8 lg:px-10 pb-6 overflow-y-auto">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeView === 'chat' ? `chat-${chatKey}` : activeView}

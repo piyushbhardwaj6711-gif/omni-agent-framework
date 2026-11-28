@@ -12,13 +12,13 @@
   }
 
   ::selection {
-    @apply bg-brand-500/30 text-ivory;
+    @apply bg-brand-200 text-ink;
   }
 
   /* Slim warm scrollbar */
   * {
     scrollbar-width: thin;
-    scrollbar-color: #3b3028 transparent;
+    scrollbar-color: #d9c9b2 transparent;
   }
 
   *::-webkit-scrollbar {
@@ -31,27 +31,27 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #3b3028;
+    background-color: #d9c9b2;
     border-radius: 9999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: #4a3b30;
+    background-color: #c8b69c;
   }
 
-  /* Dark autofill fix (Chrome) */
+  /* Light autofill fix (Chrome) */
   input:-webkit-autofill,
   input:-webkit-autofill:hover,
   input:-webkit-autofill:focus {
-    -webkit-text-fill-color: #f5eee6;
-    -webkit-box-shadow: 0 0 0 1000px #241d18 inset;
+    -webkit-text-fill-color: #28221c;
+    -webkit-box-shadow: 0 0 0 1000px #fffcf7 inset;
     transition: background-color 9999s ease-in-out 0s;
   }
 
   :focus-visible {
-    outline: 2px solid rgba(200, 121, 80, 0.6);
+    outline: 2px solid rgba(184, 128, 31, 0.55);
     outline-offset: 2px;
   }
 }

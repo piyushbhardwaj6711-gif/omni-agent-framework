@@ -16,7 +16,7 @@ function getActivityIcon(action: string) {
   if (action.includes('MESSAGE')) return <MessageSquare className="w-3.5 h-3.5 text-brand-400" />;
   if (action.includes('VISIT') || action.includes('BOOK')) return <Calendar className="w-3.5 h-3.5 text-success-400" />;
   if (action.includes('LEAD')) return <UserCheck className="w-3.5 h-3.5 text-warning-400" />;
-  if (action.includes('SCORE') || action.includes('ACTION')) return <Sparkles className="w-3.5 h-3.5 text-peach-300" />;
+  if (action.includes('SCORE') || action.includes('ACTION')) return <Sparkles className="w-3.5 h-3.5 text-brand-700" />;
   return <Zap className="w-3.5 h-3.5 text-ivory-muted" />;
 }
 

@@ -11,11 +11,11 @@ interface BadgeProps {
 }
 
 const variantClasses: Record<BadgeVariant, string> = {
-  default: 'bg-white/[0.06] text-ivory-muted border border-bronze',
+  default: 'bg-canvas-raised text-ivory-muted border border-bronze',
   success: 'bg-success-100 text-success-400 border border-success-200',
   warning: 'bg-warning-100 text-warning-400 border border-warning-200',
   danger: 'bg-danger-100 text-danger-400 border border-danger-200',
-  info: 'bg-peach-500/10 text-peach-300 border border-peach-500/20',
+  info: 'bg-peach-500/10 text-brand-700 border border-peach-500/20',
 };
 
 const sizeClasses: Record<BadgeSize, string> = {

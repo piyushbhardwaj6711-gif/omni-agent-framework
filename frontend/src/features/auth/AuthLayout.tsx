@@ -10,23 +10,23 @@ interface AuthLayoutProps {
 
 /**
  * Full-screen shell for the login and first-run setup screens. Reuses the
- * workspace's charcoal / terracotta identity without any new visual language.
+ * workspace's cream / gold identity without any new visual language.
  */
 export default function AuthLayout({ children, footerNote }: AuthLayoutProps) {
   return (
     <div className="relative min-h-screen bg-canvas font-sans flex flex-col overflow-hidden">
       {/* Ambient warm background, matching the app shell */}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -top-48 -right-32 w-[620px] h-[620px] rounded-full bg-[radial-gradient(circle,rgba(200,121,80,0.15),transparent_65%)] blur-3xl" />
-        <div className="absolute top-1/3 -left-48 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle,rgba(232,185,154,0.07),transparent_65%)] blur-3xl" />
-        <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(200,121,80,0.08),transparent_65%)] blur-3xl" />
+        <div className="absolute -top-48 -right-32 w-[620px] h-[620px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.18),transparent_65%)] blur-3xl" />
+        <div className="absolute top-1/3 -left-48 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle,rgba(234,190,140,0.14),transparent_65%)] blur-3xl" />
+        <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.10),transparent_65%)] blur-3xl" />
       </div>
 
       <header className="relative z-10 px-6 sm:px-10 pt-7">
         <div className="flex items-center gap-2.5">
           <PondoMark size="sm" />
-          <span className="text-xl font-bold tracking-tight text-ivory lowercase">
-            pondo
+          <span className="text-xl font-bold tracking-tight text-ivory">
+            PONDO
           </span>
         </div>
       </header>

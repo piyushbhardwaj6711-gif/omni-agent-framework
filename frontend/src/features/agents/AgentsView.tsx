@@ -193,7 +193,7 @@ export default function AgentsView() {
               type="button"
               onClick={() => setMode('create')}
               disabled={!catalog}
-              className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-canvas-deep hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-ink hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               New agent
@@ -250,7 +250,7 @@ export default function AgentsView() {
               type="button"
               onClick={() => setMode('create')}
               disabled={!catalog}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-canvas-deep hover:bg-brand-400 disabled:opacity-40 transition-colors"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-ink hover:bg-brand-400 disabled:opacity-40 transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               Build your first agent
@@ -297,7 +297,7 @@ export default function AgentsView() {
                 {agent.capabilities.slice(0, 3).map((id) => (
                   <span
                     key={id}
-                    className="rounded-full border border-bronze px-2 py-0.5 text-[10px] text-peach-200"
+                    className="rounded-full border border-bronze px-2 py-0.5 text-[10px] text-brand-700"
                   >
                     {catalog ? labelFor(catalog.capabilities, id) : id}
                   </span>
@@ -317,7 +317,7 @@ export default function AgentsView() {
                         agent.validation.issues.length === 1 ? '' : 's'
                       } outstanding`}
                 </span>
-                <span className="inline-flex items-center gap-1 text-[11px] text-ivory-muted group-hover:text-peach-200 transition-colors">
+                <span className="inline-flex items-center gap-1 text-[11px] text-ivory-muted group-hover:text-brand-700 transition-colors">
                   Open
                   <ChevronRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
                 </span>

@@ -133,7 +133,7 @@ export default function PropertyCard({
         {onBookVisit && (
           <button
             onClick={() => onBookVisit(property)}
-            className="mt-2.5 w-full py-2 rounded-lg bg-brand-500 text-[#171411] text-xs font-semibold hover:bg-brand-400 transition-colors"
+            className="mt-2.5 w-full py-2 rounded-lg bg-brand-500 text-ink text-xs font-semibold hover:bg-brand-400 transition-colors"
           >
             📅 Book Site Visit
           </button>

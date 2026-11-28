@@ -130,7 +130,7 @@ export default function VisionView() {
   return (
     <div className="max-w-6xl space-y-12 pb-16">
       {/* Hero Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-800 via-brand-900 to-canvas-deep p-8 sm:p-12 text-ivory shadow-card border border-bronze">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#FFF9EE] via-[#FCEFD9] to-[#F7E1BD] p-8 sm:p-12 text-ivory shadow-card border border-bronze">
         <div className="relative z-10 max-w-3xl space-y-4">
           <Badge variant="info" size="sm">
             PONDO Roadmap & Architectural Blueprint
@@ -138,16 +138,16 @@ export default function VisionView() {
 
           <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-tight">
             From Vertical Real Estate AI <br />
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-peach-200 via-brand-300 to-peach-400">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand-600 via-brand-700 to-brand-800">
               To Enterprise AI Operating Layer
             </span>
           </h1>
 
-          <p className="text-sm sm:text-base text-peach-200/80 leading-relaxed font-light">
+          <p className="text-sm sm:text-base text-ivory-muted leading-relaxed font-light">
             PONDO V0 demonstrates the fundamental truth: <strong className="text-ivory">raw inquiries can be autonomously understood, grounded in real inventory, and converted into prioritized business opportunities</strong>. Below is the planned architecture progression from V0 Demo to the full Enterprise Platform.
           </p>
 
-          <div className="pt-2 flex flex-wrap items-center gap-3 text-xs text-peach-300/70">
+          <div className="pt-2 flex flex-wrap items-center gap-3 text-xs text-ivory-faint">
             <span className="flex items-center gap-1 font-semibold text-ivory">
               <CheckCircle2 className="w-4 h-4 text-success-400" /> V0 Demo Built
             </span>
@@ -222,7 +222,7 @@ export default function VisionView() {
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-black px-2 py-0.5 rounded ${
                     item.current
-                      ? 'bg-brand-500 text-[#171411]'
+                      ? 'bg-brand-500 text-ink'
                       : 'bg-canvas-deep text-ivory-muted border border-bronze'
                   }`}>
                     {item.step}

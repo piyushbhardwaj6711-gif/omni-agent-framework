@@ -97,7 +97,7 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
               Budget: {budgetText}
             </span>
             {lead.financing_needed && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-peach-500/10 text-peach-300 border border-peach-500/20">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-peach-500/10 text-brand-700 border border-peach-500/20">
                 <CreditCard className="w-3.5 h-3.5" />
                 Loan Required (80%)
               </span>
@@ -123,7 +123,7 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
 
           <button
             onClick={() => setExpanded(!expanded)}
-            className="p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-white/[0.06] transition-colors"
+            className="p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
             title="Expand Details"
             aria-expanded={expanded}
           >
@@ -169,7 +169,7 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
                       isHot ? 'Confirm Site Visit' : 'Send WhatsApp Brochure'
                     )
                   }
-                  className="shrink-0 px-3 py-1.5 rounded-md bg-brand-500 hover:bg-brand-400 text-[#171411] text-xs font-semibold transition-colors"
+                  className="shrink-0 px-3 py-1.5 rounded-md bg-brand-500 hover:bg-brand-400 text-ink text-xs font-semibold transition-colors"
                 >
                   Execute Action
                 </button>

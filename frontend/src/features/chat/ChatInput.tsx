@@ -52,7 +52,7 @@ export default function ChatInput({
                 if (!disabled) onSend(reply);
               }}
               disabled={disabled}
-              className="flex-shrink-0 text-xs px-3 py-1.5 rounded-full border border-bronze text-peach-300 bg-canvas-raised hover:border-brand-500/50 hover:text-peach-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-shrink-0 text-xs px-3 py-1.5 rounded-full border border-bronze text-brand-700 bg-canvas-raised hover:border-brand-500/50 hover:text-brand-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {reply}
             </button>
@@ -79,7 +79,7 @@ export default function ChatInput({
           onClick={handleSend}
           disabled={disabled || !text.trim()}
           aria-label="Send message"
-          className="flex-shrink-0 w-10 h-10 rounded-xl bg-brand-500 text-canvas-deep flex items-center justify-center hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+          className="flex-shrink-0 w-10 h-10 rounded-xl bg-brand-500 text-ink flex items-center justify-center hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
         >
           <Send className="h-4 w-4" />
         </button>

@@ -16,6 +16,8 @@ interface ComposerActionsProps {
   onNavigate: (view: View) => void;
   /** Disabled while the conversation is streaming a reply. */
   disabled?: boolean;
+  /** Round icon for chat, labelled pill for the home composer. */
+  variant?: 'icon' | 'pill';
 }
 
 interface MenuEntry {
@@ -37,6 +39,7 @@ interface MenuEntry {
 export default function ComposerActions({
   onNavigate,
   disabled = false,
+  variant = 'icon',
 }: ComposerActionsProps) {
   const [open, setOpen] = useState(false);
   const [agentsLoading, setAgentsLoading] = useState(false);
@@ -145,18 +148,38 @@ export default function ComposerActions({
         type="button"
         onClick={() => setOpen((value) => !value)}
         disabled={disabled}
-        aria-label="Composer actions"
+        aria-label={variant === 'pill' ? 'Composer tools' : 'Composer actions'}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={`p-2.5 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-          open
-            ? 'text-ivory bg-white/[0.08]'
-            : 'text-ivory-faint hover:text-ivory hover:bg-white/[0.06]'
-        }`}
+        className={
+          variant === 'pill'
+            ? `inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                open
+                  ? 'border-brand-400 bg-brand-50 text-ivory'
+                  : 'border-bronze bg-canvas-overlay text-ivory hover:bg-canvas-raised'
+              }`
+            : `p-2.5 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                open
+                  ? 'text-ivory bg-canvas-raised'
+                  : 'text-ivory-faint hover:text-ivory hover:bg-canvas-raised'
+              }`
+        }
       >
-        <Plus
-          className={`w-5 h-5 transition-transform duration-150 ${open ? 'rotate-45' : ''}`}
-        />
+        {variant === 'pill' ? (
+          <>
+            <Paperclip className="w-4 h-4" />
+            <span>Attach &amp; tools</span>
+            <ChevronRight
+              className={`w-3.5 h-3.5 text-ivory-faint transition-transform duration-150 ${
+                open ? 'rotate-90' : ''
+              }`}
+            />
+          </>
+        ) : (
+          <Plus
+            className={`w-5 h-5 transition-transform duration-150 ${open ? 'rotate-45' : ''}`}
+          />
+        )}
       </button>
 
       <AnimatePresence>
@@ -168,7 +191,9 @@ export default function ComposerActions({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.98 }}
             transition={{ duration: 0.13, ease: 'easeOut' }}
-            className="absolute bottom-full left-0 mb-2 w-[300px] rounded-2xl border border-bronze bg-canvas-soft shadow-card overflow-hidden z-40"
+            className={`absolute left-0 w-[300px] rounded-2xl border border-bronze bg-canvas-soft shadow-card overflow-hidden z-40 ${
+              variant === 'pill' ? 'top-full mt-2' : 'bottom-full mb-2'
+            }`}
           >
             <div className="px-3 pt-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ivory-faint">
               Add to this conversation
@@ -186,7 +211,7 @@ export default function ComposerActions({
                       onClick={entry.onSelect}
                       className={`w-full flex items-start gap-3 px-3 py-2.5 text-left transition-colors ${
                         entry.available
-                          ? 'hover:bg-white/[0.05] focus-visible:bg-white/[0.05] focus-visible:outline-none'
+                          ? 'hover:bg-canvas-raised focus-visible:bg-canvas-raised focus-visible:outline-none'
                           : 'opacity-45 cursor-not-allowed'
                       }`}
                     >

@@ -302,7 +302,7 @@ export default function AgentDetail({
               type="button"
               onClick={() => runAction('publish', () => publishAgent(agent.id))}
               disabled={busy !== null}
-              className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-3.5 py-1.5 text-[11px] font-medium text-canvas-deep hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-3.5 py-1.5 text-[11px] font-medium text-ink hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
               {busy === 'publish' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -361,7 +361,7 @@ export default function AgentDetail({
               type="button"
               onClick={handleDelete}
               disabled={busy !== null}
-              className="inline-flex items-center gap-1.5 rounded-full bg-danger-600 px-3 py-1.5 font-medium text-canvas-deep hover:bg-danger-500 disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-full bg-danger-600 px-3 py-1.5 font-medium text-ink hover:bg-danger-500 disabled:opacity-40 transition-colors"
             >
               {busy === 'delete' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -399,7 +399,7 @@ export default function AgentDetail({
               onClick={() => setTab(entry.id)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs border-b-2 -mb-px transition-colors ${
                 tab === entry.id
-                  ? 'border-brand-500 text-peach-200'
+                  ? 'border-brand-500 text-brand-700'
                   : 'border-transparent text-ivory-muted hover:text-ivory'
               }`}
             >
@@ -471,7 +471,7 @@ export default function AgentDetail({
                   agent.capabilities.map((id) => (
                     <span
                       key={id}
-                      className="rounded-full border border-bronze px-2 py-0.5 text-[11px] text-peach-200"
+                      className="rounded-full border border-bronze px-2 py-0.5 text-[11px] text-brand-700"
                     >
                       {labelFor(catalog.capabilities, id)}
                     </span>
@@ -517,7 +517,7 @@ export default function AgentDetail({
                 type="button"
                 onClick={handleTest}
                 disabled={testing || testMessage.trim().length === 0}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-4 py-2.5 text-xs font-medium text-canvas-deep hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-4 py-2.5 text-xs font-medium text-ink hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {testing ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -635,7 +635,7 @@ export default function AgentDetail({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-brand-500/15 border border-brand-500/40 px-2 py-0.5 text-[10px] font-medium text-peach-200">
+                      <span className="rounded-full bg-brand-500/15 border border-brand-500/40 px-2 py-0.5 text-[10px] font-medium text-brand-700">
                         v{version.version}
                       </span>
                       <span className="text-sm text-ivory">

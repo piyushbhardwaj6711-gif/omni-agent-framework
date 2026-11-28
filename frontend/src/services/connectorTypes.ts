@@ -1,4 +1,4 @@
-/** Types mirroring the connectors API (`backend/connectors/schemas.py`). */
+/** Types mirroring the connectors, Embedded Signup, and WhatsApp Inbox APIs. */
 
 export type ConnectorStatus = 'not_available' | 'not_configured' | 'connected';
 
@@ -39,6 +39,44 @@ export interface WhatsAppConnectPayload {
   agent_id?: string;
 }
 
+export interface WhatsAppEmbeddedSignupStartPayload {
+  country_code: string;
+  phone_number: string;
+  agent_id?: string;
+}
+
+export interface WhatsAppEmbeddedSignupStartResult {
+  valid: boolean;
+  normalized_phone: string;
+  embedded_signup_available: boolean;
+  meta_app_id?: string | null;
+  embedded_signup_config_id?: string | null;
+  state_nonce: string;
+  message: string;
+}
+
+export interface WhatsAppEmbeddedSignupCompletePayload {
+  code: string;
+  waba_id: string;
+  phone_number_id?: string;
+  agent_id?: string;
+}
+
+export interface WhatsAppSettingsUpdatePayload {
+  agent_id?: string | null;
+  automation_paused?: boolean;
+  handoff_enabled?: boolean;
+}
+
+export interface WhatsAppInboxStats {
+  total_conversations: number;
+  active_conversations: number;
+  human_handling: number;
+  total_unread: number;
+  total_customers: number;
+  total_messages: number;
+}
+
 export interface WhatsAppStatus {
   connected: boolean;
   status: string;
@@ -50,8 +88,17 @@ export interface WhatsAppStatus {
   webhook_url: string;
   agent_id?: string | null;
   agent_name?: string | null;
+  business_account_status?: string | null;
+  messaging_capability_status?: string | null;
+  automation_paused?: boolean;
+  handoff_enabled?: boolean;
+  connected_at?: string | null;
   last_webhook_at?: string | null;
   status_details?: string | null;
+  embedded_signup_available?: boolean;
+  meta_app_id?: string | null;
+  embedded_signup_config_id?: string | null;
+  stats?: WhatsAppInboxStats | null;
 }
 
 export interface WhatsAppTestMessagePayload {
@@ -63,4 +110,80 @@ export interface WhatsAppTestMessageResult {
   success: boolean;
   message_id: string;
   to_phone: string;
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp Inbox & Human Handoff
+// ---------------------------------------------------------------------------
+
+export type ConversationStatusType = 'active' | 'human_handling' | 'paused' | 'closed';
+export type HandlerType = 'ai' | 'human' | 'paused';
+
+export interface WhatsAppConversation {
+  id: string;
+  workspace_id: string;
+  customer_id: string;
+  customer_name: string;
+  customer_phone: string;
+  agent_id?: string | null;
+  agent_name?: string | null;
+  status: ConversationStatusType;
+  handler_type: HandlerType;
+  handled_by_user_id?: string | null;
+  subject: string;
+  unread_count: number;
+  message_count: number;
+  last_message_preview: string;
+  last_message_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface WhatsAppMessageItem {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  from_phone: string;
+  to_phone: string;
+  message_type: string;
+  body: string;
+  status: string;
+  error_code?: string | null;
+  error_message?: string | null;
+  sender_type?: 'customer' | 'ai' | 'human';
+  agent_name?: string | null;
+  conversation_id?: string | null;
+  created_at?: string | null;
+}
+
+export interface WhatsAppCustomerDetail {
+  id: string;
+  phone: string;
+  name: string;
+  profile_name?: string | null;
+  email?: string | null;
+  notes: string;
+  tags: string[];
+  first_seen_at?: string | null;
+  last_seen_at?: string | null;
+  conversation_count?: number;
+  total_messages?: number;
+}
+
+export interface AgentExecutionRecord {
+  id: string;
+  agent_id?: string | null;
+  tool_name?: string | null;
+  intent: string;
+  success: boolean;
+  error_message?: string | null;
+  duration_ms?: number | null;
+  response_text: string;
+  created_at?: string | null;
+}
+
+export interface WhatsAppTemplateItem {
+  name: string;
+  language: string;
+  status: string;
+  category: string;
 }

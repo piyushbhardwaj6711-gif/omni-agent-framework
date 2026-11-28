@@ -218,7 +218,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
           Account
         </div>
         <div className="flex items-start gap-4">
-          <span className="w-14 h-14 rounded-full bg-peach-300 text-[#171411] flex items-center justify-center text-base font-bold shrink-0">
+          <span className="w-14 h-14 rounded-full bg-peach-300 text-ink flex items-center justify-center text-base font-bold shrink-0">
             {initials}
           </span>
           <div className="min-w-0">
@@ -365,7 +365,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               <button
                 type="submit"
                 disabled={passwordBusy}
-                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-[#171411] hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {passwordBusy && <Loader2 className="w-4 h-4 animate-spin" />}
                 {passwordBusy ? 'Updating…' : 'Update password'}
@@ -493,7 +493,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
         </p>
         <button
           onClick={() => onNavigate('vision')}
-          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-[#171411] text-sm font-semibold hover:bg-brand-400 transition-colors"
+          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 transition-colors"
         >
           <Route className="w-4 h-4" />
           View Roadmap
@@ -505,7 +505,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
         <div className="flex items-center gap-3">
           <PondoMark size="sm" />
           <div>
-            <div className="text-sm font-semibold text-ivory lowercase">pondo</div>
+            <div className="text-sm font-semibold text-ivory">PONDO</div>
             <div className="text-xs text-ivory-faint">
               AI Business Operating Platform • V0
             </div>

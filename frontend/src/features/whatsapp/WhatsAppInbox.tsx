@@ -1,0 +1,290 @@
+import { useCallback, useEffect, useState } from 'react';
+import { MessageCircle, Plug, RefreshCw } from 'lucide-react';
+import {
+  assignWhatsAppConversationAgent,
+  closeWhatsAppConversation,
+  getWhatsAppConversationExecutions,
+  getWhatsAppConversationMessages,
+  getWhatsAppCustomer,
+  getWhatsAppStats,
+  getWhatsAppStatus,
+  getWhatsAppTemplates,
+  handoffWhatsAppToHuman,
+  listWhatsAppConversations,
+  markWhatsAppConversationRead,
+  pauseWhatsAppAI,
+  resumeWhatsAppAI,
+  sendWhatsAppConversationMessage,
+  sendWhatsAppConversationTemplate,
+  updateWhatsAppCustomer,
+} from '../../services/connectors';
+import type {
+  AgentExecutionRecord,
+  WhatsAppConversation,
+  WhatsAppCustomerDetail,
+  WhatsAppInboxStats,
+  WhatsAppMessageItem,
+  WhatsAppStatus,
+  WhatsAppTemplateItem,
+} from '../../services/connectorTypes';
+import type { Agent } from '../../services/agentTypes';
+import { api } from '../../services/api';
+import ConversationList, { type InboxFilter } from './ConversationList';
+import MessageView from './MessageView';
+import CustomerContext from './CustomerContext';
+import type { View } from '../../shared/components/Sidebar';
+
+interface WhatsAppInboxProps {
+  onNavigate?: (view: View) => void;
+}
+
+export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
+  const [waStatus, setWaStatus] = useState<WhatsAppStatus | null>(null);
+  const [stats, setStats] = useState<WhatsAppInboxStats | null>(null);
+  const [conversations, setConversations] = useState<WhatsAppConversation[]>([]);
+  const [selectedConv, setSelectedConv] = useState<WhatsAppConversation | null>(null);
+  const [messages, setMessages] = useState<WhatsAppMessageItem[]>([]);
+  const [customer, setCustomer] = useState<WhatsAppCustomerDetail | null>(null);
+  const [executions, setExecutions] = useState<AgentExecutionRecord[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [templates, setTemplates] = useState<WhatsAppTemplateItem[]>([]);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState<InboxFilter>('all');
+  const [loadingList, setLoadingList] = useState(true);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const loadConversations = useCallback(async () => {
+    setLoadingList(true);
+    try {
+      const params: Record<string, any> = {};
+      if (filter === 'active') params.status = 'active';
+      if (filter === 'unread') params.unread_only = true;
+      if (filter === 'human') params.handler = 'human';
+      if (filter === 'ai') params.handler = 'ai';
+      if (searchQuery.trim()) params.q = searchQuery.trim();
+
+      const [convRes, statsRes, statusRes] = await Promise.all([
+        listWhatsAppConversations(params),
+        getWhatsAppStats(),
+        getWhatsAppStatus(),
+      ]);
+      setConversations(convRes.conversations ?? []);
+      setStats(statsRes);
+      setWaStatus(statusRes);
+    } finally {
+      setLoadingList(false);
+    }
+  }, [filter, searchQuery]);
+
+  const loadThreadDetails = useCallback(async (conv: WhatsAppConversation) => {
+    setLoadingThread(true);
+    try {
+      const [msgRes, custRes, execRes] = await Promise.all([
+        getWhatsAppConversationMessages(conv.id),
+        getWhatsAppCustomer(conv.customer_id),
+        getWhatsAppConversationExecutions(conv.id),
+      ]);
+      setMessages(msgRes.messages ?? []);
+      setCustomer(custRes);
+      setExecutions(execRes);
+      if (conv.unread_count > 0) {
+        await markWhatsAppConversationRead(conv.id);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === conv.id ? { ...c, unread_count: 0 } : c)),
+        );
+      }
+    } finally {
+      setLoadingThread(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConversations();
+    api.listAgents().then(setAgents).catch(() => setAgents([]));
+    getWhatsAppTemplates().then(setTemplates).catch(() => setTemplates([]));
+  }, [loadConversations]);
+
+  // Light background poll every 10s so incoming webhook messages appear live
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void loadConversations();
+      if (selectedConv) {
+        void loadThreadDetails(selectedConv);
+      }
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [loadConversations, loadThreadDetails, selectedConv]);
+
+  const handleSelectConversation = (conv: WhatsAppConversation) => {
+    setSelectedConv(conv);
+    void loadThreadDetails(conv);
+  };
+
+  const refreshSelected = async (updatedConv?: WhatsAppConversation) => {
+    if (updatedConv) {
+      setSelectedConv(updatedConv);
+      setConversations((prev) =>
+        prev.map((c) => (c.id === updatedConv.id ? updatedConv : c)),
+      );
+    }
+    const target = updatedConv || selectedConv;
+    if (target) {
+      await loadThreadDetails(target);
+    }
+    await loadConversations();
+  };
+
+  const handleSendMessage = async (text: string) => {
+    if (!selectedConv) return;
+    setSending(true);
+    try {
+      await sendWhatsAppConversationMessage(selectedConv.id, text);
+      await refreshSelected();
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendTemplate = async (name: string, lang: string) => {
+    if (!selectedConv) return;
+    setSending(true);
+    try {
+      await sendWhatsAppConversationTemplate(selectedConv.id, name, lang);
+      await refreshSelected();
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (waStatus && !waStatus.connected && conversations.length === 0) {
+    return (
+      <div className="max-w-3xl mx-auto py-16 text-center space-y-4">
+        <span className="w-14 h-14 mx-auto rounded-2xl border border-bronze bg-canvas-overlay flex items-center justify-center">
+          <MessageCircle className="w-7 h-7 text-brand-500" />
+        </span>
+        <h1 className="text-xl font-bold text-ivory">WhatsApp Inbox</h1>
+        <p className="text-sm text-ivory-muted max-w-md mx-auto">
+          Connect your WhatsApp Business number first so your AI agents can
+          receive customer messages, execute tasks, and sync threads here.
+        </p>
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('connectors')}
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
+          >
+            <Plug className="w-4 h-4" />
+            Connect WhatsApp
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-5.5rem)] rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden">
+      {/* Top Stats Strip */}
+      <div className="px-4 py-2.5 border-b border-bronze-faint bg-canvas-soft flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <MessageCircle className="w-4 h-4 text-brand-500" />
+          <h1 className="text-sm font-bold text-ivory">WhatsApp Inbox</h1>
+          {waStatus?.display_phone_number && (
+            <span className="rounded-full border border-success-600/40 bg-success-100/40 px-2.5 py-0.5 text-[10px] font-medium text-success-400">
+              {waStatus.display_phone_number}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-4 text-[11px] text-ivory-muted">
+          {stats && (
+            <>
+              <span>
+                Active: <strong className="text-ivory">{stats.active_conversations}</strong>
+              </span>
+              <span>
+                Human Handoff: <strong className="text-warning-400">{stats.human_handling}</strong>
+              </span>
+              <span>
+                Unread: <strong className="text-brand-500">{stats.total_unread}</strong>
+              </span>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadConversations()}
+            className="p-1.5 rounded-lg border border-bronze text-ivory-muted hover:text-ivory transition-colors"
+            title="Refresh inbox"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* 3-Panel Body */}
+      <div className="flex-1 min-h-0 flex">
+        <div className="w-80 shrink-0 h-full">
+          <ConversationList
+            conversations={conversations}
+            selectedId={selectedConv?.id ?? null}
+            onSelect={handleSelectConversation}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            filter={filter}
+            onFilterChange={setFilter}
+            loading={loadingList}
+          />
+        </div>
+
+        <MessageView
+          conversation={selectedConv}
+          messages={messages}
+          templates={templates}
+          loading={loadingThread}
+          sending={sending}
+          onSendMessage={handleSendMessage}
+          onSendTemplate={handleSendTemplate}
+          onHandoffToHuman={async () => {
+            if (!selectedConv) return;
+            const updated = await handoffWhatsAppToHuman(selectedConv.id);
+            await refreshSelected(updated);
+          }}
+          onResumeAI={async () => {
+            if (!selectedConv) return;
+            const updated = await resumeWhatsAppAI(selectedConv.id);
+            await refreshSelected(updated);
+          }}
+          onPauseAI={async () => {
+            if (!selectedConv) return;
+            const updated = await pauseWhatsAppAI(selectedConv.id);
+            await refreshSelected(updated);
+          }}
+          onCloseConversation={async () => {
+            if (!selectedConv) return;
+            const updated = await closeWhatsAppConversation(selectedConv.id);
+            await refreshSelected(updated);
+          }}
+        />
+
+        <CustomerContext
+          conversation={selectedConv}
+          customer={customer}
+          executions={executions}
+          agents={agents}
+          onAssignAgent={async (agentId) => {
+            if (!selectedConv) return;
+            const updated = await assignWhatsAppConversationAgent(selectedConv.id, agentId);
+            await refreshSelected(updated);
+          }}
+          onUpdateCustomer={async (updates) => {
+            if (!customer) return;
+            const updatedCust = await updateWhatsAppCustomer(customer.id, updates);
+            setCustomer((prev) => (prev ? { ...prev, ...updatedCust } : updatedCust));
+            await loadConversations();
+          }}
+        />
+      </div>
+    </div>
+  );
+}

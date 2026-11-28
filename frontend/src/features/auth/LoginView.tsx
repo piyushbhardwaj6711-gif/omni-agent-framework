@@ -116,7 +116,7 @@ function PasswordToggle({
       type="button"
       onClick={onToggle}
       aria-label={visible ? 'Hide password' : 'Show password'}
-      className="p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-white/[0.05] transition-colors"
+      className="p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
     >
       {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
     </button>
@@ -157,7 +157,7 @@ function SubmitButton({
     <button
       type="submit"
       disabled={busy}
-      className="w-full h-11 rounded-xl bg-brand-500 text-[#171411] text-sm font-semibold hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2"
+      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2"
     >
       {busy ? (
         <>
@@ -423,7 +423,7 @@ export default function LoginView() {
           onClick={() => goTo('signin')}
           className={`h-9 rounded-lg text-sm font-semibold transition-colors ${
             mode === 'signin' || mode === 'invite'
-              ? 'bg-brand-500 text-[#171411]'
+              ? 'bg-brand-500 text-ink'
               : 'text-ivory-muted hover:text-ivory'
           }`}
         >
@@ -436,7 +436,7 @@ export default function LoginView() {
           onClick={() => goTo('signup')}
           className={`h-9 rounded-lg text-sm font-semibold transition-colors ${
             mode === 'signup' || mode === 'verify'
-              ? 'bg-brand-500 text-[#171411]'
+              ? 'bg-brand-500 text-ink'
               : 'text-ivory-muted hover:text-ivory'
           }`}
         >
