@@ -295,9 +295,14 @@ class WhatsAppConnection(Base):
     app_secret_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="connected", nullable=False)
     status_details: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    business_account_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    messaging_capability_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    automation_paused: Mapped[bool] = mapped_column(default=False, nullable=False)
+    handoff_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
     agent_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
     )
+    connected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
@@ -343,4 +348,124 @@ class WhatsAppMessage(Base):
     )
 
     connection: Mapped[WhatsAppConnection] = relationship(back_populates="messages")
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp Conversations & Customers (Phase 5 — Inbox & Human Handoff)
+# ---------------------------------------------------------------------------
+
+
+class WhatsAppCustomer(Base):
+    """A WhatsApp contact that has messaged the business."""
+
+    __tablename__ = "whatsapp_customers"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "phone", name="uq_wa_customer_workspace_phone"),
+        Index("ix_wa_customer_workspace", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    wa_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    profile_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    extra_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    conversations: Mapped[list["WhatsAppConversation"]] = relationship(
+        back_populates="customer", cascade="all, delete-orphan"
+    )
+
+
+class WhatsAppConversation(Base):
+    """A threaded conversation between a WhatsApp customer and a PONDO agent."""
+
+    __tablename__ = "whatsapp_conversations"
+    __table_args__ = (
+        Index("ix_wa_conv_workspace_status", "workspace_id", "status"),
+        Index("ix_wa_conv_customer", "customer_id"),
+        Index("ix_wa_conv_last_msg", "workspace_id", "last_message_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[str] = mapped_column(
+        ForeignKey("whatsapp_connections.id", ondelete="CASCADE"), nullable=False
+    )
+    customer_id: Mapped[str] = mapped_column(
+        ForeignKey("whatsapp_customers.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+    )
+
+    # Conversation state
+    status: Mapped[str] = mapped_column(
+        String(32), default="active", nullable=False
+    )  # active | human_handling | paused | closed
+    handler_type: Mapped[str] = mapped_column(
+        String(16), default="ai", nullable=False
+    )  # ai | human | paused
+    handled_by_user_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    # Metadata
+    subject: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    unread_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_message_preview: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    customer: Mapped[WhatsAppCustomer] = relationship(back_populates="conversations")
+
+
+class AgentExecution(Base):
+    """Audit record of an AI agent action triggered by a WhatsApp message."""
+
+    __tablename__ = "agent_executions"
+    __table_args__ = (
+        Index("ix_agent_exec_workspace", "workspace_id", "created_at"),
+        Index("ix_agent_exec_conversation", "conversation_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    conversation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+    )
+    trigger_message_id: Mapped[str] = mapped_column(String(128), nullable=False)
+
+    # What was executed
+    tool_name: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    intent: Mapped[str] = mapped_column(String(80), default="GENERAL", nullable=False)
+    input_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    output_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+    # Result
+    success: Mapped[bool] = mapped_column(default=True, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    response_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 

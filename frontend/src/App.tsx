@@ -12,6 +12,7 @@ import ComingSoonView from './features/placeholder/ComingSoonView';
 import VisionView from './features/vision/VisionView';
 import AgentsView from './features/agents/AgentsView';
 import ConnectorsView from './features/connectors/ConnectorsView';
+import WhatsAppInbox from './features/whatsapp/WhatsAppInbox';
 
 export default function App() {
   const [activeView, setActiveView] = useState<View>('home');
@@ -114,7 +115,13 @@ export default function App() {
 
                 {activeView === 'agents' && <AgentsView />}
 
-                {activeView === 'connectors' && <ConnectorsView />}
+                {activeView === 'whatsapp-inbox' && (
+                  <WhatsAppInbox onNavigate={navigate} />
+                )}
+
+                {activeView === 'connectors' && (
+                  <ConnectorsView onNavigate={navigate} />
+                )}
 
                 {activeView === 'automations' && (
                   <ComingSoonView

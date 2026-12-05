@@ -9,6 +9,7 @@ import {
   Settings,
   ChevronRight,
   Crown,
+  MessageCircle,
   X,
 } from 'lucide-react';
 import PondoMark from './PondoMark';
@@ -22,6 +23,7 @@ import { useAuth } from '../../features/auth/AuthProvider';
 export type View =
   | 'home'
   | 'chat'
+  | 'whatsapp-inbox'
   | 'analytics'
   | 'leads'
   | 'agents'
@@ -48,6 +50,7 @@ interface NavItem {
 
 const MAIN_NAV: NavItem[] = [
   { view: 'home', label: 'Home', icon: Home },
+  { view: 'whatsapp-inbox', label: 'WhatsApp Inbox', icon: MessageCircle, badge: 'Live' },
   { view: 'analytics', label: 'Analytics', icon: BarChart3 },
   { view: 'leads', label: 'Leads', icon: Users },
   { view: 'agents', label: 'AI Agents', icon: Sparkles },

@@ -22,7 +22,7 @@ from agent_builder.catalog import (
 )
 from ai.provider import ai_provider_registry
 from db.base import utcnow
-from db.models import Agent, AgentVersion
+from db.models import Agent, AgentVersion, WhatsAppConnection
 
 
 class AgentError(Exception):
@@ -64,9 +64,30 @@ def _normalise_capabilities(values: list[str]) -> list[str]:
     return result
 
 
-def validate_agent(agent: Agent) -> list[dict[str, str]]:
+def connected_connectors_for_workspace(
+    db: Optional[OrmSession], workspace_id: str
+) -> set[str]:
+    """Return IDs of connectors that are actively connected for this workspace."""
+    if db is None:
+        return set()
+    connected: set[str] = set()
+    wa = db.scalar(
+        select(WhatsAppConnection).where(
+            WhatsAppConnection.workspace_id == workspace_id,
+            WhatsAppConnection.status == "connected",
+        )
+    )
+    if wa is not None:
+        connected.add("whatsapp")
+    return connected
+
+
+def validate_agent(
+    agent: Agent, db: Optional[OrmSession] = None
+) -> list[dict[str, str]]:
     """Return machine-readable issues that block publishing."""
     issues: list[dict[str, str]] = []
+    connected = connected_connectors_for_workspace(db, agent.workspace_id)
 
     name = (agent.name or "").strip()
     if len(name) < 2:
@@ -116,7 +137,7 @@ def validate_agent(agent: Agent) -> list[dict[str, str]]:
                     "message": f"Unknown capability '{capability_id}'.",
                 }
             )
-        elif not entry.available:
+        elif not entry.available and entry.requires_connector not in connected:
             reason = (
                 f" requires the {entry.requires_connector} connector"
                 if entry.requires_connector
@@ -132,7 +153,7 @@ def validate_agent(agent: Agent) -> list[dict[str, str]]:
     channel = CHANNEL_BY_ID.get(agent.channel)
     if channel is None:
         issues.append({"field": "channel", "message": "Choose a delivery channel."})
-    elif not channel.available:
+    elif not channel.available and channel.requires_connector not in connected:
         issues.append(
             {
                 "field": "channel",
@@ -233,7 +254,7 @@ def create_agent(
         validation_issues=[],
         created_by=created_by,
     )
-    agent.validation_issues = validate_agent(agent)
+    agent.validation_issues = validate_agent(agent, db=db)
     db.add(agent)
     db.commit()
     db.refresh(agent)
@@ -272,7 +293,7 @@ def update_agent(
     if "autonomy" in changes and changes["autonomy"] is not None:
         agent.autonomy = str(changes["autonomy"]).strip()
 
-    agent.validation_issues = validate_agent(agent)
+    agent.validation_issues = validate_agent(agent, db=db)
     db.commit()
     db.refresh(agent)
     return agent
@@ -297,7 +318,7 @@ def publish_agent(
     if agent.status == "active":
         raise AgentConflict("This agent is already active.")
 
-    issues = validate_agent(agent)
+    issues = validate_agent(agent, db=db)
     agent.validation_issues = issues
     if issues:
         db.commit()
@@ -379,7 +400,7 @@ def duplicate_agent(
         validation_issues=[],
         created_by=created_by,
     )
-    copy.validation_issues = validate_agent(copy)
+    copy.validation_issues = validate_agent(copy, db=db)
     db.add(copy)
     db.commit()
     db.refresh(copy)

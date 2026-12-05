@@ -12,7 +12,7 @@ export default {
         // peach = soft warm accent, bronze = hairlines and borders, ink = text on gold.
         canvas: {
           DEFAULT: '#F7F2E9', // warm cream — primary background
-          deep: '#F0E8DB',    // recessed areas (inputs, code wells)
+          deep: '#e3e0dbff',    // recessed areas (inputs, code wells)
           soft: '#FFFDF9',    // near-white — sidebar / panels
           raised: '#F5EEE2',  // elevated hovers, pills
           overlay: '#FFFCF7', // cards and elevated surfaces

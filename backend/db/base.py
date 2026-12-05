@@ -126,7 +126,32 @@ def init_db() -> None:
     from db import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_additive_columns(engine)
     _seed_demo_workspace()
+
+
+def _ensure_additive_columns(engine: Engine) -> None:
+    """Idempotently add additive columns to existing tables for local upgrades."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    if "whatsapp_connections" in inspector.get_table_names():
+        existing = {col["name"] for col in inspector.get_columns("whatsapp_connections")}
+        additions = {
+            "business_account_status": "VARCHAR(64)",
+            "messaging_capability_status": "VARCHAR(64)",
+            "automation_paused": "BOOLEAN NOT NULL DEFAULT 0",
+            "handoff_enabled": "BOOLEAN NOT NULL DEFAULT 1",
+            "connected_at": "DATETIME",
+        }
+        with engine.begin() as conn:
+            for col_name, col_type in additions.items():
+                if col_name not in existing:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE whatsapp_connections ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
 
 
 def _seed_demo_workspace() -> None:

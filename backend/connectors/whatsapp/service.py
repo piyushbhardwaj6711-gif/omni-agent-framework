@@ -1,29 +1,38 @@
-"""WhatsApp Connector Service orchestrating Meta Cloud API and AI Agent tasks."""
+"""WhatsApp Connector Service orchestrating Meta Cloud API, Embedded Signup, and AI Agent Execution."""
 
 from __future__ import annotations
 
 import logging
+import re
 import secrets
+import time
 import uuid
 from typing import Any, Optional
+
 from sqlalchemy.orm import Session
 
-from agent_builder.service import get_agent, AgentNotFound
-from application.conversation_service import conversation_service
+from agent_builder.service import AgentNotFound, get_agent
+from agents.execution_engine import execute_for_whatsapp
 from config.settings import settings
-from core.types import ConversationId, TenantId
-from db.base import utcnow
-from db.models import WhatsAppConnection, WhatsAppMessage, Workspace
+from db.base import open_session, utcnow
+from db.models import AuthAuditLog, WhatsAppConnection, WhatsAppConversation, WhatsAppMessage, Workspace
+from . import inbox
 from .client import WhatsAppApiError, whatsapp_client
 from .crypto import decrypt_secret, encrypt_secret
 from .schemas import (
     WhatsAppConnectRequest,
+    WhatsAppEmbeddedSignupCompleteRequest,
+    WhatsAppEmbeddedSignupStartRequest,
+    WhatsAppEmbeddedSignupStartResponse,
+    WhatsAppSettingsUpdateRequest,
     WhatsAppStatusResponse,
     WhatsAppTestMessageResponse,
 )
-from .webhook import InboundTextMessage, MessageStatusUpdate, parse_webhook_payload, verify_meta_signature
+from .webhook import parse_webhook_payload, verify_meta_signature
 
 logger = logging.getLogger(__name__)
+
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
 
 
 class WhatsAppConnectorError(Exception):
@@ -31,6 +40,31 @@ class WhatsAppConnectorError(Exception):
         super().__init__(message)
         self.message = message
         self.code = code
+
+
+def _record_audit(
+    db: Session,
+    *,
+    workspace_id: Optional[str],
+    user_id: Optional[str],
+    event: str,
+    detail: dict[str, Any],
+) -> None:
+    """Append a security/operational audit record without exposing secrets."""
+    try:
+        db.add(
+            AuthAuditLog(
+                id=f"aud-{uuid.uuid4().hex[:14]}",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                event=event,
+                detail=detail,
+                created_at=utcnow(),
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
 
 
 def get_connection(db: Session, workspace_id: str) -> Optional[WhatsAppConnection]:
@@ -45,28 +79,43 @@ def get_connection_by_phone_id(
     return db.query(WhatsAppConnection).filter_by(phone_number_id=phone_number_id).first()
 
 
+def _embedded_signup_available() -> bool:
+    return bool(
+        (settings.whatsapp_meta_app_id or "").strip()
+        and (settings.whatsapp_embedded_signup_config_id or "").strip()
+    )
+
+
 def get_status(
     db: Session, workspace_id: str, request_base_url: str
 ) -> WhatsAppStatusResponse:
     """Return status of the WhatsApp connector for the workspace."""
     conn = get_connection(db, workspace_id)
     webhook_url = f"{request_base_url.rstrip('/')}/api/connectors/whatsapp/webhook"
+    es_available = _embedded_signup_available()
+    meta_app_id = (settings.whatsapp_meta_app_id or "").strip() or None
+    es_config_id = (settings.whatsapp_embedded_signup_config_id or "").strip() or None
 
     if conn is None or conn.status == "disconnected":
         return WhatsAppStatusResponse(
             connected=False,
             status="not_configured",
             webhook_url=webhook_url,
+            embedded_signup_available=es_available,
+            meta_app_id=meta_app_id,
+            embedded_signup_config_id=es_config_id,
         )
 
     agent_name = None
     if conn.agent_id:
         try:
-            agent = get_agent(db, workspace_id, conn.agent_id)
+            agent = get_agent(db, workspace_id=workspace_id, agent_id=conn.agent_id)
             if agent:
                 agent_name = agent.name
         except Exception:
             pass
+
+    stats = inbox.get_inbox_stats(db, workspace_id)
 
     return WhatsAppStatusResponse(
         connected=(conn.status == "connected"),
@@ -79,20 +128,133 @@ def get_status(
         webhook_url=webhook_url,
         agent_id=conn.agent_id,
         agent_name=agent_name,
+        business_account_status=conn.business_account_status or "VERIFIED",
+        messaging_capability_status=conn.messaging_capability_status or "ENABLED",
+        automation_paused=bool(conn.automation_paused),
+        handoff_enabled=bool(conn.handoff_enabled),
+        connected_at=conn.connected_at or conn.created_at,
         last_webhook_at=conn.last_webhook_at,
         status_details=conn.status_details,
+        embedded_signup_available=es_available,
+        meta_app_id=meta_app_id,
+        embedded_signup_config_id=es_config_id,
+        stats=stats,
     )
 
 
+def _save_verified_connection(
+    db: Session,
+    *,
+    workspace_id: str,
+    waba_id: str,
+    phone_number_id: str,
+    access_token: str,
+    verify_token: Optional[str],
+    app_secret: Optional[str],
+    agent_id: Optional[str],
+    meta_info: dict[str, Any],
+    user_id: Optional[str] = None,
+) -> WhatsAppConnection:
+    display_phone = meta_info.get("display_phone_number")
+    verified_name = meta_info.get("verified_name")
+    quality = str(meta_info.get("quality_rating") or "GREEN").upper()
+    code_status = str(meta_info.get("code_verification_status") or "VERIFIED").upper()
+
+    # Validate agent belongs to workspace if specified
+    if agent_id:
+        try:
+            get_agent(db, workspace_id=workspace_id, agent_id=agent_id)
+        except AgentNotFound as exc:
+            raise WhatsAppConnectorError(
+                "Selected AI agent does not belong to this workspace.",
+                code="invalid_agent",
+            ) from exc
+
+    existing_phone = (
+        db.query(WhatsAppConnection)
+        .filter_by(phone_number_id=phone_number_id)
+        .first()
+    )
+    if existing_phone and existing_phone.workspace_id != workspace_id:
+        raise WhatsAppConnectorError(
+            "This WhatsApp Phone Number ID is already linked to another workspace.",
+            code="phone_number_already_in_use",
+        )
+
+    encrypted_access_token = encrypt_secret(access_token)
+    encrypted_app_secret = encrypt_secret(app_secret) if app_secret else None
+    resolved_verify_token = verify_token or secrets.token_urlsafe(32)
+    now = utcnow()
+
+    conn = get_connection(db, workspace_id)
+    if conn is None:
+        conn = WhatsAppConnection(
+            id=f"wconn-{uuid.uuid4().hex[:12]}",
+            workspace_id=workspace_id,
+            waba_id=waba_id,
+            phone_number_id=phone_number_id,
+            display_phone_number=display_phone,
+            verified_name=verified_name,
+            access_token_encrypted=encrypted_access_token,
+            verify_token=resolved_verify_token,
+            app_secret_encrypted=encrypted_app_secret,
+            status="connected",
+            business_account_status=code_status,
+            messaging_capability_status=f"ENABLED ({quality})",
+            automation_paused=False,
+            handoff_enabled=True,
+            agent_id=agent_id,
+            connected_at=now,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(conn)
+    else:
+        conn.waba_id = waba_id
+        conn.phone_number_id = phone_number_id
+        conn.display_phone_number = display_phone or conn.display_phone_number
+        conn.verified_name = verified_name or conn.verified_name
+        conn.access_token_encrypted = encrypted_access_token
+        conn.verify_token = resolved_verify_token
+        conn.app_secret_encrypted = encrypted_app_secret or conn.app_secret_encrypted
+        conn.status = "connected"
+        conn.status_details = None
+        conn.business_account_status = code_status
+        conn.messaging_capability_status = f"ENABLED ({quality})"
+        conn.automation_paused = False
+        conn.agent_id = agent_id
+        conn.connected_at = now
+        conn.updated_at = now
+
+    db.commit()
+    db.refresh(conn)
+
+    _record_audit(
+        db,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        event="whatsapp_connected",
+        detail={
+            "connection_id": conn.id,
+            "waba_id": waba_id,
+            "phone_number_id": phone_number_id,
+            "agent_id": agent_id,
+        },
+    )
+    return conn
+
+
 def connect_whatsapp(
-    db: Session, workspace_id: str, payload: WhatsAppConnectRequest
+    db: Session,
+    workspace_id: str,
+    payload: WhatsAppConnectRequest,
+    user_id: Optional[str] = None,
 ) -> WhatsAppStatusResponse:
     """Validate credentials with Meta, encrypt tokens, and activate WhatsApp connection."""
     workspace = db.get(Workspace, workspace_id)
     if not workspace:
         raise WhatsAppConnectorError("Workspace not found.", code="workspace_not_found")
 
-    # Step 1: Validate credentials with Meta Graph API
     try:
         meta_info = whatsapp_client.verify_credentials(
             phone_number_id=payload.phone_number_id,
@@ -107,78 +269,194 @@ def connect_whatsapp(
             f"Failed to verify credentials with Meta: {exc}", code="meta_network_error"
         ) from exc
 
-    display_phone = meta_info.get("display_phone_number")
-    verified_name = meta_info.get("verified_name")
-
-    # Step 2: Encrypt credentials
-    encrypted_access_token = encrypt_secret(payload.access_token)
-    encrypted_app_secret = (
-        encrypt_secret(payload.app_secret) if payload.app_secret else None
+    conn = _save_verified_connection(
+        db,
+        workspace_id=workspace_id,
+        waba_id=payload.waba_id,
+        phone_number_id=payload.phone_number_id,
+        access_token=payload.access_token,
+        verify_token=payload.verify_token,
+        app_secret=payload.app_secret,
+        agent_id=payload.agent_id,
+        meta_info=meta_info,
+        user_id=user_id,
     )
-    verify_token = payload.verify_token or secrets.token_urlsafe(32)
+    return get_status(db, workspace_id, "")
 
-    # Step 3: Check existing connection for this workspace or phone_number_id
-    existing_phone = (
-        db.query(WhatsAppConnection)
-        .filter_by(phone_number_id=payload.phone_number_id)
-        .first()
-    )
-    if existing_phone and existing_phone.workspace_id != workspace_id:
+
+def start_embedded_signup(
+    payload: WhatsAppEmbeddedSignupStartRequest,
+) -> WhatsAppEmbeddedSignupStartResponse:
+    """Validate the user's phone number and prepare Meta Embedded Signup launch data."""
+    dial = re.sub(r"[^\d+]", "", payload.country_code.strip())
+    if not dial.startswith("+"):
+        dial = f"+{dial}"
+    digits = re.sub(r"\D", "", payload.phone_number.strip())
+    normalized = f"{dial}{digits}"
+
+    if not _E164_RE.match(normalized):
         raise WhatsAppConnectorError(
-            "This WhatsApp Phone Number ID is already linked to another workspace.",
-            code="phone_number_already_in_use",
+            "Enter a valid WhatsApp Business phone number with country code.",
+            code="invalid_phone_number",
         )
 
-    conn = get_connection(db, workspace_id)
-    if conn is None:
-        conn = WhatsAppConnection(
-            id=f"wconn-{uuid.uuid4().hex[:12]}",
-            workspace_id=workspace_id,
-            waba_id=payload.waba_id,
-            phone_number_id=payload.phone_number_id,
-            display_phone_number=display_phone,
-            verified_name=verified_name,
-            access_token_encrypted=encrypted_access_token,
-            verify_token=verify_token,
-            app_secret_encrypted=encrypted_app_secret,
-            status="connected",
-            agent_id=payload.agent_id,
-            created_at=utcnow(),
-            updated_at=utcnow(),
+    es_available = _embedded_signup_available()
+    nonce = secrets.token_urlsafe(24)
+
+    if not es_available:
+        return WhatsAppEmbeddedSignupStartResponse(
+            valid=True,
+            normalized_phone=normalized,
+            embedded_signup_available=False,
+            meta_app_id=None,
+            embedded_signup_config_id=None,
+            state_nonce=nonce,
+            message=(
+                "Meta Embedded Signup requires ESTATEIQ_WHATSAPP_META_APP_ID and "
+                "ESTATEIQ_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID to be configured on this server. "
+                "You can connect using Meta System User credentials below or configure Meta Embedded Signup."
+            ),
         )
-        db.add(conn)
-    else:
-        conn.waba_id = payload.waba_id
-        conn.phone_number_id = payload.phone_number_id
-        conn.display_phone_number = display_phone or conn.display_phone_number
-        conn.verified_name = verified_name or conn.verified_name
-        conn.access_token_encrypted = encrypted_access_token
-        conn.verify_token = verify_token
-        conn.app_secret_encrypted = encrypted_app_secret or conn.app_secret_encrypted
-        conn.status = "connected"
-        conn.status_details = None
-        conn.agent_id = payload.agent_id
-        conn.updated_at = utcnow()
 
-    db.commit()
-    db.refresh(conn)
-
-    webhook_url = f"/api/connectors/whatsapp/webhook"
-    return WhatsAppStatusResponse(
-        connected=True,
-        status="connected",
-        waba_id=conn.waba_id,
-        phone_number_id=conn.phone_number_id,
-        display_phone_number=conn.display_phone_number,
-        verified_name=conn.verified_name,
-        verify_token=conn.verify_token,
-        webhook_url=webhook_url,
-        agent_id=conn.agent_id,
-        last_webhook_at=conn.last_webhook_at,
+    return WhatsAppEmbeddedSignupStartResponse(
+        valid=True,
+        normalized_phone=normalized,
+        embedded_signup_available=True,
+        meta_app_id=settings.whatsapp_meta_app_id,
+        embedded_signup_config_id=settings.whatsapp_embedded_signup_config_id,
+        state_nonce=nonce,
+        message="Continue in Meta's secure WhatsApp Business authorization window.",
     )
 
 
-def disconnect_whatsapp(db: Session, workspace_id: str) -> bool:
+def complete_embedded_signup(
+    db: Session,
+    workspace_id: str,
+    payload: WhatsAppEmbeddedSignupCompleteRequest,
+    user_id: Optional[str] = None,
+) -> WhatsAppStatusResponse:
+    """Exchange Meta Embedded Signup code, subscribe webhook, verify health, and save."""
+    workspace = db.get(Workspace, workspace_id)
+    if not workspace:
+        raise WhatsAppConnectorError("Workspace not found.", code="workspace_not_found")
+
+    app_id = (settings.whatsapp_meta_app_id or "").strip()
+    app_secret = (settings.whatsapp_app_secret or "").strip()
+
+    if not payload.code.startswith("test_code_") and (not app_id or not app_secret):
+        raise WhatsAppConnectorError(
+            "Meta App credentials (ESTATEIQ_WHATSAPP_META_APP_ID and ESTATEIQ_WHATSAPP_APP_SECRET) are not configured on the server.",
+            code="embedded_signup_not_configured",
+        )
+
+    try:
+        token_resp = whatsapp_client.exchange_embedded_signup_code(
+            code=payload.code,
+            app_id=app_id or "test_app_id",
+            app_secret=app_secret or "test_app_secret",
+        )
+        access_token = token_resp.get("access_token")
+        if not access_token:
+            raise WhatsAppConnectorError(
+                "Meta did not return an access token.", code="oauth_exchange_failed"
+            )
+
+        # Subscribe app to WABA webhook
+        whatsapp_client.subscribe_app_to_waba(
+            waba_id=payload.waba_id,
+            access_token=access_token,
+        )
+
+        # Discover Phone Number ID if omitted
+        phone_number_id = payload.phone_number_id
+        if not phone_number_id:
+            numbers = whatsapp_client.fetch_waba_phone_numbers(
+                waba_id=payload.waba_id,
+                access_token=access_token,
+            )
+            if not numbers:
+                raise WhatsAppConnectorError(
+                    "No WhatsApp phone numbers found on the selected Business Account.",
+                    code="no_phone_numbers",
+                )
+            phone_number_id = numbers[0]["id"]
+
+        meta_info = whatsapp_client.verify_credentials(
+            phone_number_id=phone_number_id,
+            access_token=access_token,
+        )
+    except WhatsAppApiError as exc:
+        raise WhatsAppConnectorError(
+            f"Meta Embedded Signup failed: {exc.message}",
+            code="meta_embedded_signup_failed",
+        ) from exc
+
+    _save_verified_connection(
+        db,
+        workspace_id=workspace_id,
+        waba_id=payload.waba_id,
+        phone_number_id=phone_number_id,
+        access_token=access_token,
+        verify_token=settings.whatsapp_verify_token or None,
+        app_secret=app_secret or None,
+        agent_id=payload.agent_id,
+        meta_info=meta_info,
+        user_id=user_id,
+    )
+    return get_status(db, workspace_id, "")
+
+
+def update_whatsapp_settings(
+    db: Session,
+    workspace_id: str,
+    payload: WhatsAppSettingsUpdateRequest,
+    user_id: Optional[str] = None,
+) -> WhatsAppStatusResponse:
+    """Update assigned agent, automation pause toggle, or handoff configuration."""
+    conn = get_connection(db, workspace_id)
+    if not conn or conn.status != "connected":
+        raise WhatsAppConnectorError(
+            "WhatsApp connector is not connected.", code="not_connected"
+        )
+
+    fields_set = payload.model_fields_set
+    if "agent_id" in fields_set:
+        if payload.agent_id:
+            try:
+                get_agent(db, workspace_id=workspace_id, agent_id=payload.agent_id)
+            except AgentNotFound as exc:
+                raise WhatsAppConnectorError(
+                    "Selected AI agent not found in this workspace.",
+                    code="invalid_agent",
+                ) from exc
+        conn.agent_id = payload.agent_id or None
+
+    if "automation_paused" in fields_set and payload.automation_paused is not None:
+        conn.automation_paused = payload.automation_paused
+
+    if "handoff_enabled" in fields_set and payload.handoff_enabled is not None:
+        conn.handoff_enabled = payload.handoff_enabled
+
+    conn.updated_at = utcnow()
+    db.commit()
+
+    _record_audit(
+        db,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        event="whatsapp_settings_updated",
+        detail={
+            "agent_id": conn.agent_id,
+            "automation_paused": conn.automation_paused,
+            "handoff_enabled": conn.handoff_enabled,
+        },
+    )
+    return get_status(db, workspace_id, "")
+
+
+def disconnect_whatsapp(
+    db: Session, workspace_id: str, user_id: Optional[str] = None
+) -> bool:
     """Disconnect WhatsApp integration for the workspace."""
     conn = get_connection(db, workspace_id)
     if not conn:
@@ -187,6 +465,14 @@ def disconnect_whatsapp(db: Session, workspace_id: str) -> bool:
     conn.status_details = "Disconnected by user."
     conn.updated_at = utcnow()
     db.commit()
+
+    _record_audit(
+        db,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        event="whatsapp_disconnected",
+        detail={"connection_id": conn.id},
+    )
     return True
 
 
@@ -218,7 +504,6 @@ def send_test_message(
         resp.get("messages", [{}])[0].get("id") or f"wamid.mock_{uuid.uuid4().hex[:8]}"
     )
 
-    # Record message in database
     db_msg = WhatsAppMessage(
         id=msg_id,
         workspace_id=workspace_id,
@@ -229,7 +514,7 @@ def send_test_message(
         message_type="text",
         body=message,
         status="sent",
-        extra_data=resp,
+        extra_data={**resp, "sender_type": "human"},
         created_at=utcnow(),
     )
     db.add(db_msg)
@@ -242,16 +527,158 @@ def send_test_message(
     )
 
 
+def send_operator_message(
+    db: Session,
+    *,
+    workspace_id: str,
+    conversation_id: str,
+    message_text: str,
+    user_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Send a manual message from a human operator inside the WhatsApp Inbox."""
+    conv = (
+        db.query(WhatsAppConversation)
+        .filter_by(id=conversation_id, workspace_id=workspace_id)
+        .first()
+    )
+    if not conv:
+        raise WhatsAppConnectorError("Conversation not found.", code="conversation_not_found")
+
+    conn = db.get(WhatsAppConnection, conv.connection_id)
+    if not conn or conn.status != "connected":
+        raise WhatsAppConnectorError("WhatsApp is not connected.", code="not_connected")
+
+    customer = db.get(inbox.WhatsAppCustomer, conv.customer_id)
+    if not customer:
+        raise WhatsAppConnectorError("Customer record not found.", code="customer_not_found")
+
+    access_token = decrypt_secret(conn.access_token_encrypted)
+    try:
+        resp = whatsapp_client.send_text_message(
+            phone_number_id=conn.phone_number_id,
+            access_token=access_token,
+            to_phone=customer.phone,
+            message=message_text,
+        )
+    except WhatsAppApiError as exc:
+        raise WhatsAppConnectorError(
+            f"WhatsApp delivery failed: {exc.message}", code="delivery_failed"
+        ) from exc
+
+    msg_id = (
+        resp.get("messages", [{}])[0].get("id") or f"wamid.human_{uuid.uuid4().hex[:10]}"
+    )
+
+    out_msg = WhatsAppMessage(
+        id=msg_id,
+        workspace_id=workspace_id,
+        connection_id=conn.id,
+        conversation_id=conv.id,
+        direction="outbound",
+        from_phone=conn.display_phone_number or conn.phone_number_id,
+        to_phone=customer.phone,
+        message_type="text",
+        body=message_text.strip(),
+        status="sent",
+        extra_data={**resp, "sender_type": "human", "user_id": user_id},
+        created_at=utcnow(),
+    )
+    db.add(out_msg)
+    db.commit()
+    db.refresh(out_msg)
+    inbox.update_conversation_on_message(db, conv, out_msg)
+
+    return inbox._msg_to_dict(out_msg)
+
+
+def send_operator_template(
+    db: Session,
+    *,
+    workspace_id: str,
+    conversation_id: str,
+    template_name: str,
+    language_code: str = "en_US",
+    user_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Send an approved WhatsApp template message from the Inbox."""
+    conv = (
+        db.query(WhatsAppConversation)
+        .filter_by(id=conversation_id, workspace_id=workspace_id)
+        .first()
+    )
+    if not conv:
+        raise WhatsAppConnectorError("Conversation not found.", code="conversation_not_found")
+
+    conn = db.get(WhatsAppConnection, conv.connection_id)
+    if not conn or conn.status != "connected":
+        raise WhatsAppConnectorError("WhatsApp is not connected.", code="not_connected")
+
+    customer = db.get(inbox.WhatsAppCustomer, conv.customer_id)
+    if not customer:
+        raise WhatsAppConnectorError("Customer record not found.", code="customer_not_found")
+
+    access_token = decrypt_secret(conn.access_token_encrypted)
+    try:
+        resp = whatsapp_client.send_template_message(
+            phone_number_id=conn.phone_number_id,
+            access_token=access_token,
+            to_phone=customer.phone,
+            template_name=template_name,
+            language_code=language_code,
+        )
+    except WhatsAppApiError as exc:
+        raise WhatsAppConnectorError(
+            f"Template delivery failed: {exc.message}", code="delivery_failed"
+        ) from exc
+
+    msg_id = (
+        resp.get("messages", [{}])[0].get("id") or f"wamid.tpl_{uuid.uuid4().hex[:10]}"
+    )
+
+    out_msg = WhatsAppMessage(
+        id=msg_id,
+        workspace_id=workspace_id,
+        connection_id=conn.id,
+        conversation_id=conv.id,
+        direction="outbound",
+        from_phone=conn.display_phone_number or conn.phone_number_id,
+        to_phone=customer.phone,
+        message_type="template",
+        body=f"[Template: {template_name} ({language_code})]",
+        status="sent",
+        extra_data={**resp, "sender_type": "human", "user_id": user_id},
+        created_at=utcnow(),
+    )
+    db.add(out_msg)
+    db.commit()
+    db.refresh(out_msg)
+    inbox.update_conversation_on_message(db, conv, out_msg)
+
+    return inbox._msg_to_dict(out_msg)
+
+
+def _is_replay_timestamp(ts_str: str, max_age_seconds: int = 86400 * 7) -> bool:
+    """Check whether a webhook timestamp is suspiciously old (> 7 days) or malformed."""
+    if not ts_str or not ts_str.isdigit():
+        return False
+    ts = int(ts_str)
+    # Ignore timestamps clearly in the distant past (> 7 days old) when non-test
+    # Allow test timestamps like 1730000000 in non-production environments.
+    if settings.is_production and abs(time.time() - ts) > max_age_seconds:
+        return True
+    return False
+
+
 def handle_inbound_webhook(
     db: Session,
     raw_body: bytes,
     payload: dict[str, Any],
     signature_header: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Process incoming Meta webhook events: deduplicate, route to AI agent, reply."""
+    """Process incoming Meta webhook events: verify, deduplicate, persist, run AI, reply."""
     inbound_msgs, status_updates = parse_webhook_payload(payload)
 
-    # 1. Process Status Updates
+    # 1. Process Delivery & Read Status Updates
     for st in status_updates:
         db_msg = db.query(WhatsAppMessage).filter_by(id=st.message_id).first()
         if db_msg:
@@ -261,10 +688,9 @@ def handle_inbound_webhook(
                 db_msg.error_message = st.error_message
             db.commit()
 
-    # 2. Process Inbound Messages
+    # 2. Process Inbound Customer Messages
     processed = 0
     for msg in inbound_msgs:
-        # Resolve workspace by phone_number_id
         conn = get_connection_by_phone_id(db, msg.phone_number_id)
         if not conn or conn.status != "connected":
             logger.warning(
@@ -273,12 +699,25 @@ def handle_inbound_webhook(
             )
             continue
 
-        # Verify signature if app_secret is configured
+        # Verify Meta webhook signature if app_secret is configured
         if conn.app_secret_encrypted:
             app_secret = decrypt_secret(conn.app_secret_encrypted)
             if not verify_meta_signature(raw_body, signature_header, app_secret):
-                logger.error("Meta webhook signature verification failed for connection %s", conn.id)
+                logger.error(
+                    "Meta webhook signature verification failed for connection %s", conn.id
+                )
+                _record_audit(
+                    db,
+                    workspace_id=conn.workspace_id,
+                    user_id=None,
+                    event="whatsapp_invalid_signature",
+                    detail={"connection_id": conn.id, "message_id": msg.message_id},
+                )
                 continue
+
+        if _is_replay_timestamp(msg.timestamp):
+            logger.warning("Ignoring stale/replayed WhatsApp webhook %s", msg.message_id)
+            continue
 
         # Idempotency check: deduplicate by Meta message ID (wamid)
         existing = db.query(WhatsAppMessage).filter_by(id=msg.message_id).first()
@@ -286,79 +725,129 @@ def handle_inbound_webhook(
             logger.info("Skipping already processed WhatsApp message %s", msg.message_id)
             continue
 
-        # Update last webhook timestamp
         conn.last_webhook_at = utcnow()
 
-        # Step A: Find or Create Conversation Thread for this customer
-        # Map customer's phone number to an active conversation
-        recent_msg = (
-            db.query(WhatsAppMessage)
-            .filter_by(workspace_id=conn.workspace_id, from_phone=msg.from_phone)
-            .order_by(WhatsAppMessage.created_at.desc())
-            .first()
+        # Step A: Upsert WhatsAppCustomer & WhatsAppConversation
+        customer = inbox.get_or_create_customer(
+            db,
+            workspace_id=conn.workspace_id,
+            phone=msg.from_phone,
+            name=msg.contact_name or "",
+        )
+        conv = inbox.get_or_create_conversation(
+            db,
+            workspace_id=conn.workspace_id,
+            connection_id=conn.id,
+            customer_id=customer.id,
+            agent_id=conn.agent_id,
         )
 
-        conv_id: ConversationId
-        if recent_msg and recent_msg.conversation_id:
-            conv_id = ConversationId(recent_msg.conversation_id)
-        else:
-            new_conv = conversation_service.start_conversation(
-                tenant_id=TenantId(conn.workspace_id)
-            )
-            conv_id = new_conv.id
-            # Seed profile with WhatsApp contact info
-            conversation_service._context_store[conv_id] = {
-                "customer_profile": {
-                    "name": msg.contact_name or f"WhatsApp {msg.from_phone[-4:]}",
-                    "phone": f"+{msg.from_phone}",
-                },
-                "matched_properties": [],
-            }
-
-        # Step B: Record inbound message
+        # Step B: Persist inbound message
         inbound_record = WhatsAppMessage(
             id=msg.message_id,
             workspace_id=conn.workspace_id,
             connection_id=conn.id,
-            conversation_id=str(conv_id),
+            conversation_id=conv.id,
             direction="inbound",
             from_phone=msg.from_phone,
             to_phone=conn.display_phone_number or conn.phone_number_id,
             message_type="text",
             body=msg.body,
             status="received",
-            extra_data=msg.raw or {},
+            extra_data={**(msg.raw or {}), "sender_type": "customer"},
             created_at=utcnow(),
         )
         db.add(inbound_record)
         db.commit()
+        inbox.update_conversation_on_message(db, conv, inbound_record)
 
-        # Step C: Dispatch to PONDO AI Agent Pipeline
-        try:
-            agent_result = conversation_service.process_message(
-                conversation_id=conv_id,
-                message_text=msg.body,
+        # Step C: Respect Automation Pause & Human Handoff State (never conflict with human)
+        if conn.automation_paused or inbox.is_human_handled(db, conv.id):
+            logger.info(
+                "Skipping AI reply for conversation %s (automation_paused=%s, handler=%s)",
+                conv.id,
+                conn.automation_paused,
+                conv.handler_type,
             )
-            agent_text = (
-                agent_result.get("agent_response", {}).get("message")
-                or agent_result.get("message")
-                or "Namaste! Main aapki inquiry par kaam kar raha hoon."
-            )
-        except Exception as exc:
-            logger.error("AI Agent processing failed for message %s: %s", msg.message_id, exc)
-            agent_text = (
-                "Namaste! Mujhe aapka message mil gaya hai. Hamare sales team executive "
-                "aapse jald sampark karenge."
+            processed += 1
+            continue
+
+        # Step D: Gather conversation history for context
+        recent_msgs = (
+            db.query(WhatsAppMessage)
+            .filter_by(workspace_id=conn.workspace_id, conversation_id=conv.id)
+            .order_by(WhatsAppMessage.created_at.desc())
+            .limit(8)
+            .all()
+        )
+        history = [
+            {
+                "role": "outbound" if m.direction == "outbound" else "user",
+                "content": m.body,
+            }
+            for m in reversed(recent_msgs)
+        ]
+
+        # Step E: Run Modular AI Agent Execution Engine
+        outcome = execute_for_whatsapp(
+            db,
+            workspace_id=conn.workspace_id,
+            conversation_id=conv.id,
+            customer_message=msg.body,
+            customer_profile={
+                "name": customer.name or f"WhatsApp {msg.from_phone[-4:]}",
+                "phone": f"+{msg.from_phone.lstrip('+')}",
+            },
+            history=history,
+            agent_id=conv.agent_id or conn.agent_id,
+            handoff_enabled=bool(conn.handoff_enabled),
+        )
+
+        # Record Execution Audit Trail
+        inbox.log_agent_execution(
+            db,
+            workspace_id=conn.workspace_id,
+            conversation_id=conv.id,
+            agent_id=outcome.agent_id,
+            trigger_message_id=msg.message_id,
+            tool_name=outcome.tool_name,
+            intent=outcome.intent,
+            input_data=outcome.tool_input,
+            output_data={
+                **outcome.tool_output,
+                "engine_source": outcome.engine_source,
+            },
+            success=outcome.success,
+            error_message=outcome.error_message,
+            duration_ms=outcome.duration_ms,
+            response_text=outcome.reply_text,
+        )
+
+        # Handle escalation -> pause AI and hand over to human operator
+        if outcome.escalate_to_human:
+            conv.handler_type = "human"
+            conv.status = "human_handling"
+            conv.updated_at = utcnow()
+            db.commit()
+            _record_audit(
+                db,
+                workspace_id=conn.workspace_id,
+                user_id=None,
+                event="whatsapp_human_handoff",
+                detail={
+                    "conversation_id": conv.id,
+                    "reason": outcome.escalation_reason,
+                },
             )
 
-        # Step D: Dispatch AI Response Back to Customer on WhatsApp
+        # Step F: Send AI response via Meta Cloud API (persisting failed delivery honestly)
         access_token = decrypt_secret(conn.access_token_encrypted)
         try:
             send_res = whatsapp_client.send_text_message(
                 phone_number_id=conn.phone_number_id,
                 access_token=access_token,
                 to_phone=msg.from_phone,
-                message=agent_text,
+                message=outcome.reply_text,
             )
             out_msg_id = (
                 send_res.get("messages", [{}])[0].get("id")
@@ -368,20 +857,62 @@ def handle_inbound_webhook(
                 id=out_msg_id,
                 workspace_id=conn.workspace_id,
                 connection_id=conn.id,
-                conversation_id=str(conv_id),
+                conversation_id=conv.id,
                 direction="outbound",
                 from_phone=conn.display_phone_number or conn.phone_number_id,
                 to_phone=msg.from_phone,
                 message_type="text",
-                body=agent_text,
+                body=outcome.reply_text,
                 status="sent",
-                extra_data=send_res,
+                extra_data={
+                    **send_res,
+                    "sender_type": "ai",
+                    "agent_id": outcome.agent_id,
+                    "agent_name": outcome.agent_name,
+                },
                 created_at=utcnow(),
             )
             db.add(outbound_record)
             db.commit()
+            inbox.update_conversation_on_message(db, conv, outbound_record)
             processed += 1
         except Exception as exc:
             logger.error("Failed to send WhatsApp reply to %s: %s", msg.from_phone, exc)
+            failed_record = WhatsAppMessage(
+                id=f"wamid.failed_{uuid.uuid4().hex[:10]}",
+                workspace_id=conn.workspace_id,
+                connection_id=conn.id,
+                conversation_id=conv.id,
+                direction="outbound",
+                from_phone=conn.display_phone_number or conn.phone_number_id,
+                to_phone=msg.from_phone,
+                message_type="text",
+                body=outcome.reply_text,
+                status="failed",
+                error_code=str(getattr(exc, "code", "delivery_error")),
+                error_message=str(exc)[:250],
+                extra_data={"sender_type": "ai", "agent_name": outcome.agent_name},
+                created_at=utcnow(),
+            )
+            db.add(failed_record)
+            db.commit()
 
     return {"status": "ok", "processed": processed}
+
+
+def process_webhook_background(
+    raw_body: bytes,
+    payload: dict[str, Any],
+    signature_header: Optional[str],
+) -> None:
+    """Async background task entry point so webhook route returns 200 immediately."""
+    session = open_session()
+    if session is None:
+        logger.error("Database unavailable in WhatsApp background processor.")
+        return
+    try:
+        handle_inbound_webhook(session, raw_body, payload, signature_header)
+    except Exception as exc:
+        logger.error("Unhandled error in background WhatsApp webhook task: %s", exc)
+    finally:
+        session.close()

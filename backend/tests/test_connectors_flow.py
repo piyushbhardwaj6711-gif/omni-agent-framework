@@ -353,12 +353,12 @@ def run_auth_tests(client: httpx.Client) -> None:
         "unknown connector returns a machine-readable code",
     )
 
-    fake_connect = client.post(
+    unauth_connect = client.post(
         f"{AUTH_BASE}/api/connectors/whatsapp/connect", headers=owner
     )
     check(
-        fake_connect.status_code in (404, 405),
-        "no fake connect endpoint exists",
+        unauth_connect.status_code == 422,
+        "connect endpoint requires valid Meta credentials payload",
     )
 
     print("\n--- 4. Viewer read access ---")
@@ -395,7 +395,11 @@ def run_demo_tests(client: httpx.Client) -> None:
     connectors = catalog.json()["connectors"]
     check(len(connectors) == 5, "demo mode lists the same providers")
     check(
-        all(item["available"] is False and item["connected"] is False for item in connectors),
+        all(
+            item["connected"] is False
+            and (item["available"] is True if item["id"] == "whatsapp" else item["available"] is False)
+            for item in connectors
+        ),
         "demo mode does not fabricate connections",
     )
     detail = client.get(f"{DEMO_BASE}/api/connectors/gmail")

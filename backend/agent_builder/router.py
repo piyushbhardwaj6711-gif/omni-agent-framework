@@ -39,12 +39,17 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 # ---------------------------------------------------------------------------
 
 
-def _entry_out(entry: CatalogEntry) -> CatalogEntryOut:
+def _entry_out(
+    entry: CatalogEntry, connected: Optional[set[str]] = None
+) -> CatalogEntryOut:
+    is_available = entry.available or bool(
+        connected and entry.requires_connector in connected
+    )
     return CatalogEntryOut(
         id=entry.id,
         label=entry.label,
         description=entry.description,
-        available=entry.available,
+        available=is_available,
         requires_connector=entry.requires_connector,
         kind=entry.kind,
     )
@@ -102,12 +107,13 @@ def get_catalog(
     db: OrmSession = Depends(get_db),
 ) -> CatalogResponse:
     workspace = db.get(Workspace, actor.workspace_id)
+    connected = service.connected_connectors_for_workspace(db, actor.workspace_id)
     return CatalogResponse(
         industry=workspace.industry if workspace else "general",
         generated_by="runtime",
-        capabilities=[_entry_out(item) for item in CAPABILITIES],
-        channels=[_entry_out(item) for item in CHANNELS],
-        autonomy=[_entry_out(item) for item in AUTONOMY],
+        capabilities=[_entry_out(item, connected) for item in CAPABILITIES],
+        channels=[_entry_out(item, connected) for item in CHANNELS],
+        autonomy=[_entry_out(item, connected) for item in AUTONOMY],
     )
 
 
@@ -216,7 +222,7 @@ def validate_agent(
         )
     except service.AgentError as exc:
         _raise_service_error(exc)
-    issues = service.validate_agent(agent)
+    issues = service.validate_agent(agent, db=db)
     return ValidationReport(
         valid=len(issues) == 0,
         issues=[

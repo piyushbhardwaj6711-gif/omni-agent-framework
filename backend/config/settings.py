@@ -96,6 +96,16 @@ class AppSettings(BaseSettings):
     whatsapp_waba_id: str = ""
     whatsapp_verify_token: str = ""
     whatsapp_app_secret: str = ""
+    whatsapp_meta_app_id: str = ""
+    whatsapp_embedded_signup_config_id: str = ""
+    whatsapp_webhook_rate_limit_per_ip: int = 120
+
+    # ------------------------------------------------------------------
+    # Google Gemini AI Provider
+    # ------------------------------------------------------------------
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_timeout_seconds: int = 20
 
     model_config = {
         "env_prefix": "ESTATEIQ_",

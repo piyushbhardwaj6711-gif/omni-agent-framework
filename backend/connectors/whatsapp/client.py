@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,31 @@ class WhatsAppCloudClient:
                 f"Unable to reach Meta WhatsApp API: {exc.reason}"
             ) from exc
 
+    def _execute_with_retry(
+        self,
+        url: str,
+        method: str = "GET",
+        headers: Optional[dict[str, str]] = None,
+        data: Optional[dict[str, Any]] = None,
+        max_attempts: int = 3,
+    ) -> dict[str, Any]:
+        """Retry transient Meta 429/5xx or network errors with exponential backoff."""
+        last_exc: Optional[WhatsAppApiError] = None
+        for attempt in range(max_attempts):
+            try:
+                return self._execute_request(
+                    url, method=method, headers=headers, data=data
+                )
+            except WhatsAppApiError as exc:
+                last_exc = exc
+                if exc.code in (0, 429, 500, 502, 503, 504) and attempt < max_attempts - 1:
+                    time.sleep(0.5 * (2**attempt))
+                    continue
+                raise
+        if last_exc:
+            raise last_exc
+        raise WhatsAppApiError("Request failed after retries")
+
     def verify_credentials(
         self, phone_number_id: str, access_token: str
     ) -> dict[str, Any]:
@@ -116,9 +143,78 @@ class WhatsAppCloudClient:
                 "quality_rating": "GREEN",
             }
 
-        url = f"{GRAPH_API_BASE}/{phone_number_id}?fields=display_phone_number,verified_name,quality_rating,code_verification_status"
+        url = f"{GRAPH_API_BASE}/{phone_number_id}?fields=display_phone_number,verified_name,quality_rating,code_verification_status,account_mode"
         headers = {"Authorization": f"Bearer {access_token}"}
-        return self._execute_request(url, method="GET", headers=headers)
+        return self._execute_with_retry(url, method="GET", headers=headers)
+
+    def exchange_embedded_signup_code(
+        self,
+        *,
+        code: str,
+        app_id: str,
+        app_secret: str,
+        redirect_uri: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Exchange Meta Embedded Signup OAuth code for a Business Access Token."""
+        if code.startswith("test_code_"):
+            return {
+                "access_token": f"test_token_{code}",
+                "token_type": "bearer",
+            }
+        params: dict[str, str] = {
+            "client_id": app_id,
+            "client_secret": app_secret,
+            "code": code,
+        }
+        if redirect_uri:
+            params["redirect_uri"] = redirect_uri
+        url = f"{GRAPH_API_BASE}/oauth/access_token?{urlencode(params)}"
+        return self._execute_with_retry(url, method="GET")
+
+    def subscribe_app_to_waba(self, *, waba_id: str, access_token: str) -> bool:
+        """Subscribe our Meta App to the WABA's webhook events."""
+        if access_token.startswith("test_token_") or access_token == "mock_token":
+            return True
+        url = f"{GRAPH_API_BASE}/{waba_id}/subscribed_apps"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        res = self._execute_with_retry(url, method="POST", headers=headers, data={})
+        return bool(res.get("success", True))
+
+    def fetch_waba_phone_numbers(
+        self, *, waba_id: str, access_token: str
+    ) -> list[dict[str, Any]]:
+        """List WhatsApp Business phone numbers registered under a WABA."""
+        if access_token.startswith("test_token_") or access_token == "mock_token":
+            return [
+                {
+                    "id": "PHONE_EMBEDDED_TEST",
+                    "display_phone_number": "+91 99999 88888",
+                    "verified_name": "PONDO AI Test",
+                    "quality_rating": "GREEN",
+                }
+            ]
+        url = f"{GRAPH_API_BASE}/{waba_id}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        res = self._execute_with_retry(url, method="GET", headers=headers)
+        return list(res.get("data", []))
+
+    def fetch_message_templates(
+        self, *, waba_id: str, access_token: str
+    ) -> list[dict[str, Any]]:
+        """List approved WhatsApp message templates for this WABA."""
+        if access_token.startswith("test_token_") or access_token == "mock_token":
+            return [
+                {
+                    "name": "hello_world",
+                    "language": "en_US",
+                    "status": "APPROVED",
+                    "category": "UTILITY",
+                }
+            ]
+        url = f"{GRAPH_API_BASE}/{waba_id}/message_templates?fields=name,language,status,category&limit=50"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        res = self._execute_with_retry(url, method="GET", headers=headers)
+        return list(res.get("data", []))
 
     def send_text_message(
         self,
@@ -155,7 +251,7 @@ class WhatsAppCloudClient:
                 "body": message.strip(),
             },
         }
-        return self._execute_request(
+        return self._execute_with_retry(
             url, method="POST", headers=headers, data=payload
         )
 
@@ -197,7 +293,7 @@ class WhatsAppCloudClient:
             "type": "template",
             "template": template_obj,
         }
-        return self._execute_request(
+        return self._execute_with_retry(
             url, method="POST", headers=headers, data=payload
         )
 

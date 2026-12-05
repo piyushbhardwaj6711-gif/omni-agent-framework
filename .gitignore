@@ -78,3 +78,4 @@ $RECYCLE.BIN/
 
 # macOS
 .DS_Store
+.vercel
