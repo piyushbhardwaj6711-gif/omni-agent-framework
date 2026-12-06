@@ -16,6 +16,7 @@ import NextActionCard from './NextActionCard';
 import ActivityTimeline from './ActivityTimeline';
 import Card from '../../shared/components/Card';
 import LoadingSpinner from '../../shared/components/LoadingSpinner';
+import CountUp from '../../shared/components/CountUp';
 import { api } from '../../services/api';
 import type { DashboardData } from '../../services/types';
 import { useAuth } from '../auth/AuthProvider';
@@ -78,7 +79,7 @@ export default function DashboardView() {
               Salesperson Intelligence
             </h1>
           </div>
-          <p className="text-xs text-ivory-muted mt-1 flex items-center gap-2">
+          <p className="text-xs text-ivory-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Signed in: <strong className="text-ivory">{displayName}</strong> ({displayRole})</span>
             <span className="text-ivory-faint">•</span>
             <span className="flex items-center gap-1 text-success-400 font-medium">
@@ -119,7 +120,7 @@ export default function DashboardView() {
             <Users className="w-4 h-4 text-brand-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-ivory">
-            {data?.total_leads || 4}
+            <CountUp value={data?.total_leads || 4} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Active conversations</div>
         </Card>
@@ -130,7 +131,7 @@ export default function DashboardView() {
             <Flame className="w-4 h-4 text-danger-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-danger-400">
-            {data?.hot_leads || 2}
+            <CountUp value={data?.hot_leads || 2} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Score &gt; 75 / 100</div>
         </Card>
@@ -141,7 +142,7 @@ export default function DashboardView() {
             <Sun className="w-4 h-4 text-warning-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-warning-400">
-            {data?.warm_leads || 1}
+            <CountUp value={data?.warm_leads || 1} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Score 45 - 75</div>
         </Card>
@@ -152,7 +153,7 @@ export default function DashboardView() {
             <Snowflake className="w-4 h-4 text-brand-700" />
           </div>
           <div className="mt-2 text-2xl font-bold text-brand-700">
-            {data?.cold_leads || 1}
+            <CountUp value={data?.cold_leads || 1} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Exploratory stage</div>
         </Card>
@@ -163,7 +164,7 @@ export default function DashboardView() {
             <TrendingUp className="w-4 h-4 text-success-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-success-400">
-            ₹6.8 Cr
+            <CountUp value={6.8} decimals={1} prefix="₹" suffix=" Cr" />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Calibrated Value</div>
         </Card>
@@ -173,7 +174,7 @@ export default function DashboardView() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Lead Cards */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-lg font-semibold text-ivory flex items-center gap-2">
                 Prioritized Sales Pipeline

@@ -69,7 +69,7 @@ export default function ConversationList({
   loading,
 }: ConversationListProps) {
   return (
-    <aside className="flex flex-col h-full border-r border-bronze-faint bg-canvas-soft/60">
+    <aside className="flex flex-col h-full w-full md:border-r border-bronze-faint bg-canvas-soft/60">
       {/* Search + Filters */}
       <div className="p-3 border-b border-bronze-faint space-y-2.5">
         <div className="relative">

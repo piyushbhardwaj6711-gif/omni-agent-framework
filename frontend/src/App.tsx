@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Zap, LayoutGrid } from 'lucide-react';
 import Sidebar, { type View } from './shared/components/Sidebar';
 import TopBar from './shared/components/TopBar';
@@ -36,7 +36,8 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-canvas font-sans">
+    <MotionConfig reducedMotion="user">
+      <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-canvas font-sans">
       {/* Ambient warm background — soft gold washes across the workspace */}
       <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute -top-48 -right-32 w-[640px] h-[640px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.16),transparent_65%)] blur-3xl" />
@@ -44,9 +45,9 @@ export default function App() {
         <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.08),transparent_65%)] blur-3xl" />
       </div>
 
-      <div className="relative flex min-h-screen">
+      <div className="relative flex min-h-screen supports-[height:100dvh]:min-h-dvh">
         {/* Desktop sidebar */}
-        <aside className="hidden lg:block sticky top-0 h-screen z-30">
+        <aside className="hidden lg:block sticky top-0 h-screen supports-[height:100dvh]:h-dvh z-30">
           <Sidebar activeView={activeView} onNavigate={navigate} />
         </aside>
 
@@ -81,13 +82,13 @@ export default function App() {
         </AnimatePresence>
 
         {/* Main column — fixed viewport height; pages scroll inside <main> */}
-        <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 h-screen supports-[height:100dvh]:h-dvh overflow-hidden">
           <TopBar
             onOpenMobileNav={() => setMobileNavOpen(true)}
             onNavigate={navigate}
           />
 
-          <main className="flex-1 min-h-0 px-4 sm:px-8 lg:px-10 pb-6 overflow-y-auto">
+          <main className="flex-1 min-h-0 px-4 sm:px-8 lg:px-10 pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeView === 'chat' ? `chat-${chatKey}` : activeView}
@@ -95,7 +96,11 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.18 }}
-                className={activeView === 'chat' ? 'h-full' : ''}
+                className={
+                  activeView === 'chat' || activeView === 'whatsapp-inbox'
+                    ? 'h-full'
+                    : ''
+                }
               >
                 {activeView === 'home' && (
                   <HomeView onAsk={askPondo} onNavigate={navigate} />
@@ -149,6 +154,7 @@ export default function App() {
           </main>
         </div>
       </div>
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

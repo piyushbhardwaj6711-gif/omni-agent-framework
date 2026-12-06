@@ -18,9 +18,15 @@ import type { Lead } from '../../services/types';
 interface LeadCardProps {
   lead: Lead;
   onExecuteAction?: (leadId: string, action: string) => void;
+  /** Briefly tints the card when a new lead arrives. */
+  isNew?: boolean;
 }
 
-export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
+export default function LeadCard({
+  lead,
+  onExecuteAction,
+  isNew = false,
+}: LeadCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   const isHot = lead.temperature === 'HOT';
@@ -47,7 +53,9 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
   return (
     <motion.div
       layout
-      className={`bg-canvas-overlay rounded-xl shadow-card border border-bronze border-l-4 ${borderColor} p-5 hover:border-bronze-light transition-colors`}
+      className={`bg-canvas-overlay rounded-xl shadow-card border border-bronze border-l-4 ${borderColor} p-5 hover:border-bronze-light transition-colors ${
+        isNew ? 'lead-flash' : ''
+      }`}
     >
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         {/* Left: Customer Info & Requirements */}
@@ -59,8 +67,18 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
             <Badge variant={tempBadgeVariant} size="sm">
               {tempEmoji}
             </Badge>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-canvas-raised text-ivory-muted border border-bronze-faint">
-              {lead.status}
+            <span className="relative inline-flex overflow-hidden text-xs font-semibold px-2 py-0.5 rounded bg-canvas-raised text-ivory-muted border border-bronze-faint">
+              <AnimatePresence initial={false} mode="popLayout">
+                <motion.span
+                  key={lead.status}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                >
+                  {lead.status}
+                </motion.span>
+              </AnimatePresence>
             </span>
           </div>
 
@@ -72,9 +90,9 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
               </span>
             )}
             {lead.email && (
-              <span className="flex items-center gap-1">
-                <Mail className="w-3.5 h-3.5 text-ivory-faint" />
-                {lead.email}
+              <span className="flex min-w-0 items-center gap-1">
+                <Mail className="w-3.5 h-3.5 shrink-0 text-ivory-faint" />
+                <span className="break-all">{lead.email}</span>
               </span>
             )}
             <span className="flex items-center gap-1">
@@ -106,7 +124,7 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
         </div>
 
         {/* Right: Score Gauge & Conversion Prob */}
-        <div className="flex items-center gap-4 shrink-0 self-end sm:self-center border-t sm:border-t-0 border-bronze-faint pt-3 sm:pt-0 w-full sm:w-auto justify-between sm:justify-end">
+        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0 self-end sm:self-center border-t sm:border-t-0 border-bronze-faint pt-3 sm:pt-0 w-full sm:w-auto justify-between sm:justify-end">
           <div className="text-right">
             <div className="text-xs text-ivory-faint uppercase tracking-wider font-semibold">
               Conv. Probability
@@ -146,10 +164,10 @@ export default function LeadCard({ lead, onExecuteAction }: LeadCardProps) {
             className="mt-4 pt-4 border-t border-bronze-faint space-y-3"
           >
             {/* Next Best Action Suggestion */}
-            <div className="p-3 rounded-lg bg-brand-500/[0.07] border border-brand-500/20 flex items-start justify-between gap-3">
-              <div className="flex items-start gap-2">
+            <div className="p-3 rounded-lg bg-brand-500/[0.07] border border-brand-500/20 flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2">
                 <Sparkles className="w-4 h-4 text-brand-400 shrink-0 mt-0.5" />
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs font-bold text-brand-300">
                     Recommended Next-Best-Action:
                   </div>

@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Flame, Sun, Snowflake, Users, RefreshCw } from 'lucide-react';
 import LeadCard from '../dashboard/LeadCard';
 import LoadingSpinner from '../../shared/components/LoadingSpinner';
+import CountUp from '../../shared/components/CountUp';
 import Card from '../../shared/components/Card';
+import { useNewIds } from '../../shared/hooks/useNewIds';
 import { api } from '../../services/api';
 import type { Lead } from '../../services/types';
 
@@ -16,6 +19,9 @@ export default function LeadsView() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const leadIds = useMemo(() => leads.map((lead) => lead.id), [leads]);
+  const newIds = useNewIds(leadIds, { enabled: !loading });
 
   const fetchLeads = async () => {
     setError(null);
@@ -84,35 +90,54 @@ export default function LeadsView() {
             <span className="text-xs font-bold uppercase tracking-wider">All Leads</span>
             <Users className="w-4 h-4 text-brand-400" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-ivory">{leads.length}</div>
+          <div className="mt-2 text-2xl font-bold text-ivory">
+            <CountUp value={leads.length} />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider text-danger-400">Hot</span>
             <Flame className="w-4 h-4 text-danger-500" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-danger-400">{hotCount}</div>
+          <div className="mt-2 text-2xl font-bold text-danger-400">
+            <CountUp value={hotCount} />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider text-warning-400">Warm</span>
             <Sun className="w-4 h-4 text-warning-500" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-warning-400">{warmCount}</div>
+          <div className="mt-2 text-2xl font-bold text-warning-400">
+            <CountUp value={warmCount} />
+          </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider text-brand-700">Cold</span>
             <Snowflake className="w-4 h-4 text-brand-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-brand-700">{coldCount}</div>
+          <div className="mt-2 text-2xl font-bold text-brand-700">
+            <CountUp value={coldCount} />
+          </div>
         </Card>
       </div>
 
       {/* Lead list */}
       <div className="space-y-3">
-        {leads.map((lead) => (
-          <LeadCard key={lead.id} lead={lead} />
+        {leads.map((lead, index) => (
+          <motion.div
+            key={lead.id}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: 0.3,
+              delay: Math.min(index, 8) * 0.05,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+          >
+            <LeadCard lead={lead} isNew={newIds.has(lead.id)} />
+          </motion.div>
         ))}
         {leads.length === 0 && (
           <Card className="p-10 text-center">

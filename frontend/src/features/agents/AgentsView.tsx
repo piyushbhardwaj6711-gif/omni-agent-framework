@@ -31,7 +31,11 @@ function StatusBadge({ status }: { status: string }) {
         STATUS_STYLES[status] ?? STATUS_STYLES.draft
       }`}
     >
-      <span className="w-1.5 h-1.5 rounded-full bg-current" />
+      <span
+        className={`w-1.5 h-1.5 rounded-full bg-current ${
+          status === 'active' ? 'status-dot-live' : ''
+        }`}
+      />
       {status}
     </span>
   );

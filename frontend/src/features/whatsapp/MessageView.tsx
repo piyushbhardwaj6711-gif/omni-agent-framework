@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
+  ArrowLeft,
   Bot,
   Check,
   CheckCheck,
@@ -25,6 +27,8 @@ interface MessageViewProps {
   templates: WhatsAppTemplateItem[];
   loading: boolean;
   sending: boolean;
+  /** Returns to the conversation list on phones. */
+  onBack?: () => void;
   onSendMessage: (text: string) => Promise<void>;
   onSendTemplate: (templateName: string, languageCode: string) => Promise<void>;
   onHandoffToHuman: () => Promise<void>;
@@ -52,6 +56,7 @@ export default function MessageView({
   templates,
   loading,
   sending,
+  onBack,
   onSendMessage,
   onSendTemplate,
   onHandoffToHuman,
@@ -116,46 +121,60 @@ export default function MessageView({
   return (
     <section className="flex-1 flex flex-col min-w-0 h-full bg-canvas-overlay/30">
       {/* Header + Handoff Controls */}
-      <header className="px-4 py-3 border-b border-bronze-faint bg-canvas-soft/80 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-ivory truncate">
-              {conversation.customer_name || conversation.customer_phone}
-            </h2>
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
-                isHuman
-                  ? 'border-warning-600/40 bg-warning-100/50 text-warning-400'
-                  : isPaused
-                    ? 'border-bronze bg-canvas-raised text-ivory-muted'
-                    : 'border-success-600/40 bg-success-100/50 text-success-400'
-              }`}
-            >
-              {isHuman ? (
-                <>
-                  <UserCheck className="w-3 h-3" />
-                  Human Handling
-                </>
-              ) : conversation.status === 'closed' ? (
-                'Closed'
-              ) : isPaused ? (
-                'AI Paused'
-              ) : (
-                <>
-                  <Bot className="w-3 h-3" />
-                  AI Active
-                </>
-              )}
-            </span>
+      <header className="px-3 sm:px-4 py-3 border-b border-bronze-faint bg-canvas-soft/80 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to conversations"
+            className="md:hidden p-2 -ml-1 shrink-0 rounded-lg border border-bronze text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-ivory truncate">
+                {conversation.customer_name || conversation.customer_phone}
+              </h2>
+              <motion.span
+                key={`${conversation.id}-${conversation.handler_type}-${conversation.status}`}
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
+                  isHuman
+                    ? 'border-warning-600/40 bg-warning-100/50 text-warning-400'
+                    : isPaused
+                      ? 'border-bronze bg-canvas-raised text-ivory-muted'
+                      : 'border-success-600/40 bg-success-100/50 text-success-400'
+                }`}
+              >
+                {isHuman ? (
+                  <>
+                    <UserCheck className="w-3 h-3" />
+                    Human Handling
+                  </>
+                ) : conversation.status === 'closed' ? (
+                  'Closed'
+                ) : isPaused ? (
+                  'AI Paused'
+                ) : (
+                  <>
+                    <Bot className="w-3 h-3" />
+                    AI Active
+                  </>
+                )}
+              </motion.span>
+            </div>
+            <p className="text-[11px] text-ivory-faint mt-0.5 break-words">
+              +{conversation.customer_phone.replace(/^\+/, '')} · Agent:{' '}
+              {conversation.agent_name || 'PONDO AI Sales Agent'}
+            </p>
           </div>
-          <p className="text-[11px] text-ivory-faint mt-0.5">
-            +{conversation.customer_phone.replace(/^\+/, '')} · Agent:{' '}
-            {conversation.agent_name || 'PONDO AI Sales Agent'}
-          </p>
         </div>
 
         {/* Handoff Action Buttons */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex w-full flex-wrap items-center gap-1.5 md:w-auto md:justify-end">
           {!isHuman && (
             <button
               type="button"
@@ -164,7 +183,8 @@ export default function MessageView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-warning-600/40 bg-warning-100/30 px-2.5 py-1.5 text-[11px] font-medium text-warning-400 hover:bg-warning-100/50 disabled:opacity-40 transition-colors"
             >
               <UserCheck className="w-3.5 h-3.5" />
-              Take Over (Pause AI)
+              <span className="sm:hidden">Take Over</span>
+              <span className="hidden sm:inline">Take Over (Pause AI)</span>
             </button>
           )}
 
@@ -207,17 +227,25 @@ export default function MessageView({
       </header>
 
       {/* Human handoff banner */}
-      {isHuman && (
-        <div className="px-4 py-2 bg-warning-100/30 border-b border-warning-600/30 flex items-center justify-between text-[11px] text-warning-400">
-          <span>
-            AI automation is paused on this thread so your reply won&apos;t
-            conflict with automated messages.
-          </span>
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {isHuman && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="px-4 py-2 bg-warning-100/30 border-b border-warning-600/30 flex items-center justify-between text-[11px] text-warning-400"
+          >
+            <span className="min-w-0 break-words">
+              AI automation is paused on this thread so your reply won&apos;t
+              conflict with automated messages.
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Message Stream */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
         {loading && messages.length === 0 ? (
           <div className="flex items-center justify-center h-full text-xs text-ivory-faint gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
@@ -232,12 +260,15 @@ export default function MessageView({
             const outbound = msg.direction === 'outbound';
             const isAi = msg.sender_type === 'ai';
             return (
-              <div
+              <motion.div
                 key={msg.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
                 className={`flex flex-col ${outbound ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap border ${
+                  className={`max-w-[85%] sm:max-w-[78%] min-w-0 rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words border ${
                     outbound
                       ? 'bg-brand-100/80 border-brand-500/30 text-ivory rounded-br-sm'
                       : 'bg-canvas-overlay border-bronze text-ivory rounded-bl-sm'
@@ -279,7 +310,7 @@ export default function MessageView({
                     {outbound && <DeliveryIcon status={msg.status} />}
                   </div>
                 </div>
-              </div>
+              </motion.div>
             );
           })
         )}
@@ -288,7 +319,7 @@ export default function MessageView({
 
       {/* Template Quick-Drawer */}
       {showTemplates && (
-        <div className="px-4 py-2.5 border-t border-bronze-faint bg-canvas-soft flex flex-wrap items-center gap-2">
+        <div className="px-3 sm:px-4 py-2.5 border-t border-bronze-faint bg-canvas-soft flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-medium text-ivory-muted">
             Approved Template:
           </span>
@@ -296,7 +327,7 @@ export default function MessageView({
             <select
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
-              className="rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs text-ivory outline-none focus:border-brand-500"
+              className="min-w-0 max-w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs text-ivory outline-none focus:border-brand-500"
             >
               <option value="">Choose template…</option>
               {templates.map((t) => (
@@ -311,14 +342,14 @@ export default function MessageView({
               placeholder="e.g. hello_world"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
-              className="rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs text-ivory outline-none focus:border-brand-500"
+              className="min-w-0 max-w-full flex-1 rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs text-ivory outline-none focus:border-brand-500"
             />
           )}
           <button
             type="button"
             disabled={!selectedTpl || sending}
             onClick={() => void handleSendTemplate()}
-            className="rounded-lg bg-brand-500 px-3 py-1 text-[11px] font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
+            className="shrink-0 rounded-lg bg-brand-500 px-3 py-1 text-[11px] font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
           >
             Send Template
           </button>
@@ -326,13 +357,13 @@ export default function MessageView({
       )}
 
       {/* Human Operator Composer */}
-      <footer className="p-3 border-t border-bronze-faint bg-canvas-soft/80">
+      <footer className="p-2.5 sm:p-3 border-t border-bronze-faint bg-canvas-soft/80">
         <div className="flex items-end gap-2">
           <button
             type="button"
             title="Send approved WhatsApp template"
             onClick={() => setShowTemplates((v) => !v)}
-            className={`p-2 rounded-xl border transition-colors ${
+            className={`shrink-0 p-2 rounded-xl border transition-colors ${
               showTemplates
                 ? 'border-brand-500 bg-brand-500/15 text-ivory'
                 : 'border-bronze text-ivory-muted hover:text-ivory'
@@ -356,21 +387,22 @@ export default function MessageView({
                 ? 'Reply as human operator… (Enter to send)'
                 : 'Send manual reply (tip: click Take Over to pause AI first)…'
             }
-            className="flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+            className="min-w-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
           />
 
           <button
             type="button"
             disabled={!draft.trim() || sending}
             onClick={() => void handleSend()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            aria-label="Send message"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3 sm:px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {sending ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Send className="w-3.5 h-3.5" />
             )}
-            Send
+            <span className="hidden sm:inline">Send</span>
           </button>
         </div>
       </footer>

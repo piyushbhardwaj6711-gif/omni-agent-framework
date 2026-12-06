@@ -39,7 +39,7 @@ class GeminiAIProvider:
 
     @property
     def model_name(self) -> str:
-        return (settings.gemini_model or "gemini-2.5-flash").strip()
+        return (settings.gemini_model or "gemini-3.5-flash-lite").strip()
 
     def _call_generate_content(
         self,

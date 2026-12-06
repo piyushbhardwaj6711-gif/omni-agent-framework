@@ -104,7 +104,7 @@ class AppSettings(BaseSettings):
     # Google Gemini AI Provider
     # ------------------------------------------------------------------
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: int = 20
 
     model_config = {

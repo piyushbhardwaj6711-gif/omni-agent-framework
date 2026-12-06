@@ -79,7 +79,7 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
         transition={{ duration: 0.3 }}
         className="flex justify-center px-4 py-2"
       >
-        <span className="text-xs text-ivory-muted bg-canvas-raised border border-bronze-faint rounded-full px-3 py-1">
+        <span className="max-w-full text-center break-words text-xs text-ivory-muted bg-canvas-raised border border-bronze-faint rounded-full px-3 py-1">
           {message.content}
         </span>
       </motion.div>
@@ -91,7 +91,7 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3, ease: 'easeOut' }}
-      className={`flex items-end gap-2 px-4 py-1.5 ${
+      className={`flex items-end gap-2 px-3 sm:px-4 py-1.5 ${
         isUser ? 'justify-end' : 'justify-start'
       }`}
     >
@@ -101,9 +101,9 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
         </div>
       )}
 
-      <div className={`flex flex-col max-w-[80%] sm:max-w-[70%] ${isUser ? 'items-end' : 'items-start'}`}>
+      <div className={`flex flex-col min-w-0 max-w-[85%] sm:max-w-[70%] ${isUser ? 'items-end' : 'items-start'}`}>
         <div
-          className={`px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
+          className={`min-w-0 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
             isUser
               ? 'bg-brand-500 text-ink rounded-2xl rounded-br-sm shadow-pill'
               : 'bg-canvas-overlay border border-bronze text-ivory rounded-2xl rounded-tl-sm shadow-pill'

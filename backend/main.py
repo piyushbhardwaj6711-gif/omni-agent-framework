@@ -14,8 +14,9 @@ if str(BACKEND_DIR) not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-# Force registration of mock AI provider and sales agent
+# Force registration of AI providers and sales agent
 import agents.sales_agent  # noqa: F401
+import ai.gemini_provider  # noqa: F401
 import ai.mock_provider  # noqa: F401
 from agent_builder import router as agent_builder_router
 from api.middleware import TenantMiddleware

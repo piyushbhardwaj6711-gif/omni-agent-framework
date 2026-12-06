@@ -31,6 +31,7 @@ import type {
   AgentVersion,
 } from '../../services/agentTypes';
 import { ApiError } from '../../services/api';
+import MilestoneToast from '../../shared/components/MilestoneToast';
 
 interface AgentDetailProps {
   agent: Agent;
@@ -60,7 +61,11 @@ function StatusBadge({ status }: { status: string }) {
         STATUS_STYLES[status] ?? STATUS_STYLES.draft
       }`}
     >
-      <span className="w-1.5 h-1.5 rounded-full bg-current" />
+      <span
+        className={`w-1.5 h-1.5 rounded-full bg-current ${
+          status === 'active' ? 'status-dot-live' : ''
+        }`}
+      />
       {status}
     </span>
   );
@@ -99,6 +104,7 @@ export default function AgentDetail({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [milestoneOpen, setMilestoneOpen] = useState(false);
 
   const [versions, setVersions] = useState<AgentVersion[] | null>(null);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -157,6 +163,7 @@ export default function AgentDetail({
     try {
       const updated = await action();
       onChanged(updated);
+      if (key === 'publish') setMilestoneOpen(true);
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -425,7 +432,7 @@ export default function AgentDetail({
               <h2 className="text-[10px] font-semibold uppercase tracking-wider text-ivory-faint">
                 Instructions
               </h2>
-              <pre className="mt-2 text-xs leading-relaxed text-ivory whitespace-pre-wrap font-sans">
+              <pre className="mt-2 text-xs leading-relaxed text-ivory whitespace-pre-wrap break-words font-sans">
                 {agent.instructions || 'No instructions yet.'}
               </pre>
             </section>
@@ -664,6 +671,13 @@ export default function AgentDetail({
             })}
         </div>
       )}
+
+      <MilestoneToast
+        open={milestoneOpen}
+        title="Agent is live"
+        description={`${agent.name} is now active and ready for conversations.`}
+        onClose={() => setMilestoneOpen(false)}
+      />
     </div>
   );
 }

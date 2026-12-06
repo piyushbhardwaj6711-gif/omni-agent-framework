@@ -111,6 +111,7 @@ def start_server(port: int, *, auth: bool) -> subprocess.Popen:
             "ESTATEIQ_DEBUG": "false",
             "ESTATEIQ_LOGIN_RATE_LIMIT_PER_IP": "1000",
             "ESTATEIQ_LOGIN_RATE_LIMIT_PER_EMAIL": "1000",
+            "ESTATEIQ_GEMINI_API_KEY": "",
         }
     )
     if auth:

@@ -184,7 +184,7 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
         <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F0C273] to-[#D9A24A] flex items-center justify-center">
           <Bot className="h-5 w-5 text-ink" />
         </div>
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <h1 className="font-semibold text-ivory text-lg leading-tight">
             PONDO AI
           </h1>
@@ -200,10 +200,13 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
       <AnimatePresence>
         {notification && (
           <motion.div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
-            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-canvas-raised border border-bronze shadow-card rounded-xl px-4 py-2.5 flex items-center gap-2"
+            className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] bg-canvas-raised border border-bronze shadow-card rounded-xl px-4 py-2.5 flex items-center gap-2"
           >
             {notification.includes('Lead') && (
               <UserPlus className="h-4 w-4 text-success-500" />
@@ -211,7 +214,7 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
             {notification.includes('Visit') && (
               <CalendarCheck className="h-4 w-4 text-brand-400" />
             )}
-            <span className="text-sm font-medium text-ivory">
+            <span className="min-w-0 break-words text-sm font-medium text-ivory">
               {notification}
             </span>
           </motion.div>

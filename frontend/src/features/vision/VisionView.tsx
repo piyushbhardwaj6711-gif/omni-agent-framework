@@ -130,14 +130,15 @@ export default function VisionView() {
   return (
     <div className="max-w-6xl space-y-12 pb-16">
       {/* Hero Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#FFF9EE] via-[#FCEFD9] to-[#F7E1BD] p-8 sm:p-12 text-ivory shadow-card border border-bronze">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#FFF9EE] via-[#FCEFD9] to-[#F7E1BD] p-5 sm:p-12 text-ivory shadow-card border border-bronze">
         <div className="relative z-10 max-w-3xl space-y-4">
           <Badge variant="info" size="sm">
             PONDO Roadmap & Architectural Blueprint
           </Badge>
 
           <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-tight">
-            From Vertical Real Estate AI <br />
+            From Vertical Real Estate AI{' '}
+            <br className="hidden sm:block" />
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-brand-600 via-brand-700 to-brand-800">
               To Enterprise AI Operating Layer
             </span>
@@ -247,7 +248,7 @@ export default function VisionView() {
 
       {/* Grid of 12 Future Capabilities */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-xl font-bold text-ivory">12 Core Future Capabilities</h2>
             <p className="text-xs text-ivory-muted mt-0.5">
@@ -298,7 +299,7 @@ export default function VisionView() {
                   </div>
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-bronze-faint flex items-center justify-between text-xs text-ivory-faint">
+                <div className="mt-5 pt-3 border-t border-bronze-faint flex flex-wrap items-center justify-between gap-2 text-xs text-ivory-faint">
                   <span>{cap.category}</span>
                   <span className="text-brand-300 font-medium flex items-center gap-1">
                     Spec Ready <ArrowRight className="w-3 h-3" />

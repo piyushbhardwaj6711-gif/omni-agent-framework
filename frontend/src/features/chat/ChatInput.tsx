@@ -44,7 +44,7 @@ export default function ChatInput({
     <div className="border-t border-bronze-faint pb-1">
       {/* Quick replies */}
       {quickReplies.length > 0 && (
-        <div className="flex gap-2 px-4 pt-3 pb-1 overflow-x-auto scrollbar-hide">
+        <div className="flex gap-2 px-3 sm:px-4 pt-3 pb-1 overflow-x-auto scrollbar-hide">
           {quickReplies.map((reply) => (
             <button
               key={reply}
@@ -61,7 +61,7 @@ export default function ChatInput({
       )}
 
       {/* Input area */}
-      <div className="flex items-center gap-2 px-4 py-3">
+      <div className="flex items-center gap-2 px-3 sm:px-4 py-3">
         {onNavigate && (
           <ComposerActions onNavigate={onNavigate} disabled={disabled} />
         )}
@@ -73,7 +73,7 @@ export default function ChatInput({
           onKeyDown={handleKeyDown}
           disabled={disabled}
           placeholder="Apna sawaal puchiye... (Ask your question)"
-          className="flex-1 px-4 py-2.5 rounded-xl border border-bronze bg-canvas-raised text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed transition-shadow"
+          className="min-w-0 flex-1 px-3.5 sm:px-4 py-2.5 rounded-xl border border-bronze bg-canvas-raised text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed transition-shadow"
         />
         <button
           onClick={handleSend}

@@ -12,7 +12,9 @@ from agents.base import (
     BaseAgent,
     agent_registry,
 )
+import ai.mock_provider  # noqa: F401
 from agents.tools import tool_registry
+from ai.gemini_provider import GeminiUnavailableError, gemini_provider
 from ai.provider import ai_provider_registry
 from core.types import AgentId, LeadStatus, LeadTemperature
 from domains.real_estate.calculators import calculate_emi, format_inr, format_lakhs
@@ -47,8 +49,26 @@ class SalesAgent(BaseAgent):
 
     def process_message(self, message: str, context: AgentContext) -> AgentResponse:
         """Process incoming user message and generate a grounded, actionable response."""
-        ai_provider = ai_provider_registry.get("mock")
-        nlu = ai_provider.extract_intent(message, context.customer_profile)
+        rules_ai = ai_provider_registry.get("mock")
+        use_gemini = gemini_provider.is_configured()
+        nlu = rules_ai.extract_intent(message, context.customer_profile)
+
+        # Let Gemini refine intent extraction when configured (with deterministic fallback)
+        if use_gemini:
+            try:
+                gem_nlu = gemini_provider.extract_intent(message, context.customer_profile)
+                if isinstance(gem_nlu, dict) and gem_nlu.get("intent_type"):
+                    # Preserve regex-extracted entities if Gemini omitted them
+                    nlu = {
+                        "intent_type": gem_nlu.get("intent_type") or nlu.get("intent_type", "GENERAL"),
+                        "location": gem_nlu.get("location") or nlu.get("location"),
+                        "bhk": gem_nlu.get("bhk") or nlu.get("bhk"),
+                        "budget_lakhs": gem_nlu.get("budget_lakhs") or nlu.get("budget_lakhs"),
+                        "financing": bool(gem_nlu.get("financing") or nlu.get("financing")),
+                        "raw_text": message,
+                    }
+            except Exception:
+                pass
 
         # Merge NLU with existing context profile if previously discovered
         profile = dict(context.customer_profile)
@@ -69,7 +89,8 @@ class SalesAgent(BaseAgent):
         suggestions: list[str] = []
         metadata: dict[str, Any] = {
             "nlu": nlu,
-            "simulated": True,
+            "simulated": not use_gemini,
+            "model": gemini_provider.model_name if use_gemini else "rules",
         }
 
         # -----------------------------------------------------------------
@@ -264,20 +285,82 @@ class SalesAgent(BaseAgent):
             ]
 
         # -----------------------------------------------------------------
-        # Flow 4: GENERAL ASSISTANCE
+        # Flow 4: GENERAL ASSISTANCE (Live Gemini when configured)
         # -----------------------------------------------------------------
         else:
-            reply = (
-                "Namaste! 🙏 Main EstateIQ ka AI Sales Assistant hoon.\n\n"
-                "Aap Pune ke prime locations (Baner, Wakad, Hinjewadi, Kharadi, Viman Nagar) mein "
-                "apne budget aur requirement ke mutabiq RERA-verified properties search kar sakte hain.\n\n"
-                "Bataiye, aap kis area mein property dekh rahe hain aur aapka preferred budget kya hai?"
-            )
+            reply = None
+            if use_gemini:
+                try:
+                    history_lines = "\n".join(
+                        f"{m.get('role', 'user')}: {m.get('content', '')}"
+                        for m in (context.conversation_history or [])[-6:]
+                    )
+                    prompt = (
+                        f"Recent conversation:\n{history_lines}\n\n"
+                        f"Customer message: {message}\n\n"
+                        "Respond naturally, helpfully, and concisely in the customer's language "
+                        "(English, Hindi, or Hinglish). If they are asking about real estate, "
+                        "offer to search properties, calculate EMI, or book a site visit."
+                    )
+                    reply = gemini_provider.generate_response(
+                        prompt,
+                        {"instructions": self._config.instructions},
+                    )
+                    actions_taken.append("gemini_response")
+                except GeminiUnavailableError:
+                    reply = None
+                except Exception:
+                    reply = None
+
+            if not reply:
+                reply = (
+                    "Namaste! Main PONDO ka AI Sales Assistant hoon.\n\n"
+                    "Aap Pune ke prime locations (Baner, Wakad, Hinjewadi, Kharadi, Viman Nagar) mein "
+                    "apne budget aur requirement ke mutabiq RERA-verified properties search kar sakte hain.\n\n"
+                    "Bataiye, aap kis area mein property dekh rahe hain aur aapka preferred budget kya hai?"
+                )
             suggestions = [
                 "Baner mein 3BHK chahiye budget 90 lakh tak",
                 "Hinjewadi mein 2BHK options dikhao",
                 "Kharadi mein investment properties",
             ]
+
+        # Optionally enrich tool-backed replies with Gemini synthesis (except strict site-visit confirmation tag)
+        if use_gemini and intent_type in ("PROPERTY_SEARCH", "EMI_INQUIRY"):
+            try:
+                tool_data: dict[str, Any] = {}
+                if intent_type == "PROPERTY_SEARCH":
+                    tool_data = {
+                        "properties": [
+                            {
+                                "name": p.get("name"),
+                                "developer": p.get("developer"),
+                                "area": p.get("address", {}).get("area"),
+                                "price_lakhs": p.get("price_lakhs"),
+                                "area_sqft": p.get("area_sqft"),
+                                "rera_id": p.get("rera_id"),
+                            }
+                            for p in matched_properties
+                        ],
+                        "emi_estimate": metadata.get("emi_estimate"),
+                    }
+                elif intent_type == "EMI_INQUIRY":
+                    tool_data = metadata.get("emi_breakdown", {})
+
+                synthesized = gemini_provider.synthesize_reply(
+                    customer_message=message,
+                    agent_name=self._config.name,
+                    agent_instructions=self._config.instructions,
+                    tool_name=intent_type.lower(),
+                    tool_success=True,
+                    tool_output=tool_data,
+                    tool_error=None,
+                )
+                if synthesized and synthesized.strip():
+                    reply = synthesized.strip()
+                    actions_taken.append("gemini_synthesized")
+            except Exception:
+                pass
 
         return AgentResponse(
             message=reply,

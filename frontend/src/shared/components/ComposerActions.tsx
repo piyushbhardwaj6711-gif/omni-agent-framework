@@ -191,7 +191,7 @@ export default function ComposerActions({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.98 }}
             transition={{ duration: 0.13, ease: 'easeOut' }}
-            className={`absolute left-0 w-[300px] rounded-2xl border border-bronze bg-canvas-soft shadow-card overflow-hidden z-40 ${
+            className={`absolute left-0 w-[300px] max-w-[calc(100vw-2rem)] rounded-2xl border border-bronze bg-canvas-soft shadow-card overflow-hidden z-40 ${
               variant === 'pill' ? 'top-full mt-2' : 'bottom-full mb-2'
             }`}
           >

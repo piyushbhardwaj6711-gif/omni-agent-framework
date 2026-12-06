@@ -12,7 +12,8 @@ from typing import Any, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as OrmSession
 
-# Ensure the rules provider is registered even in isolated test processes.
+# Ensure the providers are registered even in isolated test processes.
+import ai.gemini_provider  # noqa: F401
 import ai.mock_provider  # noqa: F401
 from agent_builder.catalog import (
     AUTONOMY_BY_ID,
@@ -20,6 +21,7 @@ from agent_builder.catalog import (
     CHANNEL_BY_ID,
     INTENT_TO_CAPABILITY,
 )
+from ai.gemini_provider import gemini_provider
 from ai.provider import ai_provider_registry
 from db.base import utcnow
 from db.models import Agent, AgentVersion, WhatsAppConnection
@@ -421,13 +423,12 @@ def list_versions(
 
 
 def test_agent(agent: Agent, *, message: str) -> dict[str, Any]:
-    """Run the real rules engine and report which capability would handle it.
+    """Run intent extraction + capability routing, using live Gemini when configured.
 
-    This deliberately does not fabricate a conversational reply: with no LLM
-    configured, PONDO can only show the deterministic intent/tool trace.
+    Falls back to PONDO's deterministic rules engine when no LLM key is set.
     """
-    provider = ai_provider_registry.get("mock")
-    intent = provider.extract_intent(
+    rules_provider = ai_provider_registry.get("mock")
+    intent = rules_provider.extract_intent(
         message,
         {
             "workspace_id": agent.workspace_id,
@@ -440,7 +441,31 @@ def test_agent(agent: Agent, *, message: str) -> dict[str, Any]:
     enabled = capability_id in (agent.capabilities or [])
     available = bool(entry and entry.available)
 
-    notes = ["Preview uses PONDO's built-in rules engine — no LLM is configured."]
+    source = "rules"
+    response_preview: Optional[str] = None
+    notes: list[str] = []
+
+    if gemini_provider.is_configured():
+        try:
+            response_preview = gemini_provider.generate_response(
+                (
+                    f"Agent Name: {agent.name}\n"
+                    f"Purpose: {agent.purpose}\n"
+                    f"Enabled Capabilities: {', '.join(agent.capabilities or [])}\n"
+                    f"User Test Message: {message}\n\n"
+                    "Generate a realistic, concise preview reply matching this agent's "
+                    "instructions and capabilities."
+                ),
+                {"instructions": agent.instructions},
+            )
+            source = "gemini"
+            notes.append(f"Live preview generated via Gemini ({gemini_provider.model_name}).")
+        except Exception as exc:
+            notes.append(f"Gemini unavailable ({exc}); fell back to rules engine.")
+
+    if source == "rules":
+        notes.append("Preview uses PONDO's built-in rules engine — no LLM is configured.")
+
     if entry is not None and not enabled:
         notes.append(
             f"This agent has not enabled {entry.label}; the runtime would fall "
@@ -451,12 +476,13 @@ def test_agent(agent: Agent, *, message: str) -> dict[str, Any]:
             f"{entry.label} needs the {entry.requires_connector} connector, "
             "which is not connected."
         )
-    notes.append(
-        "A live conversational reply requires a configured LLM provider (Phase 7)."
-    )
+    if source == "rules":
+        notes.append(
+            "A live conversational reply requires a configured LLM provider (Phase 7)."
+        )
 
     return {
-        "source": "rules",
+        "source": source,
         "intent": intent_type,
         "entities": {
             "location": intent.get("location"),
@@ -469,5 +495,5 @@ def test_agent(agent: Agent, *, message: str) -> dict[str, Any]:
         "capability_available": available,
         "tool_available": enabled and available,
         "notes": notes,
-        "response_preview": None,
+        "response_preview": response_preview,
     }

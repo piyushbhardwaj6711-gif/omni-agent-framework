@@ -5,7 +5,6 @@ import {
   Bot,
   CalendarDays,
   Check,
-  CheckCircle2,
   ChevronDown,
   ClipboardCopy,
   ExternalLink,
@@ -44,6 +43,8 @@ import type { Agent } from '../../services/agentTypes';
 import { ApiError, api } from '../../services/api';
 import { useAuth } from '../auth/AuthProvider';
 import type { View } from '../../shared/components/Sidebar';
+import SuccessCheck from '../../shared/components/SuccessCheck';
+import Reveal from '../../shared/components/Reveal';
 
 const CATEGORY_ICONS: Record<string, typeof Plug> = {
   Messaging: MessageCircle,
@@ -83,11 +84,15 @@ declare global {
 function StatusBadge({ connector }: { connector: Connector }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
         STATUS_STYLES[connector.status] ?? STATUS_STYLES.not_available
       }`}
     >
-      <span className="w-1.5 h-1.5 rounded-full bg-current" />
+      <span
+        className={`w-1.5 h-1.5 rounded-full bg-current ${
+          connector.status === 'connected' ? 'status-dot-live' : ''
+        }`}
+      />
       {connector.status_label}
     </span>
   );
@@ -130,11 +135,9 @@ function CopyButton({ text }: { text: string }) {
 // ---------------------------------------------------------------------------
 
 function WhatsAppConfigModal({
-  open,
   onClose,
   onConnected,
 }: {
-  open: boolean;
   onClose: () => void;
   onConnected: () => void;
 }) {
@@ -305,23 +308,28 @@ function WhatsAppConfigModal({
     }
   };
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2, ease: 'easeOut' }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+    >
       <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.95 }}
-        className="w-full max-w-lg mx-4 rounded-2xl border border-bronze bg-canvas-overlay p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.98, y: 6 }}
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        className="w-full max-w-lg rounded-2xl border border-bronze bg-canvas-overlay p-4 sm:p-6 shadow-2xl max-h-[90vh] supports-[height:90dvh]:max-h-[90dvh] overflow-y-auto"
       >
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl border border-bronze bg-canvas-raised flex items-center justify-center">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 shrink-0 rounded-xl border border-bronze bg-canvas-raised flex items-center justify-center">
               <MessageCircle className="w-4 h-4 text-success-400" />
             </span>
-            <div>
-              <h2 className="text-base font-semibold text-ivory">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-ivory truncate">
                 Connect your WhatsApp
               </h2>
               <p className="text-[11px] text-ivory-faint">
@@ -332,7 +340,7 @@ function WhatsAppConfigModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
+            className="shrink-0 p-1.5 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -346,8 +354,8 @@ function WhatsAppConfigModal({
               guide you through the secure connection process.
             </p>
 
-            <div className="flex gap-2">
-              <div className="w-36 shrink-0">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="w-full sm:w-36 shrink-0">
                 <label className="block text-[11px] font-medium text-ivory-muted mb-1">
                   Country
                 </label>
@@ -363,7 +371,7 @@ function WhatsAppConfigModal({
                   ))}
                 </select>
               </div>
-              <div className="flex-1">
+              <div className="flex-1 min-w-0">
                 <label className="block text-[11px] font-medium text-ivory-muted mb-1">
                   WhatsApp Business Number
                 </label>
@@ -402,19 +410,19 @@ function WhatsAppConfigModal({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
                 onClick={() => {
                   setError(null);
                   setStep('advanced');
                 }}
-                className="text-[11px] text-ivory-faint hover:text-ivory underline"
+                className="text-left text-[11px] text-ivory-faint hover:text-ivory underline"
               >
                 Use Meta System User Credentials
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={onClose}
@@ -426,7 +434,9 @@ function WhatsAppConfigModal({
                   type="button"
                   onClick={() => void handleContinuePhone()}
                   disabled={loading || !phoneNumber.trim()}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
+                  className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 ${
+                    loading ? 'soft-pulse' : ''
+                  }`}
                 >
                   {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   Continue
@@ -453,7 +463,9 @@ function WhatsAppConfigModal({
                 type="button"
                 disabled={loading}
                 onClick={handleLaunchMetaEmbeddedSignup}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40"
+                className={`w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40 ${
+                  loading ? 'soft-pulse' : ''
+                }`}
               >
                 {loading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -566,18 +578,18 @@ function WhatsAppConfigModal({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
                 onClick={() => {
                   setError(null);
                   setStep('phone');
                 }}
-                className="text-xs text-ivory-muted hover:text-ivory"
+                className="text-left text-xs text-ivory-muted hover:text-ivory"
               >
                 ← Back
               </button>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={onClose}
@@ -589,7 +601,9 @@ function WhatsAppConfigModal({
                   type="button"
                   onClick={() => void handleAdvancedConnect()}
                   disabled={loading || !wabaId || !phoneNumberId || !accessToken}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
+                  className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 ${
+                    loading ? 'soft-pulse' : ''
+                  }`}
                 >
                   {loading ? (
                     <>
@@ -608,7 +622,7 @@ function WhatsAppConfigModal({
           </div>
         )}
       </motion.div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -724,14 +738,16 @@ function WhatsAppConnectedPanel({
   return (
     <div className="mt-3 space-y-3 border-t border-bronze-faint pt-3">
       {/* Success banner */}
-      <div className="rounded-xl border border-success-600/40 bg-success-100/30 p-3 flex items-start justify-between gap-3">
-        <div className="flex items-start gap-2">
-          <CheckCircle2 className="w-4 h-4 text-success-400 mt-0.5 shrink-0" />
-          <div>
+      <div className="success-pop rounded-xl border border-success-600/40 bg-success-100/30 p-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-2 min-w-0">
+          <span className="ring-pulse mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-success-600/40 bg-success-100 text-success-500">
+            <SuccessCheck className="h-3 w-3" />
+          </span>
+          <div className="min-w-0">
             <p className="text-xs font-semibold text-ivory">
               Your WhatsApp is connected!
             </p>
-            <p className="text-[11px] text-ivory-muted">
+            <p className="text-[11px] text-ivory-muted break-words">
               Your business is ready to start using AI-powered WhatsApp automation.
             </p>
           </div>
@@ -913,7 +929,7 @@ function WhatsAppConnectedPanel({
             placeholder="+91XXXXXXXXXX"
             value={testPhone}
             onChange={(e) => setTestPhone(e.target.value)}
-            className="flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+            className="min-w-0 flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
           />
           <button
             type="button"
@@ -997,7 +1013,7 @@ function ConnectorCard({
   const isConnected = isWhatsApp && waStatus?.connected;
 
   return (
-    <article className="flex flex-col rounded-2xl border border-bronze bg-canvas-overlay p-4">
+    <article className="flex h-full flex-col rounded-2xl border border-bronze bg-canvas-overlay p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-9 h-9 rounded-xl border border-bronze bg-canvas-raised flex items-center justify-center shrink-0">
@@ -1319,22 +1335,23 @@ export default function ConnectorsView({
 
       {connectors !== null && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {visibleConnectors.map((connector) => (
-            <ConnectorCard
-              key={connector.id}
-              connector={connector}
-              expanded={expandedId === connector.id}
-              onToggle={() =>
-                setExpandedId((current) =>
-                  current === connector.id ? null : connector.id,
-                )
-              }
-              waStatus={connector.id === 'whatsapp' ? waStatus : null}
-              agents={agents}
-              onOpenConfig={() => setConfigModalOpen(true)}
-              onWhatsAppRefresh={() => void refreshAll()}
-              onOpenInbox={onNavigate ? () => onNavigate('whatsapp-inbox') : undefined}
-            />
+          {visibleConnectors.map((connector, index) => (
+            <Reveal key={connector.id} delay={Math.min(index, 6) * 55}>
+              <ConnectorCard
+                connector={connector}
+                expanded={expandedId === connector.id}
+                onToggle={() =>
+                  setExpandedId((current) =>
+                    current === connector.id ? null : connector.id,
+                  )
+                }
+                waStatus={connector.id === 'whatsapp' ? waStatus : null}
+                agents={agents}
+                onOpenConfig={() => setConfigModalOpen(true)}
+                onWhatsAppRefresh={() => void refreshAll()}
+                onOpenInbox={onNavigate ? () => onNavigate('whatsapp-inbox') : undefined}
+              />
+            </Reveal>
           ))}
         </div>
       )}
@@ -1348,7 +1365,6 @@ export default function ConnectorsView({
       <AnimatePresence>
         {configModalOpen && (
           <WhatsAppConfigModal
-            open={configModalOpen}
             onClose={() => setConfigModalOpen(false)}
             onConnected={() => void refreshAll()}
           />

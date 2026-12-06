@@ -122,6 +122,7 @@ export default function AgentWizard({
 }: AgentWizardProps) {
   const editing = initial !== null;
   const [step, setStep] = useState<StepId>('identity');
+  const [direction, setDirection] = useState(1);
   const [draft, setDraft] = useState<DraftState>(
     initial ? draftFromAgent(initial) : defaultDraft(catalog),
   );
@@ -148,7 +149,10 @@ export default function AgentWizard({
 
   const goNext = () => {
     const next = STEPS[stepIndex + 1];
-    if (next) setStep(next.id);
+    if (next) {
+      setDirection(1);
+      setStep(next.id);
+    }
   };
 
   const goBack = () => {
@@ -157,7 +161,10 @@ export default function AgentWizard({
       return;
     }
     const previous = STEPS[stepIndex - 1];
-    if (previous) setStep(previous.id);
+    if (previous) {
+      setDirection(-1);
+      setStep(previous.id);
+    }
   };
 
   const submit = async () => {
@@ -211,7 +218,7 @@ export default function AgentWizard({
             <ArrowLeft className="w-3.5 h-3.5" />
             All agents
           </button>
-          <h1 className="mt-2 text-2xl font-bold text-ivory tracking-tight">
+          <h1 className="mt-2 text-2xl font-bold text-ivory tracking-tight break-words">
             {editing ? `Edit ${initial?.name}` : 'Build an agent'}
           </h1>
           <p className="mt-1 text-sm text-ivory-muted">
@@ -234,7 +241,10 @@ export default function AgentWizard({
               <button
                 type="button"
                 onClick={() => {
-                  if (index <= stepIndex) setStep(entry.id);
+                  if (index <= stepIndex) {
+                    setDirection(index < stepIndex ? -1 : 1);
+                    setStep(entry.id);
+                  }
                 }}
                 disabled={index > stepIndex}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
@@ -267,6 +277,12 @@ export default function AgentWizard({
       </ol>
 
       <div className="mt-5 rounded-2xl border border-bronze bg-canvas-overlay shadow-card p-5 sm:p-7">
+        <motion.div
+          key={step}
+          initial={{ opacity: 0, x: direction * 12 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        >
         {step === 'identity' && (
           <div className="space-y-5">
             <div>
@@ -591,6 +607,7 @@ export default function AgentWizard({
             {error}
           </div>
         )}
+        </motion.div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-bronze-faint pt-4">
           <button

@@ -144,7 +144,7 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
   };
 
   return (
-    <div className="relative z-30 flex items-center gap-3 h-20 px-4 sm:px-8 lg:px-10">
+    <div className="relative z-30 flex items-center gap-3 h-16 sm:h-20 px-4 sm:px-8 lg:px-10">
       {/* Mobile: hamburger */}
       <button
         onClick={onOpenMobileNav}

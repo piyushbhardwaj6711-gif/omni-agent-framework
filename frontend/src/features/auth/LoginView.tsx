@@ -157,7 +157,7 @@ function SubmitButton({
     <button
       type="submit"
       disabled={busy}
-      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center gap-2"
+      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-[background-color,transform] inline-flex items-center justify-center gap-2"
     >
       {busy ? (
         <>

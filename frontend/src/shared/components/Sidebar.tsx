@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   Home,
   BarChart3,
@@ -90,8 +91,14 @@ export default function Sidebar({
           {isActive && (
             <span
               aria-hidden
-              className="absolute left-0 top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-brand-500"
-            />
+              className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2"
+            >
+              <motion.span
+                layoutId="sidebar-active-indicator"
+                className="block h-6 w-[3px] rounded-r-full bg-brand-500"
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              />
+            </span>
           )}
           <Icon
             className={`w-[18px] h-[18px] shrink-0 transition-colors ${

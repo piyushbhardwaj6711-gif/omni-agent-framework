@@ -40,42 +40,46 @@ export default function PropertyCard({
       <div className="pl-4 pr-4 py-3.5">
         {/* Header */}
         <div className="flex items-start justify-between gap-2 mb-2">
-          <div>
-            <h4 className="font-semibold text-ivory text-sm leading-tight">
+          <div className="min-w-0">
+            <h4 className="font-semibold text-ivory text-sm leading-tight break-words">
               {property.name}
             </h4>
-            <p className="text-xs text-ivory-muted mt-0.5">{property.developer}</p>
+            <p className="text-xs text-ivory-muted mt-0.5 break-words">
+              {property.developer}
+            </p>
           </div>
           {matchScore !== undefined && (
-            <Badge
-              variant={matchScore >= 80 ? 'success' : matchScore >= 50 ? 'warning' : 'default'}
-              size="sm"
-            >
-              <Star className="h-3 w-3 mr-0.5" />
-              {matchScore}% Match
-            </Badge>
+            <div className="shrink-0">
+              <Badge
+                variant={matchScore >= 80 ? 'success' : matchScore >= 50 ? 'warning' : 'default'}
+                size="sm"
+              >
+                <Star className="h-3 w-3 mr-0.5" />
+                {matchScore}% Match
+              </Badge>
+            </div>
           )}
         </div>
 
         {/* Info grid */}
         <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-ivory-muted mb-2.5">
-          <div className="flex items-center gap-1.5">
-            <MapPin className="h-3 w-3 text-ivory-faint" />
-            <span>
+          <div className="flex items-start gap-1.5 min-w-0">
+            <MapPin className="h-3 w-3 mt-0.5 text-ivory-faint shrink-0" />
+            <span className="min-w-0 break-words">
               {property.address?.area}, {property.address?.city}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Home className="h-3 w-3 text-ivory-faint" />
-            <span>{getBHKLabel(property.bhk)}</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Home className="h-3 w-3 text-ivory-faint shrink-0" />
+            <span className="min-w-0 break-words">{getBHKLabel(property.bhk)}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Ruler className="h-3 w-3 text-ivory-faint" />
-            <span>{formatArea(property.area_sqft)}</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Ruler className="h-3 w-3 text-ivory-faint shrink-0" />
+            <span className="min-w-0 break-words">{formatArea(property.area_sqft)}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <IndianRupee className="h-3 w-3 text-ivory-faint" />
-            <span className="font-semibold text-ivory">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <IndianRupee className="h-3 w-3 text-ivory-faint shrink-0" />
+            <span className="font-semibold text-ivory break-words">
               {formatLakhs(property.price_lakhs)}
             </span>
           </div>
@@ -90,9 +94,9 @@ export default function PropertyCard({
 
         {/* EMI Estimate */}
         {emiEstimate && (
-          <div className="flex items-center gap-1.5 text-xs text-success-400 bg-success-100 border border-success-200 rounded-lg px-2.5 py-1.5 mb-2">
-            <IndianRupee className="h-3 w-3" />
-            <span>EMI: ~{emiEstimate}/month</span>
+          <div className="flex items-start gap-1.5 text-xs text-success-400 bg-success-100 border border-success-200 rounded-lg px-2.5 py-1.5 mb-2">
+            <IndianRupee className="h-3 w-3 mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">EMI: ~{emiEstimate}/month</span>
           </div>
         )}
 
@@ -116,13 +120,13 @@ export default function PropertyCard({
         )}
 
         {/* Footer: RERA + actions */}
-        <div className="flex items-center justify-between pt-2 border-t border-bronze-faint">
-          <div className="flex items-center gap-1.5 text-[10px] text-ivory-faint">
-            <Shield className="h-3 w-3" />
-            <span>RERA: {property.rera_id}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-bronze-faint">
+          <div className="flex items-start gap-1.5 min-w-0 text-[10px] text-ivory-faint">
+            <Shield className="h-3 w-3 mt-0.5 shrink-0" />
+            <span className="min-w-0 break-all">RERA: {property.rera_id}</span>
           </div>
           {property.possession_date && (
-            <div className="flex items-center gap-1 text-[10px] text-ivory-faint">
+            <div className="flex items-center gap-1 shrink-0 text-[10px] text-ivory-faint">
               <Calendar className="h-3 w-3" />
               <span>{property.possession_date}</span>
             </div>

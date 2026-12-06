@@ -1,0 +1,268 @@
+/*
+ * PONDO motion layer
+ * Additive only: no colours, fonts, spacing or layout rules live here.
+ * Accent values mirror the locked brand token (#D9A24A = 217, 162, 74).
+ */
+
+:root {
+  --motion-fast: 160ms;
+  --motion-base: 260ms;
+  --motion-slow: 420ms;
+  --motion-milestone: 700ms;
+  --motion-stagger: 60ms;
+  --motion-rise: 10px;
+  --motion-scale: 0.98;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-hover: cubic-bezier(0.33, 1, 0.68, 1);
+  --motion-accent: 217, 162, 74;
+}
+
+@media (max-width: 639px) {
+  :root {
+    --motion-fast: 140ms;
+    --motion-base: 220ms;
+    --motion-slow: 360ms;
+    --motion-stagger: 45ms;
+    --motion-rise: 6px;
+  }
+}
+
+/* Scroll reveal ----------------------------------------------------------- */
+
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, var(--motion-rise), 0);
+  transition:
+    opacity var(--motion-slow) var(--ease-out),
+    transform var(--motion-slow) var(--ease-out);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+
+.reveal.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.stagger-item {
+  animation: pondo-fade-up var(--motion-slow) var(--ease-out) both;
+  animation-delay: var(--stagger-delay, 0ms);
+}
+
+@keyframes pondo-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--motion-rise), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Success moments --------------------------------------------------------- */
+
+@keyframes pondo-success-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.success-pop {
+  animation: pondo-success-pop var(--motion-slow) var(--ease-out) both;
+}
+
+@keyframes pondo-draw-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.draw-check path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: pondo-draw-check var(--motion-slow) var(--ease-out) 80ms forwards;
+}
+
+@keyframes pondo-ring-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+}
+
+.ring-pulse {
+  position: relative;
+}
+
+.ring-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 1px solid rgba(var(--motion-accent), 0.55);
+  opacity: 0;
+  transform: scale(0.92);
+  animation: pondo-ring-pulse var(--motion-milestone) var(--ease-out) 120ms 1;
+  pointer-events: none;
+}
+
+/* Data feedback ----------------------------------------------------------- */
+
+@keyframes pondo-lead-flash {
+  0% {
+    background-color: rgba(var(--motion-accent), 0.16);
+  }
+  60% {
+    background-color: rgba(var(--motion-accent), 0.06);
+  }
+  100% {
+    background-color: #fffcf7;
+  }
+}
+
+.lead-flash {
+  animation: pondo-lead-flash 1.2s var(--ease-out) both;
+}
+
+@keyframes pondo-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+.status-dot-live {
+  animation: pondo-dot-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pondo-breathe {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+.soft-pulse {
+  animation: pondo-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes pondo-shimmer {
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: #f5eee2;
+}
+
+.skeleton-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 253, 249, 0) 0%,
+    rgba(255, 253, 249, 0.65) 50%,
+    rgba(255, 253, 249, 0) 100%
+  );
+  animation: pondo-shimmer 1.4s var(--ease-out) infinite;
+}
+
+/* Interaction ------------------------------------------------------------- */
+
+.pressable {
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.pressable:active {
+  transform: scale(var(--motion-scale));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hover-lift {
+    transition:
+      transform var(--motion-fast) var(--ease-out),
+      box-shadow var(--motion-fast) var(--ease-out);
+  }
+
+  .hover-lift:hover {
+    transform: translate3d(0, -2px, 0);
+  }
+}
+
+/* Accessibility ----------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  .success-pop,
+  .stagger-item,
+  .lead-flash,
+  .status-dot-live,
+  .soft-pulse {
+    animation: none;
+  }
+
+  .draw-check path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .ring-pulse::after,
+  .skeleton-shimmer::after {
+    animation: none;
+    opacity: 0;
+  }
+
+  .pressable:active,
+  .hover-lift:hover {
+    transform: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
