@@ -104,7 +104,7 @@ export default function SetupView() {
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="Full name"
-              className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+              className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
             />
           </div>
         </div>
@@ -125,7 +125,7 @@ export default function SetupView() {
               value={workspaceName}
               onChange={(event) => setWorkspaceName(event.target.value)}
               placeholder="Company or workspace"
-              className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+              className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
             />
           </div>
         </div>
@@ -146,7 +146,7 @@ export default function SetupView() {
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@company.com"
-              className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+              className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
             />
           </div>
         </div>
@@ -168,13 +168,13 @@ export default function SetupView() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="At least 10 characters"
-                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-10 py-3 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-10 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((visible) => !visible)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
+                className="absolute right-1 sm:right-2 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
               >
                 {showPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -201,7 +201,7 @@ export default function SetupView() {
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 placeholder="Repeat password"
-                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
               />
             </div>
           </div>

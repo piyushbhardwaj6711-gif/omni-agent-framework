@@ -74,7 +74,7 @@ export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
   };
 
   return (
-    <section className="relative max-w-[1200px] mx-auto w-full">
+    <section className="relative max-w-[1200px] mx-auto w-full h-full sm:h-auto flex flex-col sm:block">
       {/* Soft concentric halo behind the hero, matching the reference */}
       <div
         aria-hidden
@@ -88,80 +88,145 @@ export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
         <div className="absolute -right-24 top-40 h-72 w-72 rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.18),transparent_70%)] blur-3xl" />
       </div>
 
-      <div className="relative pt-8 pb-16 sm:pt-12 lg:pt-14">
-        {/* Hero */}
-        <motion.div
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, ease: 'easeOut' }}
-          className="flex flex-col items-center text-center"
-        >
-          <div className="relative">
-            <div
-              aria-hidden
-              className="absolute inset-0 scale-[1.55] rounded-full bg-brand-400/15 blur-2xl"
-            />
-            <PondoMark size="2xl" variant="cream" />
+      <div className="relative flex-1 min-h-0 flex flex-col justify-between sm:block pt-2 pb-1 sm:pt-12 sm:pb-16 lg:pt-14">
+        {/* Center canvas on phone (ChatGPT / Claude style), top hero on desktop */}
+        <div className="flex-1 min-h-0 overflow-y-auto sm:overflow-visible flex flex-col justify-center sm:block py-2 sm:py-0">
+          {/* Hero */}
+          <motion.div
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: 'easeOut' }}
+            className="flex flex-col items-center text-center"
+          >
+            <div className="relative scale-[0.68] sm:scale-100 origin-bottom -my-3 sm:my-0">
+              <div
+                aria-hidden
+                className="absolute inset-0 scale-[1.55] rounded-full bg-brand-400/15 blur-2xl"
+              />
+              <PondoMark size="2xl" variant="cream" />
+            </div>
+
+            <h1 className="mt-2 sm:mt-9 text-[1.6rem] sm:text-5xl lg:text-[3.6rem] font-bold text-ivory tracking-[-0.04em] leading-[1.1] sm:leading-[1.06]">
+              Welcome back,{' '}
+              <span className="bg-gradient-to-r from-brand-500 via-brand-600 to-brand-700 bg-clip-text text-transparent">
+                {greetingName}!
+              </span>
+            </h1>
+            <p className="mt-1.5 sm:mt-4 max-w-xl text-sm sm:text-lg text-ivory-muted">
+              Ask anything, get insights, or take action with PONDO AI.
+            </p>
+            <div className="mt-3 sm:mt-6 h-px w-32 sm:w-44 bg-gradient-to-r from-transparent via-brand-500/70 to-transparent" />
+          </motion.div>
+
+          {/* Mobile quick prompts + compact workspace chips (balanced medium density) */}
+          <div className="mt-5 sm:hidden space-y-2.5 px-0.5">
+            <button
+              type="button"
+              onClick={() => onAsk(SUGGESTED_PROMPT)}
+              className="w-full flex items-center justify-between gap-2.5 rounded-2xl border border-bronze bg-canvas-overlay/90 px-3.5 py-3 text-left text-[13px] text-ivory hover:border-brand-400/70 transition-colors shadow-sm"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-brand-500 shrink-0" />
+                <span className="truncate">{SUGGESTED_PROMPT}</span>
+              </span>
+              <ArrowRight className="w-4 h-4 text-ivory-faint shrink-0" />
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              {FEATURE_CARDS.map(({ view, title, description, icon: Icon }) => (
+                <button
+                  key={view}
+                  type="button"
+                  onClick={() => onNavigate(view)}
+                  className="flex items-center gap-2.5 rounded-2xl border border-bronze bg-canvas-overlay/85 p-3 text-left hover:border-brand-300 transition-colors"
+                >
+                  <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-brand-50 to-brand-100 border border-brand-200/70 flex items-center justify-center text-brand-600 shrink-0">
+                    <Icon className="w-4 h-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-ivory truncate">
+                      {title}
+                    </span>
+                    <span className="block text-[11px] text-ivory-faint truncate">
+                      {description}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
+        </div>
 
-          <h1 className="mt-9 text-[2.5rem] sm:text-5xl lg:text-[3.6rem] font-bold text-ivory tracking-[-0.04em] leading-[1.06]">
-            Welcome back,{' '}
-            <span className="bg-gradient-to-r from-brand-500 via-brand-600 to-brand-700 bg-clip-text text-transparent">
-              {greetingName}!
-            </span>
-          </h1>
-          <p className="mt-4 max-w-xl text-base sm:text-lg text-ivory-muted">
-            Ask anything, get insights, or take action with PONDO AI.
-          </p>
-          <div className="mt-6 h-px w-44 bg-gradient-to-r from-transparent via-brand-500/70 to-transparent" />
-        </motion.div>
-
-        {/* Prompt composer — wired to the existing PONDO AI chat pipeline */}
+        {/* Prompt composer — pinned cleanly to thumb reach on phone, centered card on desktop */}
         <motion.form
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.12, ease: 'easeOut' }}
           onSubmit={handleSubmit}
-          className="mt-10 sm:mt-12 rounded-[26px] sm:rounded-[30px] border border-bronze bg-canvas-overlay/95 backdrop-blur px-4 py-4 sm:px-6 sm:py-5 shadow-[0_2px_4px_rgba(82,61,34,0.04),0_24px_60px_-30px_rgba(82,61,34,0.28)] focus-within:border-brand-400/70 transition-colors"
+          className="shrink-0 mt-2 sm:mt-12 rounded-[22px] sm:rounded-[30px] border border-bronze bg-canvas-overlay/95 backdrop-blur px-2.5 py-2 sm:px-6 sm:py-5 shadow-[0_2px_4px_rgba(82,61,34,0.04),0_24px_60px_-30px_rgba(82,61,34,0.28)] focus-within:border-brand-400/70 transition-colors"
         >
-          <div className="flex items-center gap-3 px-1">
-            <Sparkles className="w-5 h-5 text-brand-500 shrink-0" />
+          {/* Phone single-bar layout (ChatGPT / Claude style) */}
+          <div className="flex sm:hidden items-center gap-1.5">
+            <ComposerActions onNavigate={onNavigate} variant="icon" />
             <input
               type="text"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Ask anything to your AI agent..."
+              placeholder="Message PONDO AI..."
               aria-label="Ask PONDO AI"
-              className="flex-1 min-w-0 bg-transparent text-[15px] sm:text-base text-ivory placeholder-ivory-faint focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent px-1 py-2 text-base text-ivory placeholder-ivory-faint focus:outline-none"
             />
-          </div>
-
-          <div className="mt-4 sm:mt-5 flex items-end sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <ComposerActions onNavigate={onNavigate} variant="pill" />
-              <button
-                type="button"
-                onClick={() => onNavigate('connectors')}
-                className="inline-flex items-center gap-2 rounded-full border border-bronze bg-canvas-overlay px-4 py-2.5 text-sm font-medium text-ivory hover:bg-canvas-raised transition-colors"
-              >
-                <Plug className="w-4 h-4" />
-                Connectors
-              </button>
-            </div>
-
             <button
               type="submit"
               disabled={!canSend}
               aria-label="Send prompt"
-              className="shrink-0 w-12 h-12 rounded-full bg-gradient-to-br from-[#E8B45C] to-[#C98A2E] text-white flex items-center justify-center shadow-[0_10px_22px_-10px_rgba(151,99,22,0.75)] hover:brightness-[1.04] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+              className="shrink-0 w-11 h-11 rounded-full bg-gradient-to-br from-[#E8B45C] to-[#C98A2E] text-white flex items-center justify-center shadow-[0_8px_18px_-8px_rgba(151,99,22,0.75)] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
             >
               <ArrowUp className="w-5 h-5" />
             </button>
           </div>
+
+          {/* Desktop / sm+ composer layout (unchanged) */}
+          <div className="hidden sm:block">
+            <div className="flex items-center gap-3 px-1">
+              <Sparkles className="w-5 h-5 text-brand-500 shrink-0" />
+              <input
+                type="text"
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Ask anything to your AI agent..."
+                aria-label="Ask PONDO AI"
+                className="flex-1 min-w-0 bg-transparent text-base text-ivory placeholder-ivory-faint focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-5 flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <ComposerActions onNavigate={onNavigate} variant="pill" />
+                <button
+                  type="button"
+                  onClick={() => onNavigate('connectors')}
+                  className="inline-flex items-center gap-2 rounded-full border border-bronze bg-canvas-overlay px-4 py-2.5 text-sm font-medium text-ivory hover:bg-canvas-raised transition-colors"
+                >
+                  <Plug className="w-4 h-4" />
+                  Connectors
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={!canSend}
+                aria-label="Send prompt"
+                className="shrink-0 w-12 h-12 rounded-full bg-gradient-to-br from-[#E8B45C] to-[#C98A2E] text-white flex items-center justify-center shadow-[0_10px_22px_-10px_rgba(151,99,22,0.75)] hover:brightness-[1.04] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+              >
+                <ArrowUp className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
         </motion.form>
 
-        {/* Existing suggestion shortcut, kept as a lightweight prompt chip */}
-        <div className="mt-3 flex justify-center">
+        {/* Desktop suggestion shortcut */}
+        <div className="hidden sm:flex mt-3 justify-center">
           <button
             type="button"
             onClick={() => onAsk(SUGGESTED_PROMPT)}
@@ -175,8 +240,8 @@ export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
           </button>
         </div>
 
-        {/* Quick destinations */}
-        <div className="mt-8 sm:mt-10 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
+        {/* Desktop quick destinations */}
+        <div className="hidden sm:grid mt-10 grid-cols-2 xl:grid-cols-4 gap-5">
           {FEATURE_CARDS.map(({ view, title, description, icon: Icon }, index) => (
             <motion.button
               key={view}

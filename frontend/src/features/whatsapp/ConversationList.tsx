@@ -79,7 +79,7 @@ export default function ConversationList({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search name, number, or message..."
-            className="w-full rounded-xl border border-bronze bg-canvas-overlay pl-8 pr-3 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+            className="w-full rounded-xl border border-bronze bg-canvas-overlay pl-8 pr-3 py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
           />
         </div>
 

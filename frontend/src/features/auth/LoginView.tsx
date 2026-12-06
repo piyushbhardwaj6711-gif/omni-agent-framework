@@ -87,7 +87,7 @@ function Field({
           autoFocus={autoFocus}
           className={`w-full rounded-xl border border-bronze bg-canvas-deep/70 py-3 pl-10 ${
             trailing ? 'pr-11' : 'pr-3.5'
-          } text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors`}
+          } text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors`}
         />
         {trailing && (
           <div className="absolute right-2 top-1/2 -translate-y-1/2">
@@ -116,7 +116,7 @@ function PasswordToggle({
       type="button"
       onClick={onToggle}
       aria-label={visible ? 'Hide password' : 'Show password'}
-      className="p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
+      className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
     >
       {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
     </button>
@@ -421,7 +421,7 @@ export default function LoginView() {
           role="tab"
           aria-selected={mode === 'signin' || mode === 'invite'}
           onClick={() => goTo('signin')}
-          className={`h-9 rounded-lg text-sm font-semibold transition-colors ${
+          className={`min-h-[44px] sm:min-h-0 sm:h-9 rounded-lg text-sm font-semibold transition-colors ${
             mode === 'signin' || mode === 'invite'
               ? 'bg-brand-500 text-ink'
               : 'text-ivory-muted hover:text-ivory'
@@ -434,7 +434,7 @@ export default function LoginView() {
           role="tab"
           aria-selected={mode === 'signup' || mode === 'verify'}
           onClick={() => goTo('signup')}
-          className={`h-9 rounded-lg text-sm font-semibold transition-colors ${
+          className={`min-h-[44px] sm:min-h-0 sm:h-9 rounded-lg text-sm font-semibold transition-colors ${
             mode === 'signup' || mode === 'verify'
               ? 'bg-brand-500 text-ink'
               : 'text-ivory-muted hover:text-ivory'

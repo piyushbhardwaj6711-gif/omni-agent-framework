@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   Bot,
   CheckCircle2,
   Clock,
@@ -20,6 +21,8 @@ interface CustomerContextProps {
   customer: WhatsAppCustomerDetail | null;
   executions: AgentExecutionRecord[];
   agents: Agent[];
+  /** Returns to the active thread below lg. */
+  onBack?: () => void;
   onAssignAgent: (agentId: string | null) => Promise<void>;
   onUpdateCustomer: (updates: {
     name?: string;
@@ -33,6 +36,7 @@ export default function CustomerContext({
   customer,
   executions,
   agents,
+  onBack,
   onAssignAgent,
   onUpdateCustomer,
 }: CustomerContextProps) {
@@ -72,7 +76,19 @@ export default function CustomerContext({
   };
 
   return (
-    <aside className="hidden lg:flex w-80 shrink-0 flex-col h-full border-l border-bronze-faint bg-canvas-soft/40 overflow-y-auto">
+    <aside className="flex w-full lg:w-80 shrink-0 flex-col h-full lg:border-l border-bronze-faint bg-canvas-soft/40 overflow-y-auto">
+      {onBack && (
+        <div className="lg:hidden px-4 py-2.5 border-b border-bronze-faint bg-canvas-soft/80 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-2 -ml-2 text-xs font-medium text-ivory-muted hover:text-ivory"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to conversation
+          </button>
+        </div>
+      )}
       {/* Customer Profile */}
       <div className="p-4 border-b border-bronze-faint space-y-3">
         <div className="flex items-center gap-2">
@@ -91,7 +107,7 @@ export default function CustomerContext({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-xs text-ivory outline-none focus:border-brand-500"
+              className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
             />
           </div>
 
@@ -113,7 +129,7 @@ export default function CustomerContext({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="customer@example.com"
-              className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+              className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
             />
           </div>
 
@@ -126,7 +142,7 @@ export default function CustomerContext({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Budget, property preference, follow-up notes..."
-              className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+              className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
             />
           </div>
 
@@ -173,7 +189,7 @@ export default function CustomerContext({
           onChange={(e) =>
             void onAssignAgent(e.target.value ? e.target.value : null)
           }
-          className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-xs text-ivory outline-none focus:border-brand-500"
+          className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
         >
           <option value="">Default PONDO Sales Agent</option>
           {agents.map((ag) => (

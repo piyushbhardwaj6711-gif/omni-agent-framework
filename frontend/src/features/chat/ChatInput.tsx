@@ -52,7 +52,7 @@ export default function ChatInput({
                 if (!disabled) onSend(reply);
               }}
               disabled={disabled}
-              className="flex-shrink-0 text-xs px-3 py-1.5 rounded-full border border-bronze text-brand-700 bg-canvas-raised hover:border-brand-500/50 hover:text-brand-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-shrink-0 min-h-[44px] sm:min-h-0 text-xs px-3 py-1.5 rounded-full border border-bronze text-brand-700 bg-canvas-raised hover:border-brand-500/50 hover:text-brand-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {reply}
             </button>
@@ -61,7 +61,7 @@ export default function ChatInput({
       )}
 
       {/* Input area */}
-      <div className="flex items-center gap-2 px-3 sm:px-4 py-3">
+      <div className="flex items-center gap-2 px-3 sm:px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {onNavigate && (
           <ComposerActions onNavigate={onNavigate} disabled={disabled} />
         )}
@@ -73,13 +73,13 @@ export default function ChatInput({
           onKeyDown={handleKeyDown}
           disabled={disabled}
           placeholder="Apna sawaal puchiye... (Ask your question)"
-          className="min-w-0 flex-1 px-3.5 sm:px-4 py-2.5 rounded-xl border border-bronze bg-canvas-raised text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed transition-shadow"
+          className="min-w-0 flex-1 px-3.5 sm:px-4 py-2.5 rounded-xl border border-bronze bg-canvas-raised text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed transition-shadow"
         />
         <button
           onClick={handleSend}
           disabled={disabled || !text.trim()}
           aria-label="Send message"
-          className="flex-shrink-0 w-10 h-10 rounded-xl bg-brand-500 text-ink flex items-center justify-center hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+          className="flex-shrink-0 w-11 h-11 sm:w-10 sm:h-10 rounded-xl bg-brand-500 text-ink flex items-center justify-center hover:bg-brand-400 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
         >
           <Send className="h-4 w-4" />
         </button>

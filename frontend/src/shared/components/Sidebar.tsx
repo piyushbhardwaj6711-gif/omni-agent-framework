@@ -130,7 +130,7 @@ export default function Sidebar({
           <button
             onClick={onClose}
             aria-label="Close navigation"
-            className="ml-auto p-1.5 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
+            className="ml-auto min-w-[44px] min-h-[44px] flex items-center justify-center p-2 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
           >
             <X className="w-4 h-4" />
           </button>

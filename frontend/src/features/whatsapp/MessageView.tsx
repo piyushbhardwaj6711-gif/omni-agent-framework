@@ -29,6 +29,8 @@ interface MessageViewProps {
   sending: boolean;
   /** Returns to the conversation list on phones. */
   onBack?: () => void;
+  /** Opens customer context & execution history below lg. */
+  onOpenDetails?: () => void;
   onSendMessage: (text: string) => Promise<void>;
   onSendTemplate: (templateName: string, languageCode: string) => Promise<void>;
   onHandoffToHuman: () => Promise<void>;
@@ -57,6 +59,7 @@ export default function MessageView({
   loading,
   sending,
   onBack,
+  onOpenDetails,
   onSendMessage,
   onSendTemplate,
   onHandoffToHuman,
@@ -121,13 +124,13 @@ export default function MessageView({
   return (
     <section className="flex-1 flex flex-col min-w-0 h-full bg-canvas-overlay/30">
       {/* Header + Handoff Controls */}
-      <header className="px-3 sm:px-4 py-3 border-b border-bronze-faint bg-canvas-soft/80 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <header className="px-3 sm:px-4 py-2 sm:py-3 border-b border-bronze-faint bg-canvas-soft/80 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
             onClick={onBack}
             aria-label="Back to conversations"
-            className="md:hidden p-2 -ml-1 shrink-0 rounded-lg border border-bronze text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
+            className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-2 -ml-1 shrink-0 rounded-lg border border-bronze text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
@@ -221,6 +224,16 @@ export default function MessageView({
             >
               <XCircle className="w-3.5 h-3.5" />
               Close
+            </button>
+          )}
+
+          {onOpenDetails && (
+            <button
+              type="button"
+              onClick={onOpenDetails}
+              className="lg:hidden inline-flex items-center gap-1.5 rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] font-medium text-ivory-muted hover:text-ivory hover:border-bronze-light transition-colors"
+            >
+              Details
             </button>
           )}
         </div>
@@ -327,7 +340,7 @@ export default function MessageView({
             <select
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
-              className="min-w-0 max-w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs text-ivory outline-none focus:border-brand-500"
+              className="min-w-0 max-w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
             >
               <option value="">Choose template…</option>
               {templates.map((t) => (
@@ -342,7 +355,7 @@ export default function MessageView({
               placeholder="e.g. hello_world"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
-              className="min-w-0 max-w-full flex-1 rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs text-ivory outline-none focus:border-brand-500"
+              className="min-w-0 max-w-full flex-1 rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
             />
           )}
           <button
@@ -357,13 +370,13 @@ export default function MessageView({
       )}
 
       {/* Human Operator Composer */}
-      <footer className="p-2.5 sm:p-3 border-t border-bronze-faint bg-canvas-soft/80">
+      <footer className="p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-bronze-faint bg-canvas-soft/80">
         <div className="flex items-end gap-2">
           <button
             type="button"
             title="Send approved WhatsApp template"
             onClick={() => setShowTemplates((v) => !v)}
-            className={`shrink-0 p-2 rounded-xl border transition-colors ${
+            className={`shrink-0 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 rounded-xl border transition-colors ${
               showTemplates
                 ? 'border-brand-500 bg-brand-500/15 text-ivory'
                 : 'border-bronze text-ivory-muted hover:text-ivory'
@@ -384,10 +397,10 @@ export default function MessageView({
             }}
             placeholder={
               isHuman
-                ? 'Reply as human operator… (Enter to send)'
-                : 'Send manual reply (tip: click Take Over to pause AI first)…'
+                ? 'Reply as human operator…'
+                : 'Write a manual reply…'
             }
-            className="min-w-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+            className="min-w-0 min-h-[44px] sm:min-h-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 sm:py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
           />
 
           <button
@@ -395,7 +408,7 @@ export default function MessageView({
             disabled={!draft.trim() || sending}
             onClick={() => void handleSend()}
             aria-label="Send message"
-            className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3 sm:px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 sm:px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {sending ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

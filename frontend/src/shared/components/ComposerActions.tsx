@@ -153,7 +153,7 @@ export default function ComposerActions({
         aria-expanded={open}
         className={
           variant === 'pill'
-            ? `inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+            ? `inline-flex items-center gap-1.5 sm:gap-2 rounded-full border px-3 py-2 sm:px-4 sm:py-2.5 text-xs sm:text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                 open
                   ? 'border-brand-400 bg-brand-50 text-ivory'
                   : 'border-bronze bg-canvas-overlay text-ivory hover:bg-canvas-raised'

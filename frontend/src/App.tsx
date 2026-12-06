@@ -99,7 +99,9 @@ export default function App() {
                 className={
                   activeView === 'chat' || activeView === 'whatsapp-inbox'
                     ? 'h-full'
-                    : ''
+                    : activeView === 'home'
+                      ? 'h-full sm:h-auto'
+                      : ''
                 }
               >
                 {activeView === 'home' && (

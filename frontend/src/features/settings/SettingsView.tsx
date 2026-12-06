@@ -340,7 +340,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                 onChange={(event) => setCurrentPassword(event.target.value)}
                 placeholder="Current password"
                 aria-label="Current password"
-                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
@@ -350,7 +350,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                   onChange={(event) => setNewPassword(event.target.value)}
                   placeholder="New password (10+ characters)"
                   aria-label="New password"
-                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
                 />
                 <input
                   type="password"
@@ -359,7 +359,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                   onChange={(event) => setConfirmPassword(event.target.value)}
                   placeholder="Confirm new password"
                   aria-label="Confirm new password"
-                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
                 />
               </div>
               <button

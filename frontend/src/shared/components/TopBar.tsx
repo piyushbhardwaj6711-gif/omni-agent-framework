@@ -149,7 +149,7 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
       <button
         onClick={onOpenMobileNav}
         aria-label="Open navigation"
-        className="lg:hidden p-2 -ml-2 rounded-xl text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
+        className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-2 -ml-2 rounded-xl text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
       >
         <Menu className="w-5 h-5" />
       </button>

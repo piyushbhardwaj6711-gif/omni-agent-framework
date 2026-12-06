@@ -362,7 +362,7 @@ function WhatsAppConfigModal({
                 <select
                   value={countryCode}
                   onChange={(e) => setCountryCode(e.target.value)}
-                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
                 >
                   {COUNTRY_CODES.map((c) => (
                     <option key={c.code} value={c.code}>
@@ -380,7 +380,7 @@ function WhatsAppConfigModal({
                   placeholder="9876543210"
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
-                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
                 />
               </div>
             </div>
@@ -392,7 +392,7 @@ function WhatsAppConfigModal({
               <select
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               >
                 <option value="">Default PONDO Sales Agent</option>
                 {agents.map((ag) => (
@@ -560,7 +560,7 @@ function WhatsAppConfigModal({
               <select
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               >
                 <option value="">Default PONDO Sales Agent</option>
                 {agents.map((agent) => (
@@ -649,7 +649,7 @@ function InputField({
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+        className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
       />
     </div>
   );
@@ -815,7 +815,7 @@ function WhatsAppConnectedPanel({
                 agent_id: e.target.value ? e.target.value : null,
               })
             }
-            className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-xs text-ivory outline-none focus:border-brand-500"
+            className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
           >
             <option value="">Default PONDO Sales Agent</option>
             {agents.map((ag) => (
@@ -929,7 +929,7 @@ function WhatsAppConnectedPanel({
             placeholder="+91XXXXXXXXXX"
             value={testPhone}
             onChange={(e) => setTestPhone(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+            className="min-w-0 flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-base sm:text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
           />
           <button
             type="button"
@@ -950,7 +950,7 @@ function WhatsAppConnectedPanel({
           placeholder="Custom message (optional)"
           value={testMessage}
           onChange={(e) => setTestMessage(e.target.value)}
-          className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+          className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-base sm:text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
         />
         {testResult && (
           <p className="text-[11px] text-ivory-muted">{testResult}</p>

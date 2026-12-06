@@ -54,6 +54,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   const [loadingList, setLoadingList] = useState(true);
   const [loadingThread, setLoadingThread] = useState(false);
   const [sending, setSending] = useState(false);
+  const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   /** On phones the list and the thread are separate screens. */
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
 
@@ -122,6 +123,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   const handleSelectConversation = (conv: WhatsAppConversation) => {
     setSelectedConv(conv);
     setMobileThreadOpen(true);
+    setMobileDetailsOpen(false);
     void loadThreadDetails(conv);
   };
 
@@ -189,7 +191,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   return (
     <div className="flex flex-col h-full rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden">
       {/* Top Stats Strip */}
-      <div className="px-3 sm:px-4 py-2.5 border-b border-bronze-faint bg-canvas-soft flex flex-wrap items-center justify-between gap-3">
+      <div className="px-3 sm:px-4 py-1.5 sm:py-2.5 border-b border-bronze-faint bg-canvas-soft flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <MessageCircle className="w-4 h-4 text-brand-500" />
           <h1 className="text-sm font-bold text-ivory">WhatsApp Inbox</h1>
@@ -246,8 +248,12 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
 
         <div
           className={`${
-            mobileThreadOpen ? 'flex' : 'hidden'
-          } md:flex flex-1 min-w-0 min-h-0`}
+            mobileThreadOpen
+              ? mobileDetailsOpen
+                ? 'hidden lg:flex'
+                : 'flex'
+              : 'hidden md:flex'
+          } flex-1 min-w-0 min-h-0`}
         >
           <MessageView
             conversation={selectedConv}
@@ -255,7 +261,11 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
             templates={templates}
             loading={loadingThread}
             sending={sending}
-            onBack={() => setMobileThreadOpen(false)}
+            onBack={() => {
+              setMobileThreadOpen(false);
+              setMobileDetailsOpen(false);
+            }}
+            onOpenDetails={() => setMobileDetailsOpen(true)}
             onSendMessage={handleSendMessage}
             onSendTemplate={handleSendTemplate}
             onHandoffToHuman={async () => {
@@ -281,23 +291,30 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           />
         </div>
 
-        <CustomerContext
-          conversation={selectedConv}
-          customer={customer}
-          executions={executions}
-          agents={agents}
-          onAssignAgent={async (agentId) => {
-            if (!selectedConv) return;
-            const updated = await assignWhatsAppConversationAgent(selectedConv.id, agentId);
-            await refreshSelected(updated);
-          }}
-          onUpdateCustomer={async (updates) => {
-            if (!customer) return;
-            const updatedCust = await updateWhatsAppCustomer(customer.id, updates);
-            setCustomer((prev) => (prev ? { ...prev, ...updatedCust } : updatedCust));
-            await loadConversations();
-          }}
-        />
+        <div
+          className={`${
+            mobileDetailsOpen && mobileThreadOpen ? 'flex w-full lg:w-80' : 'hidden lg:flex lg:w-80'
+          } shrink-0 h-full min-h-0`}
+        >
+          <CustomerContext
+            conversation={selectedConv}
+            customer={customer}
+            executions={executions}
+            agents={agents}
+            onBack={() => setMobileDetailsOpen(false)}
+            onAssignAgent={async (agentId) => {
+              if (!selectedConv) return;
+              const updated = await assignWhatsAppConversationAgent(selectedConv.id, agentId);
+              await refreshSelected(updated);
+            }}
+            onUpdateCustomer={async (updates) => {
+              if (!customer) return;
+              const updatedCust = await updateWhatsAppCustomer(customer.id, updates);
+              setCustomer((prev) => (prev ? { ...prev, ...updatedCust } : updatedCust));
+              await loadConversations();
+            }}
+          />
+        </div>
       </div>
     </div>
   );
