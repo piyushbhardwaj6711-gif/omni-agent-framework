@@ -195,7 +195,10 @@ def get_conversation(
 
     customer = db.get(WhatsAppCustomer, conv.customer_id)
     agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
-    return _conv_to_dict(conv, customer, agent.name if agent else None)
+    data = _conv_to_dict(conv, customer, agent.name if agent else None)
+    from . import deals
+    data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
+    return data
 
 
 def assign_conversation_agent(
@@ -331,28 +334,67 @@ def update_customer(
 # ---------------------------------------------------------------------------
 
 
+def normalize_phone_digits(phone: str) -> str:
+    """Canonicalize WhatsApp / phone formats (+91 98..., 9198...:9@s.whatsapp.net -> 9198...)."""
+    raw = str(phone or "").strip()
+    if "@" in raw:
+        raw = raw.split("@", 1)[0]
+    if ":" in raw:
+        raw = raw.split(":", 1)[0]
+    digits = "".join(c for c in raw if c.isdigit())
+    if len(digits) == 10 and digits[0] in "6789":
+        return f"91{digits}"
+    return digits
+
+
 def get_or_create_customer(
     db: Session, workspace_id: str, phone: str, name: str = ""
 ) -> WhatsAppCustomer:
-    """Find or create a customer by phone number within a workspace."""
+    """Find or create a single customer per canonical phone number within a workspace."""
+    canonical = normalize_phone_digits(phone)
+    raw_digits = "".join(c for c in (phone or "") if c.isdigit())
+    candidates = [p for p in dict.fromkeys([canonical, raw_digits, phone.strip()]) if p]
+
     customer = db.scalar(
         select(WhatsAppCustomer).where(
             WhatsAppCustomer.workspace_id == workspace_id,
-            WhatsAppCustomer.phone == phone,
+            WhatsAppCustomer.phone.in_(candidates),
         )
     )
+    if customer is None and len(canonical) >= 10:
+        tail10 = canonical[-10:]
+        for row in db.scalars(
+            select(WhatsAppCustomer).where(WhatsAppCustomer.workspace_id == workspace_id)
+        ):
+            row_digits = "".join(c for c in (row.phone or "") if c.isdigit())
+            if len(row_digits) >= 10 and row_digits[-10:] == tail10:
+                customer = row
+                break
+
     if customer is not None:
         customer.last_seen_at = utcnow()
-        if name and not customer.name:
+        if canonical and customer.phone != canonical:
+            # Keep canonical format cleanly unless it would collide
+            existing_canon = db.scalar(
+                select(WhatsAppCustomer).where(
+                    WhatsAppCustomer.workspace_id == workspace_id,
+                    WhatsAppCustomer.phone == canonical,
+                    WhatsAppCustomer.id != customer.id,
+                )
+            )
+            if existing_canon is None:
+                customer.phone = canonical
+        if name and (not customer.name or customer.name.startswith("WhatsApp ")):
             customer.name = name
         db.commit()
         return customer
 
+    stored_phone = canonical or raw_digits or phone.strip()
     customer = WhatsAppCustomer(
         id=f"wcust-{uuid.uuid4().hex[:12]}",
         workspace_id=workspace_id,
-        phone=phone,
-        name=name or f"WhatsApp {phone[-4:]}",
+        phone=stored_phone,
+        name=name or f"WhatsApp {stored_phone[-4:]}",
         first_seen_at=utcnow(),
         last_seen_at=utcnow(),
     )
@@ -369,15 +411,27 @@ def get_or_create_conversation(
     customer_id: str,
     agent_id: Optional[str] = None,
 ) -> WhatsAppConversation:
-    """Find the active conversation for a customer or create a new one."""
+    """Enforce strictly ONE WhatsApp conversation per customer/number within a workspace."""
     conv = db.scalar(
-        select(WhatsAppConversation).where(
+        select(WhatsAppConversation)
+        .where(
             WhatsAppConversation.workspace_id == workspace_id,
             WhatsAppConversation.customer_id == customer_id,
-            WhatsAppConversation.status.in_(["active", "human_handling"]),
         )
+        .order_by(desc(WhatsAppConversation.updated_at), desc(WhatsAppConversation.created_at))
     )
     if conv is not None:
+        changed = False
+        if connection_id and conv.connection_id != connection_id:
+            conv.connection_id = connection_id
+            changed = True
+        if conv.status == "closed":
+            conv.status = "active"
+            conv.handler_type = "ai"
+            changed = True
+        if changed:
+            conv.updated_at = utcnow()
+            db.commit()
         return conv
 
     conv = WhatsAppConversation(
@@ -456,7 +510,10 @@ def handoff_to_human(
 
     customer = db.get(WhatsAppCustomer, conv.customer_id)
     agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
-    return _conv_to_dict(conv, customer, agent.name if agent else None)
+    data = _conv_to_dict(conv, customer, agent.name if agent else None)
+    from . import deals
+    data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
+    return data
 
 
 def handoff_to_ai(
@@ -481,7 +538,10 @@ def handoff_to_ai(
 
     customer = db.get(WhatsAppCustomer, conv.customer_id)
     agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
-    return _conv_to_dict(conv, customer, agent.name if agent else None)
+    data = _conv_to_dict(conv, customer, agent.name if agent else None)
+    from . import deals
+    data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
+    return data
 
 
 def pause_ai_conversation(
@@ -505,7 +565,10 @@ def pause_ai_conversation(
 
     customer = db.get(WhatsAppCustomer, conv.customer_id)
     agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
-    return _conv_to_dict(conv, customer, agent.name if agent else None)
+    data = _conv_to_dict(conv, customer, agent.name if agent else None)
+    from . import deals
+    data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
+    return data
 
 
 def close_conversation(
@@ -529,7 +592,10 @@ def close_conversation(
 
     customer = db.get(WhatsAppCustomer, conv.customer_id)
     agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
-    return _conv_to_dict(conv, customer, agent.name if agent else None)
+    data = _conv_to_dict(conv, customer, agent.name if agent else None)
+    from . import deals
+    data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
+    return data
 
 
 def is_human_handled(db: Session, conversation_id: str) -> bool:

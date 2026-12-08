@@ -61,12 +61,15 @@ def start_conversation(
 
 @router.get("/conversations/{conversation_id}", summary="Get conversation history")
 @router.get("/chat/{conversation_id}", summary="Alias: Get chat history")
-def get_conversation(conversation_id: str) -> dict[str, Any]:
+def get_conversation(
+    conversation_id: str,
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> dict[str, Any]:
     conv = conversation_service.get_conversation(ConversationId(conversation_id))
     if not conv:
         # Return fallback conversation if demo id
         if conversation_id in ("demo", "new"):
-            conv = conversation_service.start_conversation()
+            conv = conversation_service.start_conversation(tenant_id=tenant_ctx.tenant_id)
         else:
             raise HTTPException(status_code=404, detail="Conversation not found")
     return conv.model_dump(mode="json")
@@ -77,6 +80,7 @@ def get_conversation(conversation_id: str) -> dict[str, Any]:
 def send_message(
     conversation_id: str,
     payload: SendMessageRequest,
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     try:
         text = payload.get_text()
@@ -85,11 +89,12 @@ def send_message(
 
     cid = ConversationId(conversation_id)
     if conversation_id in ("demo", "new"):
-        conv = conversation_service.start_conversation()
+        conv = conversation_service.start_conversation(tenant_id=tenant_ctx.tenant_id)
         cid = conv.id
 
     result = conversation_service.process_message(
         conversation_id=cid,
         message_text=text,
+        tenant_id=tenant_ctx.tenant_id,
     )
     return _format_send_response(result)

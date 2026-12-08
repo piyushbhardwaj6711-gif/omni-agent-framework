@@ -41,8 +41,12 @@ def _is_public(path: str) -> bool:
         f"{settings.api_prefix}/auth/"
     ):
         return True
-    # Public webhooks from third-party providers (e.g. Meta WhatsApp)
-    if path == f"{settings.api_prefix}/connectors/whatsapp/webhook":
+    # Public webhooks from third-party providers (e.g. Meta WhatsApp & local WA bridge)
+    if path in {
+        f"{settings.api_prefix}/connectors/whatsapp/webhook",
+        f"{settings.api_prefix}/connectors/whatsapp/bridge/inbound",
+        f"{settings.api_prefix}/connectors/whatsapp/bridge/status-sync",
+    }:
         return True
     return False
 

@@ -90,12 +90,15 @@ class ConversationService:
         self,
         conversation_id: ConversationId,
         message_text: str,
+        tenant_id: Optional[TenantId] = None,
     ) -> dict[str, Any]:
-        """Process incoming user prompt, invoke SalesAgent, update CRM lead and audit log."""
+        """Process incoming user prompt, invoke WhatsApp Commander or SalesAgent, update CRM lead and audit log."""
         conv = self._conversations.get(conversation_id)
         if not conv:
-            conv = self.start_conversation()
+            conv = self.start_conversation(tenant_id=tenant_id or DEMO_TENANT_ID)
             conversation_id = conv.id
+        elif tenant_id and conv.tenant_id == DEMO_TENANT_ID and tenant_id != DEMO_TENANT_ID:
+            conv.tenant_id = tenant_id
 
         # Record User message
         user_msg = Message(
@@ -112,20 +115,29 @@ class ConversationService:
             for m in conv.messages[-6:]
         ]
 
-        agent_ctx = AgentContext(
-            tenant_id=conv.tenant_id,
-            conversation_id=conversation_id,
-            customer_profile=ctx_data.get("customer_profile", {}),
-            conversation_history=history,
-            business_context={
-                "last_matched_properties": ctx_data.get("matched_properties", []),
-            },
-        )
-
-        # Invoke Agent
-        agent = agent_registry.get(AgentId("agent-sales-001"))
         start_time = datetime.now(timezone.utc)
-        response = agent.process_message(message_text, agent_ctx)
+        from agents.whatsapp_commander import execute_whatsapp_command
+
+        response = execute_whatsapp_command(
+            workspace_id=str(conv.tenant_id),
+            message_text=message_text,
+            history=history,
+            ctx_data=ctx_data,
+        )
+        if response is None:
+            agent_ctx = AgentContext(
+                tenant_id=conv.tenant_id,
+                conversation_id=conversation_id,
+                customer_profile=ctx_data.get("customer_profile", {}),
+                conversation_history=history,
+                business_context={
+                    "last_matched_properties": ctx_data.get("matched_properties", []),
+                },
+            )
+
+            # Invoke SalesAgent for buyer discovery / EMI / site visits
+            agent = agent_registry.get(AgentId("agent-sales-001"))
+            response = agent.process_message(message_text, agent_ctx)
         elapsed_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
 
         # Cache matched properties in context

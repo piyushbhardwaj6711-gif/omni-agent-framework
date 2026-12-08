@@ -5,9 +5,14 @@ import type {
   AgentExecutionRecord,
   Connector,
   ConnectorCatalog,
+  WhatsAppBridgeStartPayload,
+  WhatsAppBridgeStatusResult,
   WhatsAppConnectPayload,
   WhatsAppConversation,
   WhatsAppCustomerDetail,
+  WhatsAppDeal,
+  WhatsAppDealCreatePayload,
+  WhatsAppDealStartPayload,
   WhatsAppEmbeddedSignupCompletePayload,
   WhatsAppEmbeddedSignupStartPayload,
   WhatsAppEmbeddedSignupStartResult,
@@ -40,6 +45,20 @@ export function getWhatsAppStatus(): Promise<WhatsAppStatus> {
 
 export function connectWhatsApp(payload: WhatsAppConnectPayload): Promise<WhatsAppStatus> {
   return api.connectWhatsApp(payload);
+}
+
+export function connectWhatsAppFromEnv(agentId?: string): Promise<WhatsAppStatus> {
+  return api.connectWhatsAppFromEnv(agentId);
+}
+
+export function startWhatsAppBridge(
+  payload: WhatsAppBridgeStartPayload,
+): Promise<WhatsAppBridgeStatusResult> {
+  return api.startWhatsAppBridge(payload);
+}
+
+export function getWhatsAppBridgeStatus(): Promise<WhatsAppBridgeStatusResult> {
+  return api.getWhatsAppBridgeStatus();
 }
 
 export function startWhatsAppEmbeddedSignup(
@@ -162,4 +181,46 @@ export function updateWhatsAppCustomer(
   updates: Partial<Pick<WhatsAppCustomerDetail, 'name' | 'email' | 'notes' | 'tags'>>,
 ): Promise<WhatsAppCustomerDetail> {
   return api.updateWhatsAppCustomer(customerId, updates);
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp Deals & AI Negotiation
+// ---------------------------------------------------------------------------
+
+export async function listWhatsAppDeals(statusFilter?: string): Promise<WhatsAppDeal[]> {
+  const res = await api.listWhatsAppDeals(statusFilter);
+  return res.deals ?? [];
+}
+
+export async function createWhatsAppDeal(payload: WhatsAppDealCreatePayload): Promise<WhatsAppDeal> {
+  const res = await api.createWhatsAppDeal(payload);
+  return res.deal;
+}
+
+export async function bulkCreateWhatsAppDeals(
+  deals: WhatsAppDealCreatePayload[],
+): Promise<WhatsAppDeal[]> {
+  const res = await api.bulkCreateWhatsAppDeals(deals);
+  return res.deals ?? [];
+}
+
+export async function updateWhatsAppDeal(
+  dealId: string,
+  updates: Partial<WhatsAppDealCreatePayload & { status: string }>,
+): Promise<WhatsAppDeal> {
+  const res = await api.updateWhatsAppDeal(dealId, updates);
+  return res.deal;
+}
+
+export function startWhatsAppDeal(
+  dealId: string,
+  payload?: WhatsAppDealStartPayload,
+): Promise<{ deal: WhatsAppDeal; conversation_id: string; message_id: string }> {
+  return api.startWhatsAppDeal(dealId, payload);
+}
+
+export function startAllWhatsAppDeals(
+  payload?: WhatsAppDealStartPayload,
+): Promise<{ started: Array<{ deal: WhatsAppDeal; conversation_id: string }>; failed: Array<{ deal_id: string; error: string }> }> {
+  return api.startAllWhatsAppDeals(payload);
 }

@@ -57,6 +57,7 @@ frontend/.env
 *.db-shm
 *.sqlite3
 backend/pondo.db
+backend/wa_bridge/sessions/
 
 # Local development mailbox (OTP emails must never be committed)
 backend/dev_mail/

@@ -16,6 +16,7 @@ import {
   PauseCircle,
   Phone,
   Plug,
+  QrCode,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -28,6 +29,9 @@ import {
   listConnectors,
   getWhatsAppStatus,
   connectWhatsApp,
+  connectWhatsAppFromEnv,
+  startWhatsAppBridge,
+  getWhatsAppBridgeStatus,
   startWhatsAppEmbeddedSignup,
   completeWhatsAppEmbeddedSignup,
   updateWhatsAppSettings,
@@ -36,6 +40,7 @@ import {
 } from '../../services/connectors';
 import type {
   Connector,
+  WhatsAppBridgeStatusResult,
   WhatsAppEmbeddedSignupStartResult,
   WhatsAppStatus,
 } from '../../services/connectorTypes';
@@ -137,16 +142,21 @@ function CopyButton({ text }: { text: string }) {
 function WhatsAppConfigModal({
   onClose,
   onConnected,
+  envCredentialsAvailable = false,
 }: {
   onClose: () => void;
   onConnected: () => void;
+  envCredentialsAvailable?: boolean;
 }) {
-  const [step, setStep] = useState<'phone' | 'oauth' | 'advanced'>('phone');
+  const [step, setStep] = useState<'phone' | 'bridge' | 'env' | 'oauth' | 'advanced'>('phone');
   const [countryCode, setCountryCode] = useState('+91');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [agentId, setAgentId] = useState('');
   const [agents, setAgents] = useState<Agent[]>([]);
   const [startInfo, setStartInfo] = useState<WhatsAppEmbeddedSignupStartResult | null>(null);
+  const [bridgeInfo, setBridgeInfo] = useState<WhatsAppBridgeStatusResult | null>(null);
+  const [lastBridgeMode, setLastBridgeMode] = useState<'pairing' | 'qr'>('pairing');
+  const [copiedCode, setCopiedCode] = useState(false);
 
   // Advanced / System User Token credentials (shown only if Embedded Signup is unconfigured or chosen explicitly)
   const [wabaId, setWabaId] = useState('');
@@ -159,13 +169,87 @@ function WhatsAppConfigModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setStep('phone');
-      setError(null);
-      setStartInfo(null);
-      api.listAgents().then(setAgents).catch(() => setAgents([]));
+    setStep('phone');
+    setError(null);
+    setStartInfo(null);
+    setBridgeInfo(null);
+    api.listAgents().then(setAgents).catch(() => setAgents([]));
+  }, []);
+
+  useEffect(() => {
+    if (step !== 'bridge' || bridgeInfo?.connected) return;
+    const timer = setInterval(async () => {
+      try {
+        const st = await getWhatsAppBridgeStatus();
+        setBridgeInfo(st);
+        if (st.last_error && !st.pairing_code && !st.qr_data_url) {
+          setError(st.last_error);
+        } else if (st.status === 'connecting' || st.status === 'qr_ready' || st.status === 'pairing_ready') {
+          setError(null);
+        }
+        if (st.connected) {
+          onConnected();
+          onClose();
+        }
+      } catch {
+        // Keep polling while user completes phone link
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [step, bridgeInfo?.connected, onConnected, onClose]);
+
+  const handleModalEnvConnect = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await connectWhatsAppFromEnv(agentId || undefined);
+      onConnected();
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Failed to connect using server .env credentials.',
+      );
+    } finally {
+      setLoading(false);
     }
-  }, [open]);
+  };
+
+  const handleStartPersonalBridge = async (mode: 'pairing' | 'qr' = 'pairing') => {
+    setLastBridgeMode(mode);
+    const clean = phoneNumber.replace(/\D/g, '');
+    const cc = countryCode.replace(/\D/g, '');
+    const fullNumber = clean.startsWith(cc) ? `+${clean}` : `+${cc}${clean}`;
+    if (mode === 'pairing' && clean.length < 8) {
+      setError('Enter your 10-digit WhatsApp number to get an 8-digit pairing code (or use QR mode).');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await startWhatsAppBridge({
+        phone_number: clean.length >= 8 ? fullNumber : '',
+        mode,
+        agent_id: agentId || undefined,
+        reset: true,
+      });
+      setBridgeInfo(res);
+      setStep('bridge');
+      if (res.connected) {
+        onConnected();
+        onClose();
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Could not start WhatsApp Web pairing bridge.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleContinuePhone = async () => {
     setLoading(true);
@@ -333,7 +417,11 @@ function WhatsAppConfigModal({
                 Connect your WhatsApp
               </h2>
               <p className="text-[11px] text-ivory-faint">
-                Official Meta WhatsApp Business Platform
+                {step === 'phone' || step === 'bridge'
+                  ? 'Phone Number, 8-Digit Code, or QR Scan'
+                  : step === 'env'
+                    ? 'Server .env API Credentials'
+                    : 'Official Meta WhatsApp Business Platform'}
               </p>
             </div>
           </div>
@@ -343,6 +431,57 @@ function WhatsAppConfigModal({
             className="shrink-0 p-1.5 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
           >
             <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Always-accessible mode switcher (never trapped in .env or Meta step) */}
+        <div className="mb-4 grid grid-cols-2 sm:flex gap-1.5 rounded-xl border border-bronze bg-canvas-soft p-1 text-[11px]">
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setStep('phone');
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors ${
+              step === 'phone' || step === 'bridge'
+                ? 'bg-brand-500 text-ivory'
+                : 'text-ivory-muted hover:text-ivory'
+            }`}
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            Number / QR
+          </button>
+          {envCredentialsAvailable && (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setStep('env');
+              }}
+              className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors ${
+                step === 'env'
+                  ? 'bg-brand-500 text-ivory'
+                  : 'text-ivory-muted hover:text-ivory'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              .env Keys
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setStep('advanced');
+            }}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition-colors ${
+              step === 'advanced' || step === 'oauth'
+                ? 'bg-brand-500 text-ivory'
+                : 'text-ivory-muted hover:text-ivory'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            Meta Official
           </button>
         </div>
 
@@ -410,38 +549,252 @@ function WhatsAppConfigModal({
               </div>
             )}
 
-            <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  setError(null);
-                  setStep('advanced');
-                }}
-                className="text-left text-[11px] text-ivory-faint hover:text-ivory underline"
-              >
-                Use Meta System User Credentials
-              </button>
-
-              <div className="flex items-center justify-end gap-2">
+            <div className="space-y-3 pt-2">
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-lg border border-bronze text-xs text-ivory-muted hover:text-ivory"
+                  className="px-3.5 py-2 rounded-lg border border-bronze text-xs text-ivory-muted hover:text-ivory"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleContinuePhone()}
+                  onClick={() => void handleStartPersonalBridge('qr')}
+                  disabled={loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-brand-500/50 bg-brand-500/10 text-xs font-semibold text-brand-400 hover:bg-brand-500/20 disabled:opacity-40"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  Scan QR Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleStartPersonalBridge('pairing')}
                   disabled={loading || !phoneNumber.trim()}
-                  className={`inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-brand-500 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 ${
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand-500 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40 ${
                     loading ? 'soft-pulse' : ''
                   }`}
                 >
-                  {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  Continue
+                  {loading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Phone className="w-3.5 h-3.5" />
+                  )}
+                  Get 8-Digit Code
                 </button>
               </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => void handleContinuePhone()}
+                  disabled={loading || !phoneNumber.trim()}
+                  className="text-ivory-muted hover:text-ivory underline disabled:opacity-40"
+                >
+                  Official Meta Popup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setStep('advanced');
+                  }}
+                  className="text-ivory-faint hover:text-ivory underline"
+                >
+                  Use Meta System User Credentials
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 1B: Personal WhatsApp 8-Digit Pairing Code OR QR Scan (kept strictly separate so WA never rejects the socket) */}
+        {step === 'bridge' && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg border border-bronze bg-canvas-deep p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleStartPersonalBridge('qr')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    lastBridgeMode === 'qr'
+                      ? 'bg-brand-500 text-ivory'
+                      : 'text-ivory-muted hover:text-ivory'
+                  }`}
+                >
+                  Scan QR Code
+                </button>
+                <button
+                  type="button"
+                  disabled={loading || phoneNumber.replace(/\D/g, '').length < 8}
+                  onClick={() => void handleStartPersonalBridge('pairing')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors disabled:opacity-40 ${
+                    lastBridgeMode === 'pairing'
+                      ? 'bg-brand-500 text-ivory'
+                      : 'text-ivory-muted hover:text-ivory'
+                  }`}
+                >
+                  8-Digit Link Code
+                </button>
+              </div>
+              <span className="text-[10px] text-ivory-faint">Linked Devices</span>
+            </div>
+
+            <div className="rounded-xl border border-warning-600/40 bg-warning-100/20 px-3 py-2 text-[11px] text-warning-300">
+              Personal WhatsApp mode links via WhatsApp Web (Linked Devices) for fast testing with zero Meta setup. Upgrade to Official Meta Embedded Signup anytime without losing Inbox or Deals.
+            </div>
+
+            {bridgeInfo?.pairing_code && lastBridgeMode === 'pairing' && (
+              <div className="rounded-xl border border-brand-500/40 bg-canvas-soft p-4 text-center space-y-2">
+                <p className="text-[11px] uppercase tracking-wider text-ivory-muted">
+                  8-Digit WhatsApp Link Code
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  <span className="font-mono text-2xl font-bold tracking-[0.22em] text-brand-400">
+                    {bridgeInfo.pairing_code}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(bridgeInfo.pairing_code || '');
+                      setCopiedCode(true);
+                      setTimeout(() => setCopiedCode(false), 1800);
+                    }}
+                    className="rounded-lg border border-bronze px-2 py-1 text-[11px] text-ivory-muted hover:text-ivory"
+                    title="Copy code"
+                  >
+                    {copiedCode ? <Check className="w-3.5 h-3.5 text-success-400" /> : <ClipboardCopy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-ivory-muted">
+                  On your phone: Open <strong>WhatsApp -&gt; Linked Devices -&gt; Link a Device -&gt; Link with phone number instead</strong>, then enter this code.
+                </p>
+              </div>
+            )}
+
+            {bridgeInfo?.qr_data_url && lastBridgeMode === 'qr' && (
+              <div className="rounded-xl border border-bronze bg-canvas-soft p-4 flex flex-col items-center gap-2 text-center">
+                <p className="text-[11px] font-medium text-ivory">
+                  Scan this QR code in WhatsApp:
+                </p>
+                <img
+                  src={bridgeInfo.qr_data_url}
+                  alt="WhatsApp Link QR Code"
+                  className="w-48 h-48 rounded-lg bg-white p-2"
+                />
+                <p className="text-[11px] text-ivory-faint">
+                  WhatsApp -&gt; Linked Devices -&gt; Link a Device -&gt; Point phone camera here.
+                </p>
+              </div>
+            )}
+
+            {(bridgeInfo?.status === 'connecting' || bridgeInfo?.status === 'reconnecting') && (
+              <div className="rounded-xl border border-brand-500/40 bg-brand-500/10 p-5 flex items-center justify-center gap-2.5 text-xs font-medium text-brand-400">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Confirming WhatsApp handshake &amp; finishing login...
+              </div>
+            )}
+
+            {!bridgeInfo?.pairing_code &&
+              !bridgeInfo?.qr_data_url &&
+              bridgeInfo?.status !== 'connecting' &&
+              bridgeInfo?.status !== 'reconnecting' &&
+              bridgeInfo?.status !== 'expired' &&
+              bridgeInfo?.status !== 'error' && (
+                <div className="rounded-xl border border-bronze bg-canvas-soft p-5 flex items-center justify-center gap-2 text-xs text-ivory-muted">
+                  <Loader2 className="w-4 h-4 animate-spin text-brand-400" />
+                  Waiting for WhatsApp pairing code / QR...
+                </div>
+              )}
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-danger-600/40 bg-danger-100/40 px-3 py-2 text-xs text-danger-400">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setStep('phone');
+                }}
+                className="text-xs text-ivory-muted hover:text-ivory"
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleStartPersonalBridge(lastBridgeMode)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-bronze px-3 py-1.5 text-xs text-ivory hover:border-brand-500/60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh Code
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 1C: Server .env Quick Connect (switchable cleanly back to Number / QR anytime) */}
+        {step === 'env' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-bronze bg-canvas-soft p-3.5 space-y-1.5">
+              <p className="text-xs font-semibold text-ivory">
+                Connect with Server API Keys (.env)
+              </p>
+              <p className="text-[11px] leading-relaxed text-ivory-muted">
+                Uses the Meta Cloud API token, Phone Number ID, and WABA ID already configured in your backend <code>.env</code> file. You can switch back to Number / QR anytime.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                Bind AI Agent (optional)
+              </label>
+              <select
+                value={agentId}
+                onChange={(e) => setAgentId(e.target.value)}
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+              >
+                <option value="">Default PONDO Sales Agent</option>
+                {agents.map((ag) => (
+                  <option key={ag.id} value={ag.id}>
+                    {ag.name} ({ag.status})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {error && (
+              <div className="flex items-start gap-2 rounded-lg border border-danger-600/40 bg-danger-100/40 px-3 py-2 text-xs text-danger-400">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {error}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setStep('phone');
+                }}
+                className="text-xs text-ivory-muted hover:text-ivory"
+              >
+                ← Use Number / QR instead
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleModalEnvConnect()}
+                className="inline-flex items-center gap-2 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40"
+              >
+                {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                Connect Using .env Keys
+              </button>
             </div>
           </div>
         )}
@@ -665,12 +1018,14 @@ function WhatsAppConnectedPanel({
   onDisconnect,
   onRefresh,
   onOpenInbox,
+  onSwitchMethod,
 }: {
   waStatus: WhatsAppStatus;
   agents: Agent[];
   onDisconnect: () => void;
   onRefresh: () => void;
   onOpenInbox?: () => void;
+  onSwitchMethod?: () => void;
 }) {
   const [testPhone, setTestPhone] = useState('');
   const [testMessage, setTestMessage] = useState(
@@ -748,7 +1103,9 @@ function WhatsAppConnectedPanel({
               Your WhatsApp is connected!
             </p>
             <p className="text-[11px] text-ivory-muted break-words">
-              Your business is ready to start using AI-powered WhatsApp automation.
+              {waStatus.transport === 'wa_web_bridge'
+                ? 'Connected via Personal WhatsApp (Linked Device). You can switch to Meta Official API anytime.'
+                : 'Connected via Official Meta Cloud API. You can also switch to Number / QR anytime.'}
             </p>
           </div>
         </div>
@@ -958,7 +1315,17 @@ function WhatsAppConnectedPanel({
       </div>
 
       {/* Actions */}
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        {onSwitchMethod && (
+          <button
+            type="button"
+            onClick={onSwitchMethod}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-500/40 bg-brand-500/10 text-[11px] font-medium text-brand-400 hover:bg-brand-500/20"
+          >
+            <QrCode className="w-3 h-3" />
+            Switch Number / Mode
+          </button>
+        )}
         <button
           type="button"
           onClick={onRefresh}
@@ -1011,6 +1378,21 @@ function ConnectorCard({
   const Icon = CATEGORY_ICONS[connector.category] ?? Plug;
   const isWhatsApp = connector.id === 'whatsapp';
   const isConnected = isWhatsApp && waStatus?.connected;
+  const [envConnecting, setEnvConnecting] = useState(false);
+  const [envError, setEnvError] = useState<string | null>(null);
+
+  const handleConnectFromEnv = async () => {
+    setEnvConnecting(true);
+    setEnvError(null);
+    try {
+      await connectWhatsAppFromEnv();
+      onWhatsAppRefresh();
+    } catch (e: unknown) {
+      setEnvError(e instanceof Error ? e.message : 'Failed to connect from server .env keys');
+    } finally {
+      setEnvConnecting(false);
+    }
+  };
 
   return (
     <article className="flex h-full flex-col rounded-2xl border border-bronze bg-canvas-overlay p-4">
@@ -1068,16 +1450,35 @@ function ConnectorCard({
               onDisconnect={onWhatsAppRefresh}
               onRefresh={onWhatsAppRefresh}
               onOpenInbox={onOpenInbox}
+              onSwitchMethod={onOpenConfig}
             />
           ) : (
-            <button
-              type="button"
-              onClick={onOpenConfig}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-500 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              Connect WhatsApp
-            </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenConfig}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-500 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  Connect WhatsApp
+                </button>
+                {waStatus?.env_credentials_available && (
+                  <button
+                    type="button"
+                    disabled={envConnecting}
+                    onClick={() => void handleConnectFromEnv()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-brand-500/40 bg-brand-500/10 text-xs font-semibold text-brand-400 hover:bg-brand-500/20 disabled:opacity-50 transition-colors"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {envConnecting ? 'Connecting…' : 'Quick Connect (.env Keys)'}
+                  </button>
+                )}
+              </div>
+              {envError && (
+                <p className="text-[11px] text-danger-400">{envError}</p>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1367,6 +1768,7 @@ export default function ConnectorsView({
           <WhatsAppConfigModal
             onClose={() => setConfigModalOpen(false)}
             onConnected={() => void refreshAll()}
+            envCredentialsAvailable={Boolean(waStatus?.env_credentials_available)}
           />
         )}
       </AnimatePresence>

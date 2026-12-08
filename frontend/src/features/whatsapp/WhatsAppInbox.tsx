@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { MessageCircle, Plug, RefreshCw } from 'lucide-react';
+import { Briefcase, MessageCircle, Plug, RefreshCw } from 'lucide-react';
 import {
   assignWhatsAppConversationAgent,
   closeWhatsAppConversation,
@@ -11,6 +11,7 @@ import {
   getWhatsAppTemplates,
   handoffWhatsAppToHuman,
   listWhatsAppConversations,
+  listWhatsAppDeals,
   markWhatsAppConversationRead,
   pauseWhatsAppAI,
   resumeWhatsAppAI,
@@ -22,6 +23,7 @@ import type {
   AgentExecutionRecord,
   WhatsAppConversation,
   WhatsAppCustomerDetail,
+  WhatsAppDeal,
   WhatsAppInboxStats,
   WhatsAppMessageItem,
   WhatsAppStatus,
@@ -32,6 +34,7 @@ import { api } from '../../services/api';
 import ConversationList, { type InboxFilter } from './ConversationList';
 import MessageView from './MessageView';
 import CustomerContext from './CustomerContext';
+import DealsPanel from './DealsPanel';
 import type { View } from '../../shared/components/Sidebar';
 
 interface WhatsAppInboxProps {
@@ -48,6 +51,8 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   const [executions, setExecutions] = useState<AgentExecutionRecord[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [templates, setTemplates] = useState<WhatsAppTemplateItem[]>([]);
+  const [deals, setDeals] = useState<WhatsAppDeal[]>([]);
+  const [activeTab, setActiveTab] = useState<'inbox' | 'deals'>('inbox');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<InboxFilter>('all');
@@ -68,14 +73,16 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
       if (filter === 'ai') params.handler = 'ai';
       if (searchQuery.trim()) params.q = searchQuery.trim();
 
-      const [convRes, statsRes, statusRes] = await Promise.all([
+      const [convRes, statsRes, statusRes, dealsRes] = await Promise.all([
         listWhatsAppConversations(params),
         getWhatsAppStats(),
         getWhatsAppStatus(),
+        listWhatsAppDeals().catch(() => [] as WhatsAppDeal[]),
       ]);
       setConversations(convRes.conversations ?? []);
       setStats(statsRes);
       setWaStatus(statusRes);
+      setDeals(Array.isArray(dealsRes) ? dealsRes : []);
     } finally {
       setLoadingList(false);
     }
@@ -163,43 +170,64 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
     }
   };
 
-  if (waStatus && !waStatus.connected && conversations.length === 0) {
-    return (
-      <div className="max-w-3xl mx-auto py-16 text-center space-y-4">
-        <span className="w-14 h-14 mx-auto rounded-2xl border border-bronze bg-canvas-overlay flex items-center justify-center">
-          <MessageCircle className="w-7 h-7 text-brand-500" />
-        </span>
-        <h1 className="text-xl font-bold text-ivory">WhatsApp Inbox</h1>
-        <p className="text-sm text-ivory-muted max-w-md mx-auto">
-          Connect your WhatsApp Business number first so your AI agents can
-          receive customer messages, execute tasks, and sync threads here.
-        </p>
-        {onNavigate && (
-          <button
-            type="button"
-            onClick={() => onNavigate('connectors')}
-            className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
-          >
-            <Plug className="w-4 h-4" />
-            Connect WhatsApp
-          </button>
-        )}
-      </div>
-    );
-  }
+  const handleOpenConversationFromDeal = async (conversationId: string) => {
+    setActiveTab('inbox');
+    const existing = conversations.find((c) => c.id === conversationId);
+    if (existing) {
+      handleSelectConversation(existing);
+      return;
+    }
+    const convRes = await listWhatsAppConversations();
+    const fresh = convRes.conversations ?? [];
+    setConversations(fresh);
+    const matched = fresh.find((c) => c.id === conversationId);
+    if (matched) {
+      handleSelectConversation(matched);
+    }
+  };
 
   return (
     <div className="flex flex-col h-full rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden">
       {/* Top Stats Strip */}
       <div className="px-3 sm:px-4 py-1.5 sm:py-2.5 border-b border-bronze-faint bg-canvas-soft flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <MessageCircle className="w-4 h-4 text-brand-500" />
-          <h1 className="text-sm font-bold text-ivory">WhatsApp Inbox</h1>
-          {waStatus?.display_phone_number && (
+          <h1 className="text-sm font-bold text-ivory">WhatsApp</h1>
+          {waStatus?.connected && waStatus?.display_phone_number && (
             <span className="rounded-full border border-success-600/40 bg-success-100/40 px-2.5 py-0.5 text-[10px] font-medium text-success-400">
               {waStatus.display_phone_number}
             </span>
           )}
+          <div className="inline-flex rounded-lg border border-bronze bg-canvas-overlay p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('inbox')}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeTab === 'inbox'
+                  ? 'bg-brand-500 text-ivory'
+                  : 'text-ivory-muted hover:text-ivory'
+              }`}
+            >
+              Inbox
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('deals')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeTab === 'deals'
+                  ? 'bg-brand-500 text-ivory'
+                  : 'text-ivory-muted hover:text-ivory'
+              }`}
+            >
+              <Briefcase className="w-3 h-3" />
+              Deals
+              {deals.length > 0 && (
+                <span className="rounded-full bg-canvas-soft/60 px-1.5 text-[10px]">
+                  {deals.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4 text-[11px] text-ivory-muted">
@@ -227,8 +255,57 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
         </div>
       </div>
 
-      {/* List / thread / context. Phones show one panel at a time. */}
-      <div className="flex-1 min-h-0 flex">
+      {activeTab === 'deals' ? (
+        <div className="flex-1 min-h-0 flex">
+          <DealsPanel
+            deals={deals}
+            agents={agents}
+            templates={templates}
+            connected={Boolean(waStatus?.connected)}
+            onRefresh={loadConversations}
+            onOpenConversation={(convId) => {
+              void handleOpenConversationFromDeal(convId);
+            }}
+            onGoConnect={onNavigate ? () => onNavigate('connectors') : undefined}
+          />
+        </div>
+      ) : waStatus && !waStatus.connected && conversations.length === 0 ? (
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6">
+          <div className="max-w-md text-center space-y-4">
+            <span className="w-14 h-14 mx-auto rounded-2xl border border-bronze bg-canvas-soft flex items-center justify-center">
+              <MessageCircle className="w-7 h-7 text-brand-500" />
+            </span>
+            <h2 className="text-lg font-bold text-ivory">Connect Your WhatsApp Number</h2>
+            <p className="text-xs leading-relaxed text-ivory-muted">
+              Attach your WhatsApp Business number in Connectors so your AI agents can message
+              customers and negotiate deals directly from your own number. You can also stage deals
+              in the Deals tab right now.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('connectors')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
+                >
+                  <Plug className="w-4 h-4" />
+                  Connect WhatsApp
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('deals')}
+                className="inline-flex items-center gap-2 rounded-xl border border-bronze px-4 py-2 text-xs font-semibold text-ivory hover:border-brand-500/60 transition-colors"
+              >
+                <Briefcase className="w-4 h-4" />
+                Prepare Deals
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* List / thread / context. Phones show one panel at a time. */
+        <div className="flex-1 min-h-0 flex">
         <div
           className={`${
             mobileThreadOpen ? 'hidden md:block' : 'block'
@@ -316,6 +393,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           />
         </div>
       </div>
+      )}
     </div>
   );
 }

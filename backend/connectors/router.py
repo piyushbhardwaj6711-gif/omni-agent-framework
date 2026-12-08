@@ -27,16 +27,25 @@ from config.settings import settings
 from connectors import service
 from connectors.dependencies import ConnectorActor, require_connector_permission
 from connectors.schemas import ConnectorListResponse, ConnectorOut
-from connectors.whatsapp import inbox
+from connectors.whatsapp import bridge, deals, inbox
 from connectors.whatsapp import service as whatsapp_service
-from connectors.whatsapp.client import whatsapp_client
+from connectors.whatsapp.client import WhatsAppApiError, whatsapp_client
 from connectors.whatsapp.crypto import decrypt_secret
 from connectors.whatsapp.schemas import (
     ConversationAgentAssignRequest,
     CustomerUpdateRequest,
     SendOperatorMessageRequest,
     SendTemplateMessageRequest,
+    WhatsAppBridgeInboundRequest,
+    WhatsAppBridgeStartRequest,
+    WhatsAppBridgeStatusResponse,
+    WhatsAppBridgeStatusSyncRequest,
+    WhatsAppConnectEnvRequest,
     WhatsAppConnectRequest,
+    WhatsAppDealBulkCreateRequest,
+    WhatsAppDealCreateRequest,
+    WhatsAppDealStartRequest,
+    WhatsAppDealUpdateRequest,
     WhatsAppEmbeddedSignupCompleteRequest,
     WhatsAppEmbeddedSignupStartRequest,
     WhatsAppEmbeddedSignupStartResponse,
@@ -103,6 +112,97 @@ def connect_whatsapp(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+
+@router.post("/whatsapp/connect-env", response_model=WhatsAppStatusResponse)
+def connect_whatsapp_from_env(
+    payload: WhatsAppConnectEnvRequest = WhatsAppConnectEnvRequest(),
+    actor: ConnectorActor = Depends(require_connector_permission("connectors:connect")),
+    db: Session = Depends(get_db),
+) -> WhatsAppStatusResponse:
+    try:
+        return whatsapp_service.connect_from_env(
+            db, actor.workspace_id, agent_id=payload.agent_id, user_id=actor.user_id
+        )
+    except whatsapp_service.WhatsAppConnectorError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.post("/whatsapp/bridge/start", response_model=WhatsAppBridgeStatusResponse)
+def start_whatsapp_bridge(
+    payload: WhatsAppBridgeStartRequest,
+    actor: ConnectorActor = Depends(require_connector_permission("connectors:connect")),
+    db: Session = Depends(get_db),
+) -> WhatsAppBridgeStatusResponse:
+    try:
+        return whatsapp_service.start_bridge_connection(
+            db, actor.workspace_id, payload, user_id=actor.user_id
+        )
+    except whatsapp_service.WhatsAppConnectorError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.get("/whatsapp/bridge/status", response_model=WhatsAppBridgeStatusResponse)
+def get_whatsapp_bridge_status(
+    actor: ConnectorActor = Depends(require_connector_permission("connectors:read")),
+    db: Session = Depends(get_db),
+) -> WhatsAppBridgeStatusResponse:
+    try:
+        return whatsapp_service.get_bridge_connection_status(
+            db, actor.workspace_id, user_id=actor.user_id
+        )
+    except whatsapp_service.WhatsAppConnectorError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+
+@router.post("/whatsapp/bridge/status-sync")
+def sync_whatsapp_bridge_status(
+    payload: WhatsAppBridgeStatusSyncRequest,
+    request: Request,
+    x_bridge_secret: Optional[str] = Header(None, alias="X-Bridge-Secret"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    expected = (settings.whatsapp_bridge_secret or "").strip()
+    if expected:
+        if x_bridge_secret != expected:
+            raise HTTPException(status_code=401, detail="Invalid bridge secret.")
+    else:
+        client_host = request.client.host if request.client else ""
+        if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(status_code=403, detail="Local bridge access only.")
+    whatsapp_service._sync_bridge_connection_state(
+        db,
+        workspace_id=payload.workspaceId,
+        bridge_snap=payload.model_dump(),
+    )
+    return {"ok": True}
+
+
+@router.post("/whatsapp/bridge/inbound")
+def receive_whatsapp_bridge_inbound(
+    payload: WhatsAppBridgeInboundRequest,
+    request: Request,
+    x_bridge_secret: Optional[str] = Header(None, alias="X-Bridge-Secret"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    expected = (settings.whatsapp_bridge_secret or "").strip()
+    if expected:
+        if x_bridge_secret != expected:
+            raise HTTPException(status_code=401, detail="Invalid bridge secret.")
+    else:
+        client_host = request.client.host if request.client else ""
+        if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(status_code=403, detail="Local bridge access only.")
+    return whatsapp_service.handle_bridge_inbound(db, payload)
 
 
 @router.post(
@@ -193,7 +293,7 @@ def list_whatsapp_templates(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     conn = whatsapp_service.get_connection(db, actor.workspace_id)
-    if not conn or conn.status != "connected":
+    if not conn or conn.status != "connected" or bridge.is_bridge_connection(conn):
         return {"templates": []}
     try:
         token = decrypt_secret(conn.access_token_encrypted)
@@ -439,6 +539,112 @@ def update_whatsapp_customer(
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found.")
     return cust
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp Deals & AI Negotiation Launch
+# ---------------------------------------------------------------------------
+
+
+@router.get("/whatsapp/deals")
+def list_whatsapp_deals(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return {"deals": deals.list_deals(db, actor.workspace_id, status_filter=status_filter)}
+
+
+@router.post("/whatsapp/deals", status_code=status.HTTP_201_CREATED)
+def create_whatsapp_deal(
+    payload: WhatsAppDealCreateRequest,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return {"deal": deals.create_deal(db, actor.workspace_id, payload.model_dump())}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/whatsapp/deals/bulk", status_code=status.HTTP_201_CREATED)
+def bulk_create_whatsapp_deals(
+    payload: WhatsAppDealBulkCreateRequest,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    created = []
+    try:
+        for item in payload.deals:
+            created.append(deals.create_deal(db, actor.workspace_id, item.model_dump()))
+        return {"deals": created, "count": len(created)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/whatsapp/deals/start-all")
+def start_all_pending_deals(
+    payload: WhatsAppDealStartRequest = WhatsAppDealStartRequest(),
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    pending = deals.list_deals(db, actor.workspace_id, status_filter="pending")
+    started = []
+    failed = []
+    for d in pending:
+        try:
+            started.append(
+                deals.start_deal_negotiation(
+                    db,
+                    workspace_id=actor.workspace_id,
+                    deal_id=d["id"],
+                    use_template=payload.use_template,
+                    template_name=payload.template_name,
+                    language_code=payload.language_code,
+                    custom_opening=payload.custom_opening,
+                )
+            )
+        except Exception as exc:
+            failed.append({"deal_id": d["id"], "error": str(exc)})
+    return {"started": started, "failed": failed}
+
+
+@router.patch("/whatsapp/deals/{deal_id}")
+def update_whatsapp_deal(
+    deal_id: str,
+    payload: WhatsAppDealUpdateRequest,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    updated = deals.update_deal(
+        db, actor.workspace_id, deal_id, payload.model_dump(exclude_unset=True)
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Deal not found.")
+    return {"deal": updated}
+
+
+@router.post("/whatsapp/deals/{deal_id}/start")
+def start_whatsapp_deal_negotiation(
+    deal_id: str,
+    payload: WhatsAppDealStartRequest = WhatsAppDealStartRequest(),
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        return deals.start_deal_negotiation(
+            db,
+            workspace_id=actor.workspace_id,
+            deal_id=deal_id,
+            use_template=payload.use_template,
+            template_name=payload.template_name,
+            language_code=payload.language_code,
+            custom_opening=payload.custom_opening,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RuntimeError, WhatsAppApiError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------

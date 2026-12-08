@@ -99,6 +99,10 @@ class AppSettings(BaseSettings):
     whatsapp_meta_app_id: str = ""
     whatsapp_embedded_signup_config_id: str = ""
     whatsapp_webhook_rate_limit_per_ip: int = 120
+    # Optional WhatsApp Web Bridge (Option 2: QR / 8-digit pairing code for personal numbers)
+    whatsapp_bridge_url: str = "http://127.0.0.1:8787"
+    whatsapp_bridge_secret: str = ""
+    whatsapp_bridge_autostart: bool = True
 
     # ------------------------------------------------------------------
     # Google Gemini AI Provider

@@ -26,7 +26,7 @@ from ai.gemini_provider import GeminiUnavailableError, gemini_provider
 from ai.provider import ai_provider_registry
 from application.conversation_service import conversation_service
 from core.types import AgentId, ConversationId, TenantId
-from db.models import Agent as DbAgent
+from db.models import Agent as DbAgent, WhatsAppDeal
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,7 @@ CAPABILITY_TO_TOOL: dict[str, str] = {
     "emi_calculator": "emi_calculator",
     "lead_scoring": "lead_scorer",
     "site_visit_booking": "site_visit_booker",
+    "negotiation": "deal_negotiator",
 }
 
 INTENT_TO_TOOL: dict[str, str] = {
@@ -84,6 +85,18 @@ class AgentExecutionOutcome:
     engine_source: str = "rules"
 
 
+# Deterministic customer frustration / opt-out signals (English, Hinglish, Hindi)
+_FRUSTRATION_PATTERNS = re.compile(
+    r"(\bstop\s*(?:messaging|texting|calling|bothering|this)?\b|"
+    r"\bdon'?t\s+(?:message|text|contact|bother|ping)\b|"
+    r"\bleave\s+me\s+alone\b|\bnot\s+interested\b|\bunsubscribe\b|"
+    r"\bwaste\s+of\s+time\b|\bannoying\b|\bfrustrat\w*\b|\bspam\b|\bscam\b|\bfraud\b|"
+    r"\b(?:band\s+karo?|mat\s+(?:bhejo|karo|likho)|pareshan|dimag\s+kharab|bakwas|bekar)\b|"
+    r"बंद\s*करो|मत\s*भेजो|परेशान\s*मत\s*करो)",
+    re.IGNORECASE,
+)
+
+
 def detect_prompt_injection(text: str) -> bool:
     """Return True when customer text contains explicit prompt-override attacks."""
     return bool(_INJECTION_PATTERNS.search(text or ""))
@@ -92,6 +105,11 @@ def detect_prompt_injection(text: str) -> bool:
 def detect_human_handoff_request(text: str) -> bool:
     """Return True when customer explicitly requests a real human operator."""
     return bool(_HANDOFF_PATTERNS.search(text or ""))
+
+
+def detect_customer_frustration_or_optout(text: str) -> bool:
+    """Return True when customer sounds frustrated, angry, or asks us to stop."""
+    return bool(_FRUSTRATION_PATTERNS.search(text or ""))
 
 
 def _allowed_tools_for_agent(agent: Optional[DbAgent]) -> set[str]:
@@ -129,6 +147,7 @@ def execute_for_whatsapp(
     history: list[dict[str, Any]],
     agent_id: Optional[str] = None,
     handoff_enabled: bool = True,
+    deal: Optional[WhatsAppDeal] = None,
 ) -> AgentExecutionOutcome:
     """Process an inbound WhatsApp message via the workspace's AI agent safely."""
     started = time.perf_counter()
@@ -216,7 +235,117 @@ def execute_for_whatsapp(
             engine_source="handoff_detector",
         )
 
+    # 3a. Graceful De-escalation & Opt-Out Guard (never push or irritate an upset user)
+    if detect_customer_frustration_or_optout(customer_message):
+        if deal is not None and deal.status in ("pending", "negotiating"):
+            deal.status = "paused"
+            deal.last_note = "Customer expressed frustration / asked to pause; AI backed off respectfully."
+            db.commit()
+
+        apology = ""
+        if gemini_provider.is_configured():
+            try:
+                apology = gemini_provider.generate_response(
+                    (
+                        "The user appears frustrated, uninterested, or asked to stop receiving messages.\n"
+                        f"User Message: {customer_message}\n"
+                        "Write a short, sincere, warm 1-2 sentence apology in the EXACT same language & script "
+                        "(English, Hinglish, or Hindi Devanagari). Promise to pause automated follow-ups immediately, "
+                        "do NOT pitch any product or counter-offer, and leave the door open politely if they ever need help later."
+                    ),
+                    {"instructions": agent_instructions},
+                )
+            except Exception:
+                apology = ""
+
+        if not apology:
+            if any("\u0900" <= ch <= "\u097f" for ch in (customer_message or "")):
+                apology = (
+                    "क्षमा चाहते हैं, आपको परेशान करने का हमारा कोई इरादा नहीं था। "
+                    "हम अभी सभी ऑटोमेटेड मैसेज बंद कर रहे हैं — यदि भविष्य में कभी सहायता चाहिए हो तो कृपया बताइएगा।"
+                )
+            elif re.search(r"\b(karo|bhejo|mat|bakwas|pareshan|dimag|nahi|yaar|bhai)\b", customer_message or "", re.IGNORECASE):
+                apology = (
+                    "Maaf kijiyega, aapko bilkul pareshan karne ka irada nahi tha. "
+                    "Main abhi automated messages band kar raha hoon — agar kabhi aage zaroorat pade toh bas bata dijiyega!"
+                )
+            else:
+                apology = (
+                    "I completely understand and sincerely apologize for the inconvenience. "
+                    "I'm pausing all automated messages right away — feel free to reach out anytime if you ever need assistance."
+                )
+
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return AgentExecutionOutcome(
+            reply_text=apology,
+            intent="CUSTOMER_DEESCALATED",
+            tool_name="graceful_deescalate",
+            tool_output={"paused": True, "deal_paused": bool(deal)},
+            success=True,
+            duration_ms=elapsed,
+            escalate_to_human=True,
+            escalation_reason="Customer asked to stop or sounded frustrated — paused respectfully.",
+            agent_id=db_agent.id if db_agent else None,
+            agent_name=agent_name,
+            engine_source="deescalation_guard",
+        )
+
     allowed_tools = _allowed_tools_for_agent(db_agent)
+    effective_instructions = agent_instructions
+    active_task = (customer_profile or {}).get("active_task")
+    if active_task and str(active_task).startswith("TASK:"):
+        effective_instructions = (
+            f"{agent_instructions}\n"
+            f"Active Workspace Task for this contact: {active_task[5:].strip()}\n"
+            "Politely guide the conversation in the user's language and ask helpful clarifying questions "
+            "to complete this task cleanly. If the user declines or says they are busy, respect it immediately."
+        ).strip()
+
+    # 3b. Active Deal Negotiation Loop (deterministic boundary checks + Gemini phrasing)
+    if deal is not None and deal.status in ("pending", "negotiating"):
+        if db_agent is not None and "deal_negotiator" not in allowed_tools and "negotiation" not in (db_agent.capabilities or []):
+            elapsed = int((time.perf_counter() - started) * 1000)
+            return AgentExecutionOutcome(
+                reply_text=(
+                    f"Thanks for your message regarding {deal.title}. "
+                    "I am forwarding your inquiry to our deal manager since negotiation isn't enabled on this agent."
+                ),
+                intent="DEAL_PERMISSION_BLOCKED",
+                tool_name="deal_negotiator",
+                success=False,
+                error_message=f"Negotiation capability is not enabled on agent '{agent_name}'.",
+                duration_ms=elapsed,
+                escalate_to_human=handoff_enabled,
+                escalation_reason="Deal negotiation requested on agent without 'negotiation' capability.",
+                agent_id=db_agent.id,
+                agent_name=agent_name,
+                engine_source="deal_permission_guard",
+            )
+
+        from connectors.whatsapp.deals import evaluate_deal_offer
+
+        neg = evaluate_deal_offer(
+            db,
+            deal=deal,
+            customer_message=customer_message,
+            agent_name=agent_name,
+            agent_instructions=agent_instructions,
+        )
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return AgentExecutionOutcome(
+            reply_text=neg["reply_text"],
+            intent=neg["intent"],
+            tool_name=neg["tool_name"],
+            tool_input=neg["tool_input"],
+            tool_output=neg["tool_output"],
+            success=True,
+            duration_ms=elapsed,
+            escalate_to_human=bool(neg["escalate_to_human"] and handoff_enabled),
+            escalation_reason=neg["escalation_reason"],
+            agent_id=db_agent.id if db_agent else None,
+            agent_name=agent_name,
+            engine_source="deal_negotiator",
+        )
 
     # 4. Try Gemini AI Orchestration if configured
     if gemini_provider.is_configured():
@@ -226,7 +355,7 @@ def execute_for_whatsapp(
                 history=history,
                 agent_name=agent_name,
                 agent_purpose=agent_purpose,
-                agent_instructions=agent_instructions,
+                agent_instructions=effective_instructions,
                 allowed_tools=_tool_descriptions(allowed_tools),
                 customer_profile=customer_profile,
             )
@@ -290,7 +419,7 @@ def execute_for_whatsapp(
                 reply = gemini_provider.synthesize_reply(
                     customer_message=customer_message,
                     agent_name=agent_name,
-                    agent_instructions=agent_instructions,
+                    agent_instructions=effective_instructions,
                     tool_name=proposed_tool,
                     tool_success=tool_res.success,
                     tool_output=tool_res.data,

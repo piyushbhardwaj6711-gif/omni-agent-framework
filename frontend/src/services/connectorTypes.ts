@@ -96,9 +96,31 @@ export interface WhatsAppStatus {
   last_webhook_at?: string | null;
   status_details?: string | null;
   embedded_signup_available?: boolean;
+  env_credentials_available?: boolean;
+  bridge_available?: boolean;
+  transport?: 'meta_cloud' | 'wa_web_bridge';
   meta_app_id?: string | null;
   embedded_signup_config_id?: string | null;
   stats?: WhatsAppInboxStats | null;
+}
+
+export interface WhatsAppBridgeStartPayload {
+  phone_number?: string;
+  mode?: 'pairing' | 'qr';
+  agent_id?: string;
+  reset?: boolean;
+}
+
+export interface WhatsAppBridgeStatusResult {
+  workspace_id: string;
+  status: string;
+  transport: 'wa_web_bridge';
+  pairing_code?: string | null;
+  qr_data_url?: string | null;
+  display_phone_number?: string | null;
+  name?: string | null;
+  last_error?: string | null;
+  connected: boolean;
 }
 
 export interface WhatsAppTestMessagePayload {
@@ -137,6 +159,58 @@ export interface WhatsAppConversation {
   last_message_at?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  active_deal?: WhatsAppDeal | null;
+}
+
+export type DealStatus =
+  | 'pending'
+  | 'negotiating'
+  | 'agreed'
+  | 'escalated'
+  | 'closed_won'
+  | 'closed_lost';
+
+export interface WhatsAppDeal {
+  id: string;
+  workspace_id: string;
+  connection_id?: string | null;
+  customer_id?: string | null;
+  conversation_id?: string | null;
+  agent_id?: string | null;
+  agent_name?: string | null;
+  title: string;
+  customer_name: string;
+  customer_phone: string;
+  currency: string;
+  asking_price: number;
+  target_price: number;
+  floor_price: number;
+  current_offer?: number | null;
+  counter_offer?: number | null;
+  status: DealStatus;
+  terms: string;
+  last_note: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface WhatsAppDealCreatePayload {
+  title: string;
+  customer_name: string;
+  customer_phone: string;
+  currency?: string;
+  asking_price: number;
+  target_price?: number;
+  floor_price: number;
+  terms?: string;
+  agent_id?: string;
+}
+
+export interface WhatsAppDealStartPayload {
+  use_template?: boolean;
+  template_name?: string;
+  language_code?: string;
+  custom_opening?: string;
 }
 
 export interface WhatsAppMessageItem {

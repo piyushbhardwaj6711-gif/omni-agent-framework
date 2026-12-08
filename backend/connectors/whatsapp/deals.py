@@ -1,0 +1,590 @@
+"""WhatsApp Deal & Autonomous AI Negotiation service.
+
+Allows workspace owners to add deals/contacts with pricing guardrails
+(asking_price, target_price, confidential floor_price, terms), launch AI-led
+WhatsApp outreach directly from their connected WhatsApp Business number, and
+evaluate inbound buyer counter-offers deterministically on the backend.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from typing import Any, Optional
+
+from sqlalchemy import desc, select
+from sqlalchemy.orm import Session
+
+from ai.gemini_provider import gemini_provider
+from db.base import utcnow
+from db.models import (
+    Agent,
+    WhatsAppConnection,
+    WhatsAppConversation,
+    WhatsAppCustomer,
+    WhatsAppDeal,
+    WhatsAppMessage,
+)
+from . import bridge, inbox
+
+logger = logging.getLogger(__name__)
+
+_OFFER_TOKEN_RE = re.compile(
+    r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*"
+    r"(crores?|cr\b|lakhs?|lacs?|l\b|k\b|thousand\b)?",
+    re.IGNORECASE,
+)
+_NON_PRICE_SUFFIX_RE = re.compile(
+    r"^\s*(?:bhk|%|percent|am\b|pm\b|yrs?\b|years?\b|months?\b|sq\.?\s*ft|sqft|floor|days?)",
+    re.IGNORECASE,
+)
+
+
+def _clean_phone(phone: str) -> str:
+    return inbox.normalize_phone_digits(phone)
+
+
+def _format_money(amount: Optional[int], currency: str = "INR") -> str:
+    if amount is None:
+        return "—"
+    if currency.upper() == "INR":
+        if amount >= 10_000_000:
+            return f"₹{amount / 10_000_000:.2f} Cr"
+        if amount >= 100_000:
+            return f"₹{amount / 100_000:.2f} L"
+        return f"₹{amount:,}"
+    return f"{currency} {amount:,}"
+
+
+def deal_to_dict(deal: WhatsAppDeal, agent_name: Optional[str] = None) -> dict[str, Any]:
+    return {
+        "id": deal.id,
+        "workspace_id": deal.workspace_id,
+        "connection_id": deal.connection_id,
+        "customer_id": deal.customer_id,
+        "conversation_id": deal.conversation_id,
+        "agent_id": deal.agent_id,
+        "agent_name": agent_name,
+        "title": deal.title,
+        "customer_name": deal.customer_name,
+        "customer_phone": deal.customer_phone,
+        "currency": deal.currency,
+        "asking_price": deal.asking_price,
+        "target_price": deal.target_price,
+        "floor_price": deal.floor_price,
+        "current_offer": deal.current_offer,
+        "counter_offer": deal.counter_offer,
+        "status": deal.status,
+        "terms": deal.terms,
+        "last_note": deal.last_note,
+        "created_at": deal.created_at.isoformat() if deal.created_at else None,
+        "updated_at": deal.updated_at.isoformat() if deal.updated_at else None,
+    }
+
+
+def extract_offer_amount(text: str, asking_price: int) -> Optional[int]:
+    """Parse a numeric price offer from customer text relative to asking_price scale."""
+    if not text:
+        return None
+
+    best: Optional[int] = None
+    for match in _OFFER_TOKEN_RE.finditer(text):
+        tail = text[match.end() : match.end() + 14]
+        if _NON_PRICE_SUFFIX_RE.match(tail):
+            continue
+
+        raw_num = match.group(1).replace(",", "")
+        try:
+            val = float(raw_num)
+        except ValueError:
+            continue
+        if val <= 0:
+            continue
+
+        unit = (match.group(2) or "").lower()
+        if unit.startswith("cr"):
+            amount = int(round(val * 10_000_000))
+            if asking_price < 10_000:
+                amount = int(round(val * 100))
+        elif unit.startswith(("lakh", "lac", "l")):
+            amount = int(round(val * 100_000))
+            if asking_price < 10_000:
+                amount = int(round(val))
+        elif unit.startswith(("k", "thousand")):
+            amount = int(round(val * 1_000))
+        else:
+            # Bare number: match order of magnitude when asking_price is in lakhs+
+            if asking_price >= 100_000 and val < 1_000:
+                amount = int(round(val * 100_000))
+            else:
+                amount = int(round(val))
+
+        # Ignore tiny stray numbers (e.g. "2" or "10") that are < 15% of asking_price
+        if amount >= max(1, int(asking_price * 0.15)) and amount <= asking_price * 5:
+            best = amount
+
+    return best
+
+
+def evaluate_deal_offer(
+    db: Session,
+    *,
+    deal: WhatsAppDeal,
+    customer_message: str,
+    agent_name: str,
+    agent_instructions: str,
+) -> dict[str, Any]:
+    """Deterministically evaluate a customer's reply against confidential deal boundaries.
+
+    Never concedes below ``deal.floor_price`` and never discloses ``floor_price``.
+    """
+    offer = extract_offer_amount(customer_message, deal.asking_price)
+    asking_str = _format_money(deal.asking_price, deal.currency)
+    target_str = _format_money(deal.target_price, deal.currency)
+
+    decision = "INFO"
+    escalate = False
+    escalation_reason: Optional[str] = None
+    recommended_counter: Optional[int] = deal.counter_offer or deal.target_price
+
+    if offer is not None:
+        previous_counter = deal.counter_offer
+        deal.current_offer = offer
+        if offer >= deal.target_price or (
+            previous_counter is not None
+            and offer >= previous_counter
+            and offer >= deal.floor_price
+        ):
+            decision = "ACCEPT"
+            deal.status = "agreed"
+            deal.counter_offer = offer
+            recommended_counter = offer
+            deal.last_note = f"Buyer offered {_format_money(offer, deal.currency)} (met acceptable level). Marked agreed for owner confirmation."
+            escalate = True
+            escalation_reason = (
+                f"Deal '{deal.title}' agreed at {_format_money(offer, deal.currency)}. Ready for final sign-off."
+            )
+        elif offer >= deal.floor_price:
+            decision = "COUNTER"
+            raw_mid = int(round((offer + deal.target_price) / 2))
+            if (deal.currency or "INR").upper() == "INR" and deal.asking_price >= 1_000_000:
+                raw_mid = int(round(raw_mid / 50_000) * 50_000)
+            counter = max(deal.floor_price, raw_mid)
+            if previous_counter is not None and previous_counter >= deal.floor_price:
+                counter = min(counter, previous_counter)
+            deal.status = "negotiating"
+            deal.counter_offer = counter
+            recommended_counter = counter
+            deal.last_note = (
+                f"Buyer offered {_format_money(offer, deal.currency)}; countered at {_format_money(counter, deal.currency)}."
+            )
+        else:
+            decision = "HOLD_ABOVE_FLOOR"
+            # Anchor near 70% above floor inside [floor_price, target_price]; never climb above previous counter
+            low_count = 1 if (deal.counter_offer is not None and deal.status == "negotiating") else 0
+            anchor = int(round(deal.floor_price + 0.70 * max(0, deal.target_price - deal.floor_price)))
+            if (deal.currency or "INR").upper() == "INR" and deal.asking_price >= 1_000_000:
+                anchor = int(round(anchor / 50_000) * 50_000)
+            firm_counter = max(deal.floor_price, min(deal.target_price, anchor))
+            if previous_counter is not None and previous_counter >= deal.floor_price:
+                firm_counter = min(firm_counter, previous_counter)
+            deal.counter_offer = firm_counter
+            recommended_counter = firm_counter
+            # Track how many calm turns stay below floor in last_note without closing early on turn 2
+            prior_lows = 1 if ("attempt=2" in (deal.last_note or "") or "attempt=3" in (deal.last_note or "")) else 0
+            if "attempt=2" in (deal.last_note or "") or low_count and "below floor" in (deal.last_note or ""):
+                attempt_num = 3 if "attempt=2" in (deal.last_note or "") else 2
+            else:
+                attempt_num = 1
+            if attempt_num >= 3:
+                deal.status = "escalated"
+                escalate = True
+                escalation_reason = (
+                    f"Buyer offered {_format_money(offer, deal.currency)} below floor after gentle discussion for '{deal.title}'."
+                )
+                deal.last_note = (
+                    f"Offer {_format_money(offer, deal.currency)} remained below floor (attempt={attempt_num}); gracefully looping in owner."
+                )
+            else:
+                deal.status = "negotiating"
+                deal.last_note = (
+                    f"Offer {_format_money(offer, deal.currency)} below floor; held warmly at {_format_money(firm_counter, deal.currency)} (attempt={attempt_num})."
+                )
+        deal.updated_at = utcnow()
+        db.commit()
+    else:
+        # Customer asked a question (e.g. lowest price / payment terms) without giving a numeric offer
+        if deal.status == "pending":
+            deal.status = "negotiating"
+            deal.updated_at = utcnow()
+            db.commit()
+
+    counter_str = _format_money(recommended_counter, deal.currency)
+    offer_str = _format_money(offer, deal.currency) if offer is not None else None
+
+    # Generate polished response via Gemini (with strict confidentiality fence) or deterministic fallback
+    reply: Optional[str] = None
+    if gemini_provider.is_configured():
+        try:
+            prompt = (
+                f"Deal Title: {deal.title}\n"
+                f"Customer Name: {deal.customer_name or 'Customer'}\n"
+                f"Asking Price: {asking_str}\n"
+                f"Terms / Context: {deal.terms or 'Standard terms'}\n"
+                f"Backend Negotiation Decision: {decision}\n"
+                f"Customer Latest Offer: {offer_str or 'No numeric offer given'}\n"
+                f"Approved Counter / Quote Price to State: {counter_str}\n\n"
+                f"Customer Message: {customer_message}\n\n"
+                "CRITICAL RULES:\n"
+                "1. NEVER mention any internal floor price or minimum acceptable price.\n"
+                "2. LANGUAGE ADAPTATION: Reply in the EXACT same language, script, and tone as the Customer Message (English if they wrote English, Hinglish if Hinglish, Hindi Devanagari if Hindi).\n"
+                "3. EMPATHY & CALMNESS: Never sound pushy, defensive, rigid, or dismissive. Never frustrate the customer. Even when holding price, validate their point first and explore value/flexible terms.\n"
+                "4. Stick strictly to the Backend Negotiation Decision and Approved Counter / Quote Price.\n"
+                "5. If decision is ACCEPT, congratulate warmly and confirm we will share next steps calmly.\n"
+                "6. If decision is HOLD_ABOVE_FLOOR and escalate=True, respectfully offer to have our senior partner review if anything special can be worked out — never cut them off coldly.\n"
+                "7. If decision is INFO (no numeric offer), answer their question naturally and ask one helpful next-step question to keep the conversation moving smoothly.\n"
+                "8. Keep it natural and conversational (2-3 short human sentences, no stiff formatting)."
+            )
+            candidate = gemini_provider.generate_response(
+                prompt,
+                {"instructions": agent_instructions},
+            )
+            # Hard anti-leak check: never reveal confidential floor_price if decision wasn't ACCEPT
+            floor_digits = str(deal.floor_price)
+            floor_lakhs = f"{deal.floor_price / 100_000:g}" if deal.floor_price >= 100_000 else ""
+            if decision != "ACCEPT" and (
+                (len(floor_digits) >= 4 and floor_digits in candidate and deal.floor_price != recommended_counter)
+                or (floor_lakhs and f"{floor_lakhs}" in candidate and deal.floor_price != recommended_counter)
+            ):
+                reply = None
+            else:
+                reply = candidate
+        except Exception as exc:
+            logger.warning("Gemini negotiation synthesis fallback: %s", exc)
+            reply = None
+
+    if not reply:
+        if decision == "ACCEPT":
+            reply = (
+                f"Great news {deal.customer_name or ''}! We can lock *{deal.title}* at *{offer_str}* ({deal.terms or 'standard terms'}). "
+                "I'm notifying our deal manager right now to finalize the paperwork with you."
+            ).strip()
+        elif decision == "COUNTER":
+            reply = (
+                f"Thanks for your offer of *{offer_str}* for *{deal.title}*! "
+                f"Based on our terms ({deal.terms or 'standard closing'}), the best price I can approve right now is *{counter_str}*. "
+                "Shall we lock this in?"
+            )
+        elif decision == "HOLD_ABOVE_FLOOR":
+            if escalate:
+                reply = (
+                    f"Thank you for sharing *{offer_str}* for *{deal.title}*. That is below what I'm authorized to approve directly (best I can offer is *{counter_str}*), "
+                    "so I am looping in the owner/deal manager to review this personally with you."
+                )
+            else:
+                reply = (
+                    f"I appreciate your offer of *{offer_str}* for *{deal.title}*, however we won't be able to go that low. "
+                    f"Against our asking price of {asking_str}, we can work toward *{counter_str}*. Let me know if that works for you!"
+                )
+        else:
+            reply = (
+                f"Thanks for replying regarding *{deal.title}* (listed at {asking_str}). "
+                f"{('Terms: ' + deal.terms + '. ') if deal.terms else ''}"
+                f"We're aiming around *{target_str}* — let me know what offer works for you!"
+            )
+
+    return {
+        "reply_text": reply,
+        "intent": f"DEAL_{decision}",
+        "tool_name": "deal_negotiator",
+        "tool_input": {"offer": offer, "asking_price": deal.asking_price},
+        "tool_output": {
+            "deal_id": deal.id,
+            "decision": decision,
+            "deal_status": deal.status,
+            "current_offer": deal.current_offer,
+            "counter_offer": deal.counter_offer,
+        },
+        "escalate_to_human": escalate,
+        "escalation_reason": escalation_reason,
+    }
+
+
+def list_deals(
+    db: Session, workspace_id: str, status_filter: Optional[str] = None
+) -> list[dict[str, Any]]:
+    query = select(WhatsAppDeal).where(WhatsAppDeal.workspace_id == workspace_id)
+    if status_filter and status_filter != "all":
+        query = query.where(WhatsAppDeal.status == status_filter)
+    deals = list(db.scalars(query.order_by(desc(WhatsAppDeal.updated_at))))
+
+    agent_ids = list({d.agent_id for d in deals if d.agent_id})
+    agents_map: dict[str, str] = {}
+    if agent_ids:
+        for ag in db.scalars(select(Agent).where(Agent.id.in_(agent_ids))):
+            agents_map[ag.id] = ag.name
+
+    return [deal_to_dict(d, agents_map.get(d.agent_id) if d.agent_id else None) for d in deals]
+
+
+def get_deal_for_conversation(
+    db: Session, workspace_id: str, conversation_id: str
+) -> Optional[WhatsAppDeal]:
+    return db.scalar(
+        select(WhatsAppDeal)
+        .where(
+            WhatsAppDeal.workspace_id == workspace_id,
+            WhatsAppDeal.conversation_id == conversation_id,
+            WhatsAppDeal.status.in_(["pending", "negotiating"]),
+        )
+        .order_by(desc(WhatsAppDeal.updated_at))
+    )
+
+
+def get_deal_summary_for_conversation(
+    db: Session, workspace_id: str, conversation_id: str
+) -> Optional[dict[str, Any]]:
+    deal = db.scalar(
+        select(WhatsAppDeal)
+        .where(
+            WhatsAppDeal.workspace_id == workspace_id,
+            WhatsAppDeal.conversation_id == conversation_id,
+        )
+        .order_by(desc(WhatsAppDeal.updated_at))
+    )
+    if not deal:
+        return None
+    return deal_to_dict(deal)
+
+
+def create_deal(db: Session, workspace_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    asking = int(data["asking_price"])
+    floor = int(data["floor_price"])
+    target = int(data.get("target_price") or asking)
+    if floor > asking:
+        raise ValueError("floor_price cannot exceed asking_price.")
+    if target < floor:
+        target = floor
+
+    clean_phone = _clean_phone(str(data["customer_phone"]))
+    if len(clean_phone) < 8:
+        raise ValueError("Valid customer_phone with country code is required.")
+
+    agent_id = data.get("agent_id") or None
+    agent_name: Optional[str] = None
+    if agent_id:
+        ag = db.scalar(
+            select(Agent).where(Agent.id == agent_id, Agent.workspace_id == workspace_id)
+        )
+        if ag is None:
+            raise ValueError("Selected agent does not belong to this workspace.")
+        agent_name = ag.name
+
+    deal = WhatsAppDeal(
+        id=f"wdeal-{uuid.uuid4().hex[:12]}",
+        workspace_id=workspace_id,
+        agent_id=agent_id,
+        title=str(data["title"]).strip(),
+        customer_name=str(data.get("customer_name") or "").strip(),
+        customer_phone=clean_phone,
+        currency=str(data.get("currency") or "INR").strip().upper(),
+        asking_price=asking,
+        target_price=target,
+        floor_price=floor,
+        status="pending",
+        terms=str(data.get("terms") or "").strip(),
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(deal)
+    db.commit()
+    db.refresh(deal)
+    return deal_to_dict(deal, agent_name)
+
+
+def update_deal(
+    db: Session, workspace_id: str, deal_id: str, updates: dict[str, Any]
+) -> Optional[dict[str, Any]]:
+    deal = db.scalar(
+        select(WhatsAppDeal).where(
+            WhatsAppDeal.id == deal_id,
+            WhatsAppDeal.workspace_id == workspace_id,
+        )
+    )
+    if not deal:
+        return None
+
+    for key in ("title", "customer_name", "terms", "status"):
+        if key in updates and updates[key] is not None:
+            setattr(deal, key, str(updates[key]).strip())
+    for num_key in ("asking_price", "target_price", "floor_price"):
+        if num_key in updates and updates[num_key] is not None:
+            setattr(deal, num_key, int(updates[num_key]))
+    if "agent_id" in updates:
+        deal.agent_id = updates["agent_id"] or None
+
+    deal.updated_at = utcnow()
+    db.commit()
+    db.refresh(deal)
+    return deal_to_dict(deal)
+
+
+def start_deal_negotiation(
+    db: Session,
+    *,
+    workspace_id: str,
+    deal_id: str,
+    use_template: bool = False,
+    template_name: str = "hello_world",
+    language_code: str = "en_US",
+    custom_opening: Optional[str] = None,
+) -> dict[str, Any]:
+    """Initiate an outbound WhatsApp negotiation message from the user's connected number."""
+    deal = db.scalar(
+        select(WhatsAppDeal).where(
+            WhatsAppDeal.id == deal_id,
+            WhatsAppDeal.workspace_id == workspace_id,
+        )
+    )
+    if not deal:
+        raise ValueError("Deal not found.")
+
+    conn = db.query(WhatsAppConnection).filter_by(workspace_id=workspace_id).first()
+    if not conn or conn.status != "connected":
+        raise RuntimeError(
+            "Connect your WhatsApp Business number first before starting negotiations."
+        )
+
+    customer = inbox.get_or_create_customer(
+        db,
+        workspace_id=workspace_id,
+        phone=deal.customer_phone,
+        name=deal.customer_name or "",
+    )
+    assigned_agent_id = deal.agent_id or conn.agent_id
+    conv = inbox.get_or_create_conversation(
+        db,
+        workspace_id=workspace_id,
+        connection_id=conn.id,
+        customer_id=customer.id,
+        agent_id=assigned_agent_id,
+    )
+    # Ensure AI handler is active on this deal conversation
+    conv.handler_type = "ai"
+    conv.status = "active"
+    if assigned_agent_id:
+        conv.agent_id = assigned_agent_id
+
+    deal.connection_id = conn.id
+    deal.customer_id = customer.id
+    deal.conversation_id = conv.id
+    deal.agent_id = assigned_agent_id
+    deal.status = "negotiating"
+    deal.updated_at = utcnow()
+    db.commit()
+
+    agent_name = "PONDO AI Sales Agent"
+    agent_instructions = ""
+    if assigned_agent_id:
+        ag = db.get(Agent, assigned_agent_id)
+        if ag:
+            agent_name = ag.name
+            agent_instructions = ag.instructions
+
+    asking_str = _format_money(deal.asking_price, deal.currency)
+    if custom_opening and custom_opening.strip():
+        opening_text = custom_opening.strip()
+    elif gemini_provider.is_configured():
+        try:
+            opening_text = gemini_provider.generate_response(
+                (
+                    f"Write a friendly, concise first WhatsApp outreach message to {deal.customer_name or 'the client'} "
+                    f"about '{deal.title}' with asking price {asking_str}. "
+                    f"Terms: {deal.terms or 'flexible closing'}. "
+                    "Invite them to share their offer or ask questions. NEVER reveal any internal floor price."
+                ),
+                {"instructions": agent_instructions},
+            )
+        except Exception:
+            opening_text = (
+                f"Hi {deal.customer_name or 'there'}! Reaching out regarding *{deal.title}* "
+                f"(listed at {asking_str}). {('Terms: ' + deal.terms + '. ') if deal.terms else ''}"
+                "Let me know if you'd like to discuss or share an offer!"
+            )
+    else:
+        opening_text = (
+            f"Hi {deal.customer_name or 'there'}! Reaching out regarding *{deal.title}* "
+            f"(listed at {asking_str}). {('Terms: ' + deal.terms + '. ') if deal.terms else ''}"
+            "Let me know if you'd like to discuss or share an offer!"
+        )
+
+    if use_template:
+        resp, msg_type = bridge.dispatch_whatsapp_template_or_text(
+            conn,
+            to_phone=deal.customer_phone,
+            template_name=template_name,
+            language_code=language_code,
+            fallback_text=opening_text,
+        )
+        if msg_type == "template":
+            opening_text = f"[Template: {template_name} ({language_code})] — {deal.title}"
+    else:
+        resp = bridge.dispatch_whatsapp_text(
+            conn,
+            to_phone=deal.customer_phone,
+            message=opening_text,
+        )
+        msg_type = "text"
+
+    msg_id = (
+        resp.get("messages", [{}])[0].get("id") or f"wamid.deal_{uuid.uuid4().hex[:10]}"
+    )
+
+    out_msg = WhatsAppMessage(
+        id=msg_id,
+        workspace_id=workspace_id,
+        connection_id=conn.id,
+        conversation_id=conv.id,
+        direction="outbound",
+        from_phone=conn.display_phone_number or conn.phone_number_id,
+        to_phone=deal.customer_phone,
+        message_type=msg_type,
+        body=opening_text,
+        status="sent",
+        extra_data={
+            **resp,
+            "sender_type": "ai",
+            "agent_id": assigned_agent_id,
+            "agent_name": agent_name,
+            "deal_id": deal.id,
+        },
+        created_at=utcnow(),
+    )
+    db.add(out_msg)
+    deal.last_note = "Outreach sent from connected WhatsApp number."
+    db.commit()
+    db.refresh(out_msg)
+    inbox.update_conversation_on_message(db, conv, out_msg)
+
+    inbox.log_agent_execution(
+        db,
+        workspace_id=workspace_id,
+        conversation_id=conv.id,
+        agent_id=assigned_agent_id,
+        trigger_message_id=msg_id,
+        tool_name="deal_outreach",
+        intent="DEAL_OUTREACH",
+        input_data={"deal_id": deal.id, "to_phone": deal.customer_phone},
+        output_data={"message_id": msg_id, "use_template": use_template},
+        success=True,
+        duration_ms=0,
+        response_text=opening_text,
+    )
+
+    return {
+        "deal": deal_to_dict(deal, agent_name),
+        "conversation_id": conv.id,
+        "message_id": msg_id,
+        "opening_message": opening_text,
+    }

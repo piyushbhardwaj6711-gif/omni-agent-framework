@@ -1,0 +1,714 @@
+"""WhatsApp Agent Commander — executes owner orders from Web Chat on connected WhatsApp.
+
+Allows a workspace owner to tell their AI agent directly inside Web Chat:
+- "Negotiate with +919822001122 for Skyline 3BHK — asking 1.2 Cr, target 1.12 Cr, floor 1.05 Cr"
+- "Check my WhatsApp messages / how is the deal with Rohan going?"
+- "Message Rohan on WhatsApp that 1 covered parking is included"
+
+Routes every outbound send through the workspace's active WhatsApp transport
+(Personal WhatsApp Linked Device Bridge OR Official Meta Cloud API) and persists
+all customers, threads, messages, and deals cleanly in SQLite/Postgres.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from agents.base import AgentResponse
+from ai.gemini_provider import gemini_provider
+from db.base import open_session, utcnow
+from db.models import (
+    Agent,
+    WhatsAppConnection,
+    WhatsAppConversation,
+    WhatsAppCustomer,
+    WhatsAppDeal,
+    WhatsAppMessage,
+)
+
+if False:  # Type-checking only; runtime import stays lazy to avoid circular cycle with execution_engine
+    pass
+
+logger = logging.getLogger(__name__)
+
+_PHONE_RE = re.compile(r"(?:\+?\d[\d\-\s]{8,15}\d)")
+_COMMAND_KEYWORDS_RE = re.compile(
+    r"\b(whatsapp|negotiate|negotiation|deal|deals|inbox|client|reach out|talk to|"
+    r"message\s+\+?\d|send\s+(?:a\s+)?(?:whatsapp|message)|check\s+(?:my\s+)?(?:whatsapp|chats|messages)|"
+    r"status\s+of|counter\s*offer|floor\s*price|schedule|follow\s*up|coordinate|ask\s+them|remind)\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_whatsapp_command(message_text: str, *, has_pending: bool = False) -> bool:
+    if has_pending:
+        return True
+    if not message_text:
+        return False
+    if _PHONE_RE.search(message_text):
+        return True
+    return bool(_COMMAND_KEYWORDS_RE.search(message_text))
+
+
+def _normalize_phone(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    digits = "".join(c for c in str(raw) if c.isdigit())
+    if not digits:
+        return None
+    if len(digits) == 10 and digits[0] in "6789":
+        return f"+91{digits}"
+    if len(digits) >= 8:
+        return f"+{digits}"
+    return None
+
+
+def _clean_digits(raw: Optional[str]) -> str:
+    return "".join(c for c in str(raw or "") if c.isdigit())
+
+
+def _parse_money_expr(text: str) -> Optional[int]:
+    from connectors.whatsapp import deals
+
+    return deals.extract_offer_amount(text, asking_price=10_000_000)
+
+
+def _extract_labeled_price(text: str, labels: tuple[str, ...]) -> Optional[int]:
+    from connectors.whatsapp import deals
+
+    label_pat = "|".join(re.escape(l) for l in labels)
+    m = re.search(
+        rf"(?:{label_pat})\s*(?:is|at|of|:|=|price)?\s*₹?\s*(\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|l|k|thousand)?",
+        text,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    snippet = f"{m.group(1)} {m.group(2) or ''}".strip()
+    return deals.extract_offer_amount(snippet, asking_price=10_000_000)
+
+
+def _format_money(amount: Optional[int], currency: str = "INR") -> str:
+    if amount is None:
+        return "—"
+    if (currency or "INR").upper() == "INR":
+        if amount >= 10_000_000:
+            return f"₹{amount / 10_000_000:.2f} Cr"
+        if amount >= 100_000:
+            return f"₹{amount / 100_000:.2f} L"
+        return f"₹{amount:,}"
+    return f"{currency} {amount:,}"
+
+
+def _fallback_parse_command(
+    text: str, pending: Optional[dict[str, Any]] = None
+) -> dict[str, Any]:
+    lower = text.lower()
+    phone_match = _PHONE_RE.search(text)
+    phone = _normalize_phone(phone_match.group(0)) if phone_match else None
+
+    asking = _extract_labeled_price(text, ("asking", "ask", "list", "price", "quoted", "rate"))
+    target = _extract_labeled_price(text, ("target", "goal", "aim"))
+    floor = _extract_labeled_price(text, ("floor", "minimum", "min", "lowest", "bottom"))
+
+    if pending:
+        merged = dict(pending)
+        if phone:
+            merged["customer_phone"] = phone
+        if asking:
+            merged["asking_price"] = asking
+        if target:
+            merged["target_price"] = target
+        if floor:
+            merged["floor_price"] = floor
+        if not merged.get("action") or merged.get("action") == "NONE":
+            merged["action"] = "NEGOTIATE_DEAL"
+        return merged
+
+    if re.search(r"\b(check|show|status|what happened|replies|messages|inbox|summary|how is)\b", lower) and not re.search(r"\b(negotiate|send|tell|message|ask|schedule|remind)\b", lower):
+        action = "CHECK_WHATSAPP"
+    elif re.search(r"\b(update|change|lower|raise|close)\b", lower) and re.search(r"\b(deal|target|floor|asking)\b", lower):
+        action = "UPDATE_DEAL"
+    elif re.search(r"\b(negotiate|deal|close deal|bargain)\b", lower):
+        action = "NEGOTIATE_DEAL"
+    elif re.search(r"\b(task|ask\b|schedule|follow\s*up|remind|coordinate)\b", lower) and (phone or re.search(r"\b(client|whatsapp|with|them|him|her)\b", lower)):
+        action = "CUSTOM_TASK"
+    elif phone or re.search(r"\b(send|tell|reply|message|text|ping)\b", lower):
+        action = "SEND_WHATSAPP_MESSAGE"
+    else:
+        action = "NONE"
+
+    # Extract explicit "saying ..." / ": ..." message body
+    msg_to_send = None
+    m_msg = re.search(r"(?:saying|say|that|message|:)\s+[\"']?(.+?)[\"']?$", text, re.IGNORECASE)
+    if action == "SEND_WHATSAPP_MESSAGE" and m_msg:
+        msg_to_send = m_msg.group(1).strip()
+
+    # Best-effort deal title extraction
+    deal_title = None
+    m_title = re.search(r"(?:for|about|on|property)\s+([A-Za-z0-9 #\-\/]{3,60}?)(?:\s*(?:,|—|-|\basking\b|\btarget\b|\bfloor\b|\bprice\b|\bat\b|\bon whatsapp\b|$))", text, re.IGNORECASE)
+    if m_title:
+        candidate = m_title.group(1).strip()
+        if not candidate.lower().startswith(("whatsapp", "the ", "a ")):
+            deal_title = candidate
+
+    return {
+        "action": action,
+        "customer_phone": phone,
+        "customer_name": None,
+        "deal_title": deal_title,
+        "task_goal": text.strip() if action == "CUSTOM_TASK" else None,
+        "asking_price": asking,
+        "target_price": target,
+        "floor_price": floor,
+        "terms": None,
+        "message_to_send": msg_to_send,
+        "use_template": False,
+        "clarification_question": None,
+    }
+
+
+def _find_negotiation_agent(db: Session, workspace_id: str, conn: Optional[WhatsAppConnection]) -> Optional[Agent]:
+    agents = (
+        db.query(Agent)
+        .filter_by(workspace_id=workspace_id, status="active")
+        .order_by(Agent.updated_at.desc())
+        .all()
+    )
+    for ag in agents:
+        if "negotiation" in (ag.capabilities or []):
+            return ag
+    if conn and conn.agent_id:
+        ag = db.get(Agent, conn.agent_id)
+        if ag and ag.status == "active":
+            return ag
+    return None
+
+
+def _resolve_customer_by_name_or_phone(
+    db: Session,
+    workspace_id: str,
+    *,
+    phone: Optional[str],
+    name: Optional[str],
+) -> tuple[Optional[str], Optional[str]]:
+    norm = _normalize_phone(phone)
+    if norm:
+        cust = (
+            db.query(WhatsAppCustomer)
+            .filter_by(workspace_id=workspace_id, phone=_clean_digits(norm))
+            .first()
+        )
+        return norm, (name or (cust.name if cust and cust.name else None))
+
+    if name and name.strip():
+        needle = name.strip().lower()
+        custs = db.query(WhatsAppCustomer).filter_by(workspace_id=workspace_id).all()
+        for c in custs:
+            if c.name and needle in c.name.lower():
+                return f"+{c.phone.lstrip('+')}", c.name
+    return None, name
+
+
+def execute_whatsapp_command(
+    *,
+    workspace_id: str,
+    message_text: str,
+    history: list[dict[str, Any]],
+    ctx_data: dict[str, Any],
+) -> Optional[AgentResponse]:
+    """Run an owner-directed WhatsApp check, custom follow-up task, direct message, or autonomous deal negotiation."""
+    pending = ctx_data.get("pending_wa_order")
+    if pending and re.match(r"^\s*(cancel|stop|never\s*mind|leave\s*it|chhod\s*do|band\s*karo|ruko)\b", message_text or "", re.IGNORECASE):
+        ctx_data.pop("pending_wa_order", None)
+        return AgentResponse(
+            message="Bilkul, koi problem nahi — maine yeh task draft cancel kar diya hai. Jab bhi koi naya task ya deal start karni ho, bas bata dijiyega!",
+            actions_taken=["cancelled_pending_wa_order"],
+            metadata={"whatsapp_action": "CANCELLED"},
+        )
+
+    if not looks_like_whatsapp_command(message_text, has_pending=bool(pending)):
+        return None
+
+    from connectors.whatsapp import bridge, deals, inbox, service as whatsapp_service
+
+    db = open_session()
+    if db is None:
+        return None
+
+    try:
+        conn = whatsapp_service.get_connection(db, workspace_id)
+        is_connected = bool(conn and conn.status == "connected")
+        wa_summary = {
+            "connected": is_connected,
+            "transport": "wa_web_bridge" if bridge.is_bridge_connection(conn) else "meta_cloud",
+            "connected_number": conn.display_phone_number if conn else None,
+        }
+        all_deals = deals.list_deals(db, workspace_id)
+        convs_data = inbox.list_conversations(db, workspace_id, limit=10).get("conversations", [])
+
+        plan: dict[str, Any] = {}
+        if gemini_provider.is_configured():
+            try:
+                plan = gemini_provider.plan_owner_command(
+                    owner_message=message_text,
+                    history=history,
+                    wa_status=wa_summary,
+                    deals_summary=all_deals[:10],
+                    conversations_summary=convs_data[:10],
+                    pending_order=pending,
+                )
+            except Exception as exc:
+                logger.warning("Gemini plan_owner_command failed, falling back to rules: %s", exc)
+
+        if not plan or not plan.get("action"):
+            plan = _fallback_parse_command(message_text, pending=pending)
+
+        # Merge pending draft if user provided follow-up details
+        if pending and plan.get("action") in ("NEGOTIATE_DEAL", "CUSTOM_TASK", "SEND_WHATSAPP_MESSAGE", "NONE"):
+            merged = dict(pending)
+            for k in (
+                "customer_phone",
+                "customer_name",
+                "deal_title",
+                "task_goal",
+                "asking_price",
+                "target_price",
+                "floor_price",
+                "terms",
+                "message_to_send",
+            ):
+                if plan.get(k) is not None:
+                    merged[k] = plan[k]
+            if plan.get("action") and plan["action"] != "NONE":
+                merged["action"] = plan["action"]
+            plan = merged
+
+        action = str(plan.get("action") or "NONE").upper()
+        if action == "NONE":
+            return None
+
+        # -----------------------------------------------------------------
+        # ACTION 1: CHECK_WHATSAPP (inspect connected number, chats, deals)
+        # -----------------------------------------------------------------
+        if action == "CHECK_WHATSAPP":
+            lines: list[str] = []
+            if is_connected and conn:
+                transport_label = (
+                    "Personal WhatsApp (Linked Device)"
+                    if bridge.is_bridge_connection(conn)
+                    else "Official Meta Cloud API"
+                )
+                lines.append(
+                    f"**Connected WhatsApp:** `{conn.display_phone_number or conn.phone_number_id}` ({transport_label})"
+                )
+            else:
+                lines.append(
+                    "**WhatsApp Status:** Not connected yet. Link your number in **Connectors -> WhatsApp** first."
+                )
+
+            if all_deals:
+                lines.append(f"\n**Active Deals ({len(all_deals)}):**")
+                for d in all_deals[:6]:
+                    offer_str = _format_money(d.get("current_offer"), d.get("currency", "INR"))
+                    counter_str = _format_money(d.get("counter_offer"), d.get("currency", "INR"))
+                    lines.append(
+                        f"- **{d['title']}** ({d.get('customer_name') or d['customer_phone']}): "
+                        f"status `{d['status']}` · buyer offer {offer_str} · AI counter {counter_str}"
+                    )
+            else:
+                lines.append("\n**Deals:** No active WhatsApp deals yet.")
+
+            if convs_data:
+                lines.append(f"\n**Recent WhatsApp Threads ({len(convs_data)}):**")
+                for c in convs_data[:5]:
+                    cname = c.get("customer_name") or c.get("customer_phone")
+                    lines.append(
+                        f"- **{cname}** (`{c.get('handler_type')}`): {c.get('last_message_preview') or 'No messages yet'}"
+                    )
+
+            ctx_data.pop("pending_wa_order", None)
+            return AgentResponse(
+                message="\n".join(lines),
+                actions_taken=["checked_whatsapp_status_and_deals"],
+                suggestions=[
+                    "Negotiate with +919822001122 for Skyline 3BHK — asking 1.2 Cr, target 1.12 Cr, floor 1.05 Cr",
+                ],
+                metadata={"whatsapp_action": "CHECK_WHATSAPP", "connected": is_connected},
+            )
+
+        # Resolve target client phone / name for outbound actions
+        target_phone, target_name = _resolve_customer_by_name_or_phone(
+            db,
+            workspace_id,
+            phone=plan.get("customer_phone"),
+            name=plan.get("customer_name"),
+        )
+
+        # Require WhatsApp connection before sending or starting negotiations
+        if not is_connected or conn is None:
+            ctx_data["pending_wa_order"] = {
+                **plan,
+                "customer_phone": target_phone or plan.get("customer_phone"),
+                "customer_name": target_name or plan.get("customer_name"),
+            }
+            return AgentResponse(
+                message=(
+                    "Your WhatsApp number isn't connected in this workspace yet, so I cannot send messages out from your number right now.\n\n"
+                    "Go to **Connectors -> WhatsApp**, link your number (via **QR / 8-Digit Code** or **Meta API**), "
+                    "and then just tell me **\"go ahead\"** — I've saved this client task for you!"
+                ),
+                actions_taken=["whatsapp_not_connected"],
+                suggestions=["Check my WhatsApp status"],
+                metadata={"whatsapp_action": action, "connected": False},
+            )
+
+        # -----------------------------------------------------------------
+        # ACTION 2: UPDATE_DEAL (adjust target/floor/close on active deal)
+        # -----------------------------------------------------------------
+        if action == "UPDATE_DEAL":
+            matched_deal = None
+            for d in all_deals:
+                if target_phone and _clean_digits(target_phone) == _clean_digits(d.get("customer_phone")):
+                    matched_deal = d
+                    break
+                if target_name and target_name.lower() in (d.get("customer_name") or "").lower():
+                    matched_deal = d
+                    break
+            if not matched_deal and len(all_deals) == 1:
+                matched_deal = all_deals[0]
+
+            if not matched_deal:
+                return AgentResponse(
+                    message="Which client's deal would you like me to update? Share their name or phone number.",
+                    actions_taken=["deal_update_needs_target"],
+                    metadata={"whatsapp_action": "UPDATE_DEAL"},
+                )
+
+            patch: dict[str, Any] = {}
+            for field in ("asking_price", "target_price", "floor_price", "terms"):
+                if plan.get(field) is not None:
+                    patch[field] = plan[field]
+            if re.search(r"\b(close|won|paused?|stop)\b", message_text, re.IGNORECASE):
+                patch["status"] = "closed_won" if "won" in message_text.lower() else "paused"
+
+            updated = deals.update_deal(db, workspace_id, matched_deal["id"], patch) or matched_deal
+            ctx_data.pop("pending_wa_order", None)
+            return AgentResponse(
+                message=(
+                    f"Updated deal **{updated['title']}** ({updated.get('customer_name') or updated['customer_phone']}):\n"
+                    f"- Asking: {_format_money(updated['asking_price'], updated['currency'])}\n"
+                    f"- Target: {_format_money(updated['target_price'], updated['currency'])}\n"
+                    f"- Secret Floor: {_format_money(updated['floor_price'], updated['currency'])}\n"
+                    f"- Status: `{updated['status']}`"
+                ),
+                actions_taken=["updated_whatsapp_deal"],
+                metadata={"whatsapp_action": "UPDATE_DEAL", "deal_id": updated["id"]},
+            )
+
+        # -----------------------------------------------------------------
+        # ACTION 3: NEGOTIATE_DEAL (Create deal & message client from connected WhatsApp)
+        # -----------------------------------------------------------------
+        if action == "NEGOTIATE_DEAL":
+            if not target_phone:
+                ctx_data["pending_wa_order"] = plan
+                return AgentResponse(
+                    message=(
+                        "Sure — I can negotiate this deal directly from your connected WhatsApp number "
+                        f"`{conn.display_phone_number or conn.phone_number_id}`.\n\n"
+                        "Please share the **client's WhatsApp number** (with country code, e.g. `+919822001122`)."
+                    ),
+                    actions_taken=["requested_client_phone"],
+                    metadata={"whatsapp_action": "NEGOTIATE_DEAL", "pending": True},
+                )
+
+            asking = plan.get("asking_price")
+            floor = plan.get("floor_price")
+            target = plan.get("target_price")
+
+            if asking is None and floor is None and target is None:
+                ctx_data["pending_wa_order"] = {**plan, "customer_phone": target_phone, "customer_name": target_name}
+                return AgentResponse(
+                    message=(
+                        f"Got the client number `{target_phone}`. Before I message them on WhatsApp, "
+                        "what are your **asking price** and confidential **minimum/floor price**? "
+                        "*(For example: asking 1.20 Cr, target 1.12 Cr, floor 1.05 Cr)*"
+                    ),
+                    actions_taken=["requested_deal_prices"],
+                    metadata={"whatsapp_action": "NEGOTIATE_DEAL", "pending": True},
+                )
+
+            if asking is None and target is not None:
+                asking = int(round(target * 1.08))
+            if asking is None and floor is not None:
+                asking = int(round(floor * 1.15))
+            if floor is None and asking is not None:
+                floor = target if target is not None else int(round(asking * 0.90))
+            if target is None and asking is not None and floor is not None:
+                target = int(round((asking + floor) / 2))
+
+            # Ensure floor <= target <= asking sanity
+            floor = min(int(floor), int(asking))
+            target = max(int(floor), min(int(target), int(asking)))
+            deal_title = (plan.get("deal_title") or "Property Deal Inquiry").strip()
+
+            neg_agent = _find_negotiation_agent(db, workspace_id, conn)
+            # Only bind an agent that explicitly permits negotiation (else use default Closer path)
+            chosen_agent_id = (
+                neg_agent.id
+                if neg_agent and "negotiation" in (neg_agent.capabilities or [])
+                else None
+            )
+
+            created = deals.create_deal(
+                db,
+                workspace_id,
+                {
+                    "title": deal_title,
+                    "customer_name": target_name or "",
+                    "customer_phone": _clean_digits(target_phone),
+                    "currency": "INR",
+                    "asking_price": int(asking),
+                    "target_price": int(target),
+                    "floor_price": int(floor),
+                    "terms": plan.get("terms") or "",
+                    "agent_id": chosen_agent_id,
+                },
+            )
+
+            use_tpl = bool(plan.get("use_template")) and not bridge.is_bridge_connection(conn)
+            launch = deals.start_deal_negotiation(
+                db,
+                workspace_id=workspace_id,
+                deal_id=created["id"],
+                use_template=use_tpl,
+                custom_opening=plan.get("message_to_send"),
+            )
+            ctx_data.pop("pending_wa_order", None)
+
+            agent_label = neg_agent.name if chosen_agent_id and neg_agent else "PONDO Deal Closer AI"
+            return AgentResponse(
+                message=(
+                    f"Done! I've started an active WhatsApp negotiation using your connected number **`{conn.display_phone_number or conn.phone_number_id}`**.\n\n"
+                    f"- **Client:** {target_name + ' · ' if target_name else ''}`{target_phone}`\n"
+                    f"- **Deal:** {created['title']} (`{created['id']}`)\n"
+                    f"- **Asking:** {_format_money(asking)} · **Target:** {_format_money(target)} · **Confidential Floor:** {_format_money(floor)}\n"
+                    f"- **Assigned AI:** {agent_label}\n"
+                    f"- **Opening WhatsApp Message Sent:**\n  > {launch.get('opening_message') or 'Outreach sent successfully'}\n\n"
+                    "Whenever the client replies on WhatsApp, I will automatically negotiate within your target and floor limits without ever revealing your minimum price."
+                ),
+                actions_taken=["created_whatsapp_deal", "sent_whatsapp_outreach"],
+                suggestions=[
+                    f"Check how {target_name or target_phone}'s deal is going",
+                    "Check my WhatsApp messages",
+                ],
+                metadata={
+                    "whatsapp_action": "NEGOTIATE_DEAL",
+                    "deal_id": created["id"],
+                    "conversation_id": launch["conversation_id"],
+                    "message_id": launch["message_id"],
+                    "from_number": conn.display_phone_number,
+                    "to_phone": target_phone,
+                },
+            )
+
+        # -----------------------------------------------------------------
+        # ACTION 3B: CUSTOM_TASK (Start any conversational task on client's single WhatsApp thread)
+        # -----------------------------------------------------------------
+        if action == "CUSTOM_TASK":
+            task_goal = (plan.get("task_goal") or plan.get("message_to_send") or "").strip()
+            if not target_phone:
+                ctx_data["pending_wa_order"] = {**plan, "action": "CUSTOM_TASK", "task_goal": task_goal}
+                return AgentResponse(
+                    message=(
+                        plan.get("clarification_question")
+                        or f"Sure! I can handle that using your connected WhatsApp number `{conn.display_phone_number or conn.phone_number_id}`. "
+                        "Just share the client's WhatsApp number (or name if we've chatted before) so I can reach out."
+                    ),
+                    actions_taken=["requested_client_phone"],
+                    metadata={"whatsapp_action": "CUSTOM_TASK", "pending": True},
+                )
+
+            if not task_goal:
+                ctx_data["pending_wa_order"] = {
+                    **plan,
+                    "action": "CUSTOM_TASK",
+                    "customer_phone": target_phone,
+                    "customer_name": target_name,
+                }
+                return AgentResponse(
+                    message=(
+                        plan.get("clarification_question")
+                        or f"Got `{target_phone}`. What exact goal or question should I work on with them on WhatsApp?"
+                    ),
+                    actions_taken=["requested_task_goal"],
+                    metadata={"whatsapp_action": "CUSTOM_TASK", "pending": True},
+                )
+
+            digits = _clean_digits(target_phone)
+            customer = inbox.get_or_create_customer(
+                db, workspace_id=workspace_id, phone=digits, name=target_name or ""
+            )
+            conv = inbox.get_or_create_conversation(
+                db,
+                workspace_id=workspace_id,
+                connection_id=conn.id,
+                customer_id=customer.id,
+                agent_id=conn.agent_id,
+            )
+            conv.subject = f"TASK: {task_goal[:220]}"
+            conv.handler_type = "ai"
+            conv.status = "active"
+            customer.notes = (
+                f"{customer.notes.strip()}\n[Active Task]: {task_goal}".strip()
+                if customer.notes
+                else f"[Active Task]: {task_goal}"
+            )
+            db.commit()
+
+            opening_text = (plan.get("message_to_send") or "").strip()
+            if not opening_text:
+                if gemini_provider.is_configured():
+                    try:
+                        opening_text = gemini_provider.generate_response(
+                            (
+                                f"Write a friendly, concise, natural WhatsApp opening message to {target_name or 'the client'} "
+                                f"to start this task: {task_goal}\n"
+                                "Match the language style of the task (English if English, Hinglish if Hinglish, Hindi if Hindi). "
+                                "Sound warm and respectful, never pushy or robotic, and ask a clear opening question to make progress."
+                            ),
+                            {"instructions": "Keep it polite, natural, and conversational (2 short sentences)."},
+                        )
+                    except Exception:
+                        opening_text = ""
+                if not opening_text:
+                    opening_text = (
+                        f"Hi {target_name or 'there'}! Reaching out to coordinate quickly on: {task_goal}. "
+                        "Let me know what works best for you!"
+                    )
+
+            resp = bridge.dispatch_whatsapp_text(conn, to_phone=digits, message=opening_text)
+            msg_id = (
+                resp.get("messages", [{}])[0].get("id") or f"wamid.task_{uuid.uuid4().hex[:10]}"
+            )
+            out_msg = WhatsAppMessage(
+                id=msg_id,
+                workspace_id=workspace_id,
+                connection_id=conn.id,
+                conversation_id=conv.id,
+                direction="outbound",
+                from_phone=conn.display_phone_number or conn.phone_number_id,
+                to_phone=digits,
+                message_type="text",
+                body=opening_text,
+                status="sent",
+                extra_data={**resp, "sender_type": "ai", "triggered_from": "web_chat_task"},
+                created_at=utcnow(),
+            )
+            db.add(out_msg)
+            db.commit()
+            db.refresh(out_msg)
+            inbox.update_conversation_on_message(db, conv, out_msg)
+            ctx_data.pop("pending_wa_order", None)
+
+            return AgentResponse(
+                message=(
+                    f"On it! I've messaged **`{target_phone}`** from your connected number **`{conn.display_phone_number or conn.phone_number_id}`** inside their single WhatsApp conversation (`{conv.id}`):\n\n"
+                    f"> {opening_text}\n\n"
+                    "I will stay on top of their replies in their natural language, keep asking politely until the task is done, and pause respectfully if they decline."
+                ),
+                actions_taken=["started_whatsapp_custom_task"],
+                suggestions=[f"Check how {target_name or target_phone}'s chat is going"],
+                metadata={
+                    "whatsapp_action": "CUSTOM_TASK",
+                    "conversation_id": conv.id,
+                    "message_id": msg_id,
+                },
+            )
+
+        # -----------------------------------------------------------------
+        # ACTION 4: SEND_WHATSAPP_MESSAGE (Send direct WhatsApp text via connected number)
+        # -----------------------------------------------------------------
+        if action == "SEND_WHATSAPP_MESSAGE":
+            if not target_phone:
+                ctx_data["pending_wa_order"] = plan
+                return AgentResponse(
+                    message="Which client number (or existing WhatsApp contact name) should I send this message to?",
+                    actions_taken=["requested_client_phone"],
+                    metadata={"whatsapp_action": "SEND_WHATSAPP_MESSAGE", "pending": True},
+                )
+
+            body = (plan.get("message_to_send") or "").strip()
+            if not body:
+                ctx_data["pending_wa_order"] = {**plan, "customer_phone": target_phone, "customer_name": target_name}
+                return AgentResponse(
+                    message=f"What exact message should I send to `{target_phone}` on WhatsApp?",
+                    actions_taken=["requested_message_body"],
+                    metadata={"whatsapp_action": "SEND_WHATSAPP_MESSAGE", "pending": True},
+                )
+
+            digits = _clean_digits(target_phone)
+            customer = inbox.get_or_create_customer(
+                db, workspace_id=workspace_id, phone=digits, name=target_name or ""
+            )
+            conv = inbox.get_or_create_conversation(
+                db,
+                workspace_id=workspace_id,
+                connection_id=conn.id,
+                customer_id=customer.id,
+                agent_id=conn.agent_id,
+            )
+            resp = bridge.dispatch_whatsapp_text(conn, to_phone=digits, message=body)
+            msg_id = (
+                resp.get("messages", [{}])[0].get("id") or f"wamid.chat_{uuid.uuid4().hex[:10]}"
+            )
+            out_msg = WhatsAppMessage(
+                id=msg_id,
+                workspace_id=workspace_id,
+                connection_id=conn.id,
+                conversation_id=conv.id,
+                direction="outbound",
+                from_phone=conn.display_phone_number or conn.phone_number_id,
+                to_phone=digits,
+                message_type="text",
+                body=body,
+                status="sent",
+                extra_data={**resp, "sender_type": "ai", "triggered_from": "web_chat"},
+                created_at=utcnow(),
+            )
+            db.add(out_msg)
+            db.commit()
+            db.refresh(out_msg)
+            inbox.update_conversation_on_message(db, conv, out_msg)
+            ctx_data.pop("pending_wa_order", None)
+
+            return AgentResponse(
+                message=(
+                    f"Sent on WhatsApp from **`{conn.display_phone_number or conn.phone_number_id}`** to **`{target_phone}`**!\n\n"
+                    f"> {body}\n\n"
+                    f"*(Synced inside WhatsApp Inbox · Message ID `{msg_id}`)*"
+                ),
+                actions_taken=["sent_whatsapp_message"],
+                suggestions=["Check my WhatsApp messages"],
+                metadata={
+                    "whatsapp_action": "SEND_WHATSAPP_MESSAGE",
+                    "conversation_id": conv.id,
+                    "message_id": msg_id,
+                },
+            )
+
+        return None
+    except Exception as exc:
+        logger.exception("WhatsApp commander execution failed: %s", exc)
+        return AgentResponse(
+            message=f"I tried running that WhatsApp action but hit an error: {exc}",
+            actions_taken=["whatsapp_command_error"],
+            metadata={"whatsapp_action": "ERROR", "error": str(exc)},
+        )
+    finally:
+        db.close()

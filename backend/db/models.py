@@ -469,3 +469,48 @@ class AgentExecution(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
+
+class WhatsAppDeal(Base):
+    """A commercial deal / lead assigned to an AI agent for WhatsApp negotiation."""
+
+    __tablename__ = "whatsapp_deals"
+    __table_args__ = (
+        Index("ix_wdeal_workspace_status", "workspace_id", "status"),
+        Index("ix_wdeal_conversation", "conversation_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("whatsapp_connections.id", ondelete="SET NULL"), nullable=True
+    )
+    customer_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("whatsapp_customers.id", ondelete="SET NULL"), nullable=True
+    )
+    conversation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+    )
+
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    customer_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    customer_phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(12), default="INR", nullable=False)
+    asking_price: Mapped[int] = mapped_column(Integer, nullable=False)
+    target_price: Mapped[int] = mapped_column(Integer, nullable=False)
+    floor_price: Mapped[int] = mapped_column(Integer, nullable=False)
+    current_offer: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    counter_offer: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False
+    )  # pending | negotiating | agreed | escalated | closed_won | closed_lost
+    terms: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    last_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+

@@ -72,6 +72,16 @@ CAPABILITIES: tuple[CatalogEntry, ...] = (
         kind="tool",
     ),
     CatalogEntry(
+        id="negotiation",
+        label="Deal negotiation",
+        description=(
+            "Negotiate prices and counter-offers within strict workspace floor "
+            "and target boundaries without exposing confidential minimums."
+        ),
+        available=True,
+        kind="tool",
+    ),
+    CatalogEntry(
         id="send_whatsapp",
         label="WhatsApp replies",
         description="Reply to customers on WhatsApp Business.",

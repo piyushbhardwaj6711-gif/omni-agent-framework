@@ -72,9 +72,49 @@ class WhatsAppStatusResponse(BaseModel):
     last_webhook_at: Optional[datetime] = None
     status_details: Optional[str] = None
     embedded_signup_available: bool = False
+    env_credentials_available: bool = False
+    bridge_available: bool = False
+    transport: str = "meta_cloud"  # meta_cloud | wa_web_bridge
     meta_app_id: Optional[str] = None
     embedded_signup_config_id: Optional[str] = None
     stats: Optional[dict[str, Any]] = None
+
+
+class WhatsAppBridgeStartRequest(BaseModel):
+    phone_number: str = Field("", max_length=32, description="Personal WhatsApp phone with country code, e.g. +9198xxxxxxxx")
+    mode: str = Field("pairing", description="pairing (8-digit code) or qr")
+    agent_id: Optional[str] = None
+    reset: bool = True
+
+
+class WhatsAppBridgeStatusResponse(BaseModel):
+    workspace_id: str
+    status: str  # disconnected | initializing | pairing_ready | qr_ready | connecting | connected | reconnecting | error
+    transport: str = "wa_web_bridge"
+    pairing_code: Optional[str] = None
+    qr_data_url: Optional[str] = None
+    display_phone_number: Optional[str] = None
+    name: Optional[str] = None
+    last_error: Optional[str] = None
+    connected: bool = False
+
+
+class WhatsAppBridgeInboundRequest(BaseModel):
+    workspaceId: str
+    messageId: str
+    fromPhone: str
+    remoteJid: Optional[str] = None
+    contactName: str = ""
+    text: str
+    timestamp: Optional[str] = None
+
+
+class WhatsAppBridgeStatusSyncRequest(BaseModel):
+    workspaceId: str
+    status: str
+    displayPhoneNumber: Optional[str] = None
+    jid: Optional[str] = None
+    name: Optional[str] = None
 
 
 class WhatsAppTestMessageRequest(BaseModel):
@@ -109,3 +149,41 @@ class CustomerUpdateRequest(BaseModel):
 
 class ConversationAgentAssignRequest(BaseModel):
     agent_id: Optional[str] = None
+
+
+class WhatsAppConnectEnvRequest(BaseModel):
+    agent_id: Optional[str] = None
+
+
+class WhatsAppDealCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    customer_name: str = Field("", max_length=200)
+    customer_phone: str = Field(..., min_length=8, max_length=32)
+    currency: str = Field("INR", max_length=12)
+    asking_price: int = Field(..., gt=0)
+    target_price: Optional[int] = Field(None, gt=0)
+    floor_price: int = Field(..., gt=0)
+    terms: str = Field("", max_length=2000)
+    agent_id: Optional[str] = None
+
+
+class WhatsAppDealBulkCreateRequest(BaseModel):
+    deals: list[WhatsAppDealCreateRequest] = Field(..., min_length=1, max_length=50)
+
+
+class WhatsAppDealUpdateRequest(BaseModel):
+    title: Optional[str] = Field(None, min_length=2, max_length=200)
+    customer_name: Optional[str] = Field(None, max_length=200)
+    asking_price: Optional[int] = Field(None, gt=0)
+    target_price: Optional[int] = Field(None, gt=0)
+    floor_price: Optional[int] = Field(None, gt=0)
+    terms: Optional[str] = Field(None, max_length=2000)
+    status: Optional[str] = Field(None, max_length=32)
+    agent_id: Optional[str] = None
+
+
+class WhatsAppDealStartRequest(BaseModel):
+    use_template: bool = False
+    template_name: str = Field("hello_world", max_length=128)
+    language_code: str = Field("en_US", max_length=16)
+    custom_opening: Optional[str] = Field(None, max_length=1500)

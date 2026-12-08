@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   Bot,
+  Briefcase,
   CheckCircle2,
   Clock,
   Save,
@@ -174,6 +175,65 @@ export default function CustomerContext({
           </div>
         )}
       </div>
+
+      {/* Active Deal Guardrails */}
+      {conversation.active_deal && (
+        <div className="p-4 border-b border-bronze-faint space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Briefcase className="w-4 h-4 text-brand-500 shrink-0" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-ivory truncate">
+                Active Deal
+              </h3>
+            </div>
+            <span className="rounded-full border border-brand-500/40 bg-brand-500/10 px-2 py-0.5 text-[10px] font-medium text-brand-400 capitalize">
+              {conversation.active_deal.status}
+            </span>
+          </div>
+          <p className="text-xs font-semibold text-ivory truncate">
+            {conversation.active_deal.title}
+          </p>
+          <div className="grid grid-cols-2 gap-1.5 text-[11px] text-ivory-muted">
+            <div>
+              Asking:{' '}
+              <span className="text-ivory font-medium">
+                {conversation.active_deal.asking_price != null
+                  ? `${conversation.active_deal.currency} ${conversation.active_deal.asking_price.toLocaleString()}`
+                  : '—'}
+              </span>
+            </div>
+            <div>
+              Target:{' '}
+              <span className="text-ivory font-medium">
+                {conversation.active_deal.target_price != null
+                  ? `${conversation.active_deal.currency} ${conversation.active_deal.target_price.toLocaleString()}`
+                  : '—'}
+              </span>
+            </div>
+            <div>
+              Floor (secret):{' '}
+              <span className="text-warning-400 font-medium">
+                {conversation.active_deal.floor_price != null
+                  ? `${conversation.active_deal.currency} ${conversation.active_deal.floor_price.toLocaleString()}`
+                  : '—'}
+              </span>
+            </div>
+            <div>
+              Buyer offer:{' '}
+              <span className="text-brand-400 font-medium">
+                {conversation.active_deal.current_offer != null
+                  ? `${conversation.active_deal.currency} ${conversation.active_deal.current_offer.toLocaleString()}`
+                  : '—'}
+              </span>
+            </div>
+          </div>
+          {conversation.active_deal.last_note && (
+            <p className="text-[11px] text-ivory-faint leading-relaxed">
+              {conversation.active_deal.last_note}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Assigned Agent */}
       <div className="p-4 border-b border-bronze-faint space-y-2.5">

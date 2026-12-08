@@ -279,6 +279,24 @@ class ApiClient {
     });
   }
 
+  async connectWhatsAppFromEnv(agentId?: string): Promise<any> {
+    return this.request('/connectors/whatsapp/connect-env', {
+      method: 'POST',
+      body: JSON.stringify(agentId ? { agent_id: agentId } : {}),
+    });
+  }
+
+  async startWhatsAppBridge(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/bridge/start', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getWhatsAppBridgeStatus(): Promise<any> {
+    return this.request('/connectors/whatsapp/bridge/status');
+  }
+
   async startWhatsAppEmbeddedSignup(payload: any): Promise<any> {
     return this.request('/connectors/whatsapp/embedded-signup/start', {
       method: 'POST',
@@ -443,6 +461,50 @@ class ApiClient {
     return this.request(`/connectors/whatsapp/customers/${encodeURIComponent(customerId)}`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // WhatsApp Deals & AI Negotiation
+  // -------------------------------------------------------------------------
+
+  async listWhatsAppDeals(statusFilter?: string): Promise<any> {
+    const qs = statusFilter && statusFilter !== 'all' ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    return this.request(`/connectors/whatsapp/deals${qs}`);
+  }
+
+  async createWhatsAppDeal(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/deals', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async bulkCreateWhatsAppDeals(deals: any[]): Promise<any> {
+    return this.request('/connectors/whatsapp/deals/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ deals }),
+    });
+  }
+
+  async updateWhatsAppDeal(dealId: string, updates: any): Promise<any> {
+    return this.request(`/connectors/whatsapp/deals/${encodeURIComponent(dealId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    });
+  }
+
+  async startWhatsAppDeal(dealId: string, payload?: any): Promise<any> {
+    return this.request(`/connectors/whatsapp/deals/${encodeURIComponent(dealId)}/start`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  }
+
+  async startAllWhatsAppDeals(payload?: any): Promise<any> {
+    return this.request('/connectors/whatsapp/deals/start-all', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
     });
   }
 }

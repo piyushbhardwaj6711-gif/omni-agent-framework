@@ -20,6 +20,7 @@ if str(BACKEND_DIR) not in sys.path:
 from auth.security import create_access_token
 from connectors.whatsapp.crypto import TokenCryptoError, decrypt_secret, encrypt_secret
 from connectors.whatsapp.webhook import parse_webhook_payload, verify_meta_signature
+from config.settings import settings
 from db.base import init_db, open_session
 from db.models import (
     Agent,
@@ -29,6 +30,7 @@ from db.models import (
     WhatsAppConnection,
     WhatsAppConversation,
     WhatsAppCustomer,
+    WhatsAppDeal,
     WhatsAppMessage,
     Workspace,
 )
@@ -187,6 +189,7 @@ def test_whatsapp_end_to_end_flow():
 
         # Clean old test records
         session.query(AgentExecution).filter_by(workspace_id=ws_id).delete()
+        session.query(WhatsAppDeal).filter_by(workspace_id=ws_id).delete()
         session.query(WhatsAppMessage).filter_by(workspace_id=ws_id).delete()
         session.query(WhatsAppConversation).filter_by(workspace_id=ws_id).delete()
         session.query(WhatsAppCustomer).filter_by(workspace_id=ws_id).delete()
@@ -481,6 +484,702 @@ def test_whatsapp_end_to_end_flow():
         print("\nALL COMPREHENSIVE WHATSAPP + AGENT EXECUTION + INBOX + SECURITY TESTS PASSED!")
 
 
+def test_deals_and_env_connect_flow():
+    print("  [DEALS 0] Setting up workspace, negotiation agent, and test env keys...")
+    init_db()
+    session = open_session()
+    ws_id = "ws-wa-test-01"
+    user_id = "user-wa-tester-01"
+    negotiator_id = "ag-wa-negotiator-01"
+    restricted_agent_id = "ag-wa-restricted-01"
+
+    try:
+        session.query(AgentExecution).filter_by(workspace_id=ws_id).delete()
+        session.query(WhatsAppDeal).filter_by(workspace_id=ws_id).delete()
+        session.query(WhatsAppMessage).filter_by(workspace_id=ws_id).delete()
+        session.query(WhatsAppConversation).filter_by(workspace_id=ws_id).delete()
+        session.query(WhatsAppCustomer).filter_by(workspace_id=ws_id).delete()
+        session.query(WhatsAppConnection).filter_by(workspace_id=ws_id).delete()
+
+        neg = session.get(Agent, negotiator_id)
+        if neg:
+            session.delete(neg)
+            session.flush()
+        session.add(
+            Agent(
+                id=negotiator_id,
+                workspace_id=ws_id,
+                name="Deal Closer AI",
+                description="Negotiates buyer deals within strict pricing guardrails.",
+                purpose="Handle WhatsApp buyer negotiations professionally.",
+                instructions="Keep floor confidential and aim for target price.",
+                capabilities=["general_chat", "negotiation"],
+                channel="whatsapp",
+                autonomy="execute",
+                status="active",
+                version=1,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    token1, _ = create_access_token(user_id=user_id, workspace_id=ws_id, role="owner")
+    headers = {"Authorization": f"Bearer {token1}"}
+
+    orig_env = (
+        settings.whatsapp_access_token,
+        settings.whatsapp_phone_number_id,
+        settings.whatsapp_waba_id,
+        settings.whatsapp_app_secret,
+    )
+    settings.whatsapp_access_token = "test_token_env_wa_123456"
+    settings.whatsapp_phone_number_id = "PHONE_ENV_998877"
+    settings.whatsapp_waba_id = "WABA_ENV_998877"
+    settings.whatsapp_app_secret = "meta_app_secret_123"
+
+    try:
+        with TestClient(app) as client:
+            print("  [DEALS 1] Testing 1-click /connect-env from .env credentials...")
+            st = client.get("/api/connectors/whatsapp/status", headers=headers)
+            assert st.status_code == 200
+            assert st.json()["env_credentials_available"] is True
+
+            ce = client.post(
+                "/api/connectors/whatsapp/connect-env",
+                json={"agent_id": negotiator_id},
+                headers=headers,
+            )
+            assert ce.status_code == 200, ce.text
+            assert ce.json()["connected"] is True
+            assert ce.json()["phone_number_id"] == "PHONE_ENV_998877"
+
+            print("  [DEALS 2] Creating single + bulk deals and launching outreach...")
+            created = client.post(
+                "/api/connectors/whatsapp/deals",
+                json={
+                    "title": "Skyline 3BHK Baner #402",
+                    "customer_name": "Vikram Mehta",
+                    "customer_phone": "919811223344",
+                    "currency": "INR",
+                    "asking_price": 12000000,
+                    "target_price": 11200000,
+                    "floor_price": 10500000,
+                    "agent_id": negotiator_id,
+                    "terms": "Includes 1 covered parking.",
+                },
+                headers=headers,
+            )
+            assert created.status_code in (200, 201), created.text
+            deal = created.json()["deal"]
+            deal_id = deal["id"]
+            assert deal["status"] == "pending"
+
+            bulk = client.post(
+                "/api/connectors/whatsapp/deals/bulk",
+                json={
+                    "deals": [
+                        {
+                            "title": "Restricted Guardrail Deal",
+                            "customer_name": "Neha Kapoor",
+                            "customer_phone": "919811223355",
+                            "currency": "INR",
+                            "asking_price": 9000000,
+                            "target_price": 8500000,
+                            "floor_price": 8000000,
+                            "agent_id": restricted_agent_id,
+                        }
+                    ]
+                },
+                headers=headers,
+            )
+            assert bulk.status_code in (200, 201), bulk.text
+            restricted_deal_id = bulk.json()["deals"][0]["id"]
+
+            started = client.post(
+                f"/api/connectors/whatsapp/deals/{deal_id}/start",
+                json={"use_template": False, "custom_opening": "Hi Vikram, sharing our Skyline 3BHK offer at 1.2 Cr."},
+                headers=headers,
+            )
+            assert started.status_code == 200, started.text
+            started_deal = started.json()["deal"]
+            conv_id = started_deal["conversation_id"]
+            assert started_deal["status"] == "negotiating"
+            assert conv_id is not None
+
+            conv_res = client.get(
+                f"/api/connectors/whatsapp/conversations/{conv_id}",
+                headers=headers,
+            )
+            assert conv_res.status_code == 200
+            assert conv_res.json()["active_deal"]["id"] == deal_id
+
+            print("  [DEALS 3] Testing below-floor counter offer & anti-leak check...")
+            low_raw = _make_webhook(
+                "PHONE_ENV_998877",
+                "919811223344",
+                "wamid.deal_low_001",
+                "Can we close this around 95 lakh?",
+            )
+            r_low = client.post(
+                "/api/connectors/whatsapp/webhook",
+                content=low_raw,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": _sign(low_raw, "meta_app_secret_123")},
+            )
+            assert r_low.status_code == 200
+
+            msgs_low = client.get(
+                f"/api/connectors/whatsapp/conversations/{conv_id}/messages",
+                headers=headers,
+            ).json()["messages"]
+            ai_replies_low = [m for m in msgs_low if m["sender_type"] == "ai"]
+            assert len(ai_replies_low) >= 2
+            last_low_text = ai_replies_low[-1]["body"]
+            assert "10500000" not in last_low_text
+            assert "1,05,00,000" not in last_low_text
+            assert "1.05" not in last_low_text
+
+            deals_after_low = client.get("/api/connectors/whatsapp/deals", headers=headers).json()["deals"]
+            d_low = next(d for d in deals_after_low if d["id"] == deal_id)
+            assert d_low["current_offer"] == 9500000
+            assert d_low["status"] == "negotiating"
+
+            print("  [DEALS 4] Testing mid-band counter offer & target acceptance...")
+            mid_raw = _make_webhook(
+                "PHONE_ENV_998877",
+                "919811223344",
+                "wamid.deal_mid_002",
+                "Okay my better offer is 1.09 Cr",
+            )
+            assert client.post(
+                "/api/connectors/whatsapp/webhook",
+                content=mid_raw,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": _sign(mid_raw, "meta_app_secret_123")},
+            ).status_code == 200
+
+            deals_after_mid = client.get("/api/connectors/whatsapp/deals", headers=headers).json()["deals"]
+            d_mid = next(d for d in deals_after_mid if d["id"] == deal_id)
+            assert d_mid["current_offer"] == 10900000
+            assert d_mid["counter_offer"] is not None
+            assert 10900000 <= d_mid["counter_offer"] <= 11200000
+            assert d_mid["status"] == "negotiating"
+
+            acc_raw = _make_webhook(
+                "PHONE_ENV_998877",
+                "919811223344",
+                "wamid.deal_acc_003",
+                "Alright 1.13 Cr works, let us finalize!",
+            )
+            assert client.post(
+                "/api/connectors/whatsapp/webhook",
+                content=acc_raw,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": _sign(acc_raw, "meta_app_secret_123")},
+            ).status_code == 200
+
+            deals_after_acc = client.get("/api/connectors/whatsapp/deals", headers=headers).json()["deals"]
+            d_acc = next(d for d in deals_after_acc if d["id"] == deal_id)
+            assert d_acc["current_offer"] == 11300000
+            assert d_acc["status"] == "agreed"
+
+            print("  [DEALS 5] Testing capability guard on agent without 'negotiation'...")
+            st_res = client.post(
+                f"/api/connectors/whatsapp/deals/{restricted_deal_id}/start",
+                json={"use_template": False, "custom_opening": "Hello Neha!"},
+                headers=headers,
+            )
+            assert st_res.status_code == 200
+            r_conv_id = st_res.json()["deal"]["conversation_id"]
+            r_raw = _make_webhook(
+                "PHONE_ENV_998877",
+                "919811223355",
+                "wamid.deal_rest_004",
+                "I offer 84 lakh",
+            )
+            assert client.post(
+                "/api/connectors/whatsapp/webhook",
+                content=r_raw,
+                headers={"Content-Type": "application/json", "X-Hub-Signature-256": _sign(r_raw, "meta_app_secret_123")},
+            ).status_code == 200
+            execs = client.get(
+                f"/api/connectors/whatsapp/conversations/{r_conv_id}/executions",
+                headers=headers,
+            ).json()["executions"]
+            assert any(e.get("intent") == "DEAL_PERMISSION_BLOCKED" for e in execs), execs
+
+            assert client.post("/api/connectors/whatsapp/disconnect", headers=headers).status_code == 200
+    finally:
+        (
+            settings.whatsapp_access_token,
+            settings.whatsapp_phone_number_id,
+            settings.whatsapp_waba_id,
+            settings.whatsapp_app_secret,
+        ) = orig_env
+
+
+def test_personal_whatsapp_bridge_flow():
+    print("  [BRIDGE 0] Testing Personal WhatsApp QR/Pairing Bridge + AI Deals routing...")
+    from connectors.whatsapp import bridge as wa_bridge
+
+    init_db()
+    ws_id = "ws-wa-test-01"
+    user_id = "user-wa-tester-01"
+    negotiator_id = "ag-wa-negotiator-01"
+    token1, _ = create_access_token(user_id=user_id, workspace_id=ws_id, role="owner")
+    headers = {"Authorization": f"Bearer {token1}"}
+
+    sent_log: list[dict[str, str]] = []
+    disconnected_called: list[str] = []
+
+    orig_start = wa_bridge.start_session
+    orig_status = wa_bridge.get_session_status
+    orig_send = wa_bridge.send_text_message
+    orig_disc = wa_bridge.disconnect_session
+    orig_secret = settings.whatsapp_bridge_secret
+
+    try:
+        settings.whatsapp_bridge_secret = "bridge_secret_xyz"
+        wa_bridge.start_session = lambda w, phone_number="", mode="pairing", reset=True: {
+            "workspaceId": w,
+            "status": "pairing_ready",
+            "pairingCode": "ABCD-1234",
+            "qrDataUrl": "data:image/png;base64,FAKEQR",
+            "displayPhoneNumber": "+919876543210",
+        }
+        wa_bridge.get_session_status = lambda w: {
+            "workspaceId": w,
+            "status": "connected",
+            "pairingCode": None,
+            "qrDataUrl": None,
+            "displayPhoneNumber": "+919876543210",
+            "name": "Piyush Personal WA",
+        }
+        wa_bridge.send_text_message = lambda w, to_phone, message: (
+            sent_log.append({"ws": w, "to": to_phone, "msg": message})
+            or {"messaging_product": "wa_web_bridge", "messages": [{"id": f"waweb_{len(sent_log)}"}]}
+        )
+        wa_bridge.disconnect_session = lambda w: disconnected_called.append(w) or {"ok": True}
+
+        with TestClient(app) as client:
+            st = client.post(
+                "/api/connectors/whatsapp/bridge/start",
+                json={"phone_number": "+919876543210", "mode": "pairing", "agent_id": negotiator_id},
+                headers=headers,
+            )
+            assert st.status_code == 200, st.text
+            assert st.json()["pairing_code"] == "ABCD-1234"
+            assert st.json()["qr_data_url"].startswith("data:image/png")
+
+            # Must remain disconnected until the phone confirms link
+            mid_status = client.get("/api/connectors/whatsapp/status", headers=headers)
+            assert mid_status.status_code == 200
+            assert mid_status.json()["connected"] is False
+
+            poll = client.get("/api/connectors/whatsapp/bridge/status", headers=headers)
+            assert poll.status_code == 200
+            assert poll.json()["connected"] is True
+
+            ws_status = client.get("/api/connectors/whatsapp/status", headers=headers)
+            assert ws_status.status_code == 200
+            assert ws_status.json()["connected"] is True
+            assert ws_status.json()["transport"] == "wa_web_bridge"
+
+            # Deal outreach routes as personal text even if use_template=True
+            d_res = client.post(
+                "/api/connectors/whatsapp/deals",
+                json={
+                    "title": "Bridge Villa Wakad",
+                    "customer_name": "Aman",
+                    "customer_phone": "919800112233",
+                    "currency": "INR",
+                    "asking_price": 15000000,
+                    "target_price": 14000000,
+                    "floor_price": 13200000,
+                    "agent_id": negotiator_id,
+                },
+                headers=headers,
+            )
+            assert d_res.status_code == 201
+            deal_id = d_res.json()["deal"]["id"]
+
+            start_res = client.post(
+                f"/api/connectors/whatsapp/deals/{deal_id}/start",
+                json={"use_template": True, "template_name": "hello_world"},
+                headers=headers,
+            )
+            assert start_res.status_code == 200, start_res.text
+            assert len(sent_log) == 1
+            assert sent_log[0]["to"] == "919800112233"
+
+            # Unauthenticated bridge/inbound must reject wrong secret
+            bad_in = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "waweb.in_bad",
+                    "fromPhone": "919800112233",
+                    "text": "Hi",
+                },
+                headers={"X-Bridge-Secret": "wrong"},
+            )
+            assert bad_in.status_code == 401
+
+            # Valid inbound counter-offer triggers AI negotiation & replies via bridge
+            good_in = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "waweb.in_001",
+                    "fromPhone": "919800112233",
+                    "contactName": "Aman",
+                    "text": "Can we close at 1.25 Cr?",
+                },
+                headers={"X-Bridge-Secret": "bridge_secret_xyz"},
+            )
+            assert good_in.status_code == 200
+            assert good_in.json()["processed"] == 1
+            assert len(sent_log) == 2
+            assert "13200000" not in sent_log[-1]["msg"]
+            assert "1.32" not in sent_log[-1]["msg"]
+
+            disc = client.post("/api/connectors/whatsapp/disconnect", headers=headers)
+            assert disc.status_code == 200
+            assert disconnected_called == [ws_id]
+    finally:
+        wa_bridge.start_session = orig_start
+        wa_bridge.get_session_status = orig_status
+        wa_bridge.send_text_message = orig_send
+        wa_bridge.disconnect_session = orig_disc
+        settings.whatsapp_bridge_secret = orig_secret
+
+
+def test_chat_agent_whatsapp_commander():
+    print("  [CHAT-WA 0] Testing Ordering AI Agent in Web Chat -> Connected WhatsApp Negotiation...")
+    from connectors.whatsapp import bridge as wa_bridge
+
+    init_db()
+    ws_id = "ws-wa-test-01"
+    user_id = "user-wa-tester-01"
+    negotiator_id = "ag-wa-negotiator-01"
+    token1, _ = create_access_token(user_id=user_id, workspace_id=ws_id, role="owner")
+    headers = {"Authorization": f"Bearer {token1}"}
+
+    sent_log: list[dict[str, str]] = []
+    orig_start = wa_bridge.start_session
+    orig_status = wa_bridge.get_session_status
+    orig_send = wa_bridge.send_text_message
+    orig_disc = wa_bridge.disconnect_session
+    orig_secret = settings.whatsapp_bridge_secret
+
+    try:
+        settings.whatsapp_bridge_secret = "chat_wa_secret"
+        wa_bridge.start_session = lambda w, phone_number="", mode="qr", reset=True: {
+            "workspaceId": w,
+            "status": "qr_ready",
+            "qrDataUrl": "data:image/png;base64,FAKEQR",
+            "displayPhoneNumber": "+919876543210",
+        }
+        wa_bridge.get_session_status = lambda w: {
+            "workspaceId": w,
+            "status": "connected",
+            "displayPhoneNumber": "+919876543210",
+            "name": "Owner Linked WhatsApp",
+        }
+        wa_bridge.send_text_message = lambda w, to_phone, message: (
+            sent_log.append({"ws": w, "to": to_phone, "msg": message})
+            or {"messaging_product": "wa_web_bridge", "messages": [{"id": f"wa_cmd_{len(sent_log)}"}]}
+        )
+        wa_bridge.disconnect_session = lambda w: {"ok": True}
+
+        with TestClient(app) as client:
+            client.post("/api/connectors/whatsapp/bridge/start", json={"mode": "qr", "agent_id": negotiator_id}, headers=headers)
+            assert client.get("/api/connectors/whatsapp/bridge/status", headers=headers).json()["connected"] is True
+
+            # 1. Owner starts Web Chat and gives an order to negotiate with a client number
+            chat_start = client.post("/api/conversations", headers=headers)
+            assert chat_start.status_code == 200
+            cid = chat_start.json()["conversation_id"]
+
+            order_res = client.post(
+                f"/api/conversations/{cid}/messages",
+                json={
+                    "message": (
+                        "Order my agent to negotiate with Rohan on +919855443322 for Emerald 3BHK Baner "
+                        "— asking 1.20 Cr, target 1.12 Cr, floor 1.05 Cr"
+                    )
+                },
+                headers=headers,
+            )
+            assert order_res.status_code == 200, order_res.text
+            order_data = order_res.json()
+            assert order_data["metadata"].get("whatsapp_action") == "NEGOTIATE_DEAL", order_data
+            assert len(sent_log) == 1
+            assert sent_log[0]["to"] == "919855443322"
+
+            # 2. Client replies on WhatsApp -> AI automatically negotiates above secret floor
+            in_res = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "wa_cmd_in_1",
+                    "fromPhone": "919855443322",
+                    "contactName": "Rohan",
+                    "text": "Can we close at 96 lakh?",
+                },
+                headers={"X-Bridge-Secret": "chat_wa_secret"},
+            )
+            assert in_res.status_code == 200
+            assert len(sent_log) == 2
+            assert "10500000" not in sent_log[-1]["msg"]
+            assert "1.05" not in sent_log[-1]["msg"]
+
+            # 3. Owner asks in Chat to check WhatsApp deals / client messages
+            chk_res = client.post(
+                f"/api/conversations/{cid}/messages",
+                json={"message": "Check my WhatsApp messages and deal status"},
+                headers=headers,
+            )
+            assert chk_res.status_code == 200
+            chk_data = chk_res.json()
+            assert chk_data["metadata"].get("whatsapp_action") == "CHECK_WHATSAPP", chk_data
+            assert "Emerald 3BHK" in chk_data["message"]
+
+            # 4. Owner orders direct WhatsApp message to that client from Chat
+            msg_res = client.post(
+                f"/api/conversations/{cid}/messages",
+                json={"message": "Message +919855443322 on WhatsApp saying We also include 1 covered parking free"},
+                headers=headers,
+            )
+            assert msg_res.status_code == 200
+            assert msg_res.json()["metadata"].get("whatsapp_action") == "SEND_WHATSAPP_MESSAGE", msg_res.json()
+            assert len(sent_log) == 3
+
+            client.post("/api/connectors/whatsapp/disconnect", headers=headers)
+    finally:
+        wa_bridge.start_session = orig_start
+        wa_bridge.get_session_status = orig_status
+        wa_bridge.send_text_message = orig_send
+        wa_bridge.disconnect_session = orig_disc
+        settings.whatsapp_bridge_secret = orig_secret
+
+
+def test_single_thread_task_asking_and_deescalation():
+    print("  [SINGLE-THREAD + TASK + DE-ESC] Testing Single Conversation, Multi-Turn Asking, and De-escalation...")
+    from connectors.whatsapp import bridge as wa_bridge
+
+    init_db()
+    ws_id = "ws-wa-test-01"
+    user_id = "user-wa-tester-01"
+    negotiator_id = "ag-wa-negotiator-01"
+    token1, _ = create_access_token(user_id=user_id, workspace_id=ws_id, role="owner")
+    headers = {"Authorization": f"Bearer {token1}"}
+
+    sent_log: list[dict[str, str]] = []
+    orig_start = wa_bridge.start_session
+    orig_status = wa_bridge.get_session_status
+    orig_send = wa_bridge.send_text_message
+    orig_disc = wa_bridge.disconnect_session
+    orig_secret = settings.whatsapp_bridge_secret
+
+    try:
+        settings.whatsapp_bridge_secret = "chat_wa_secret_2"
+        wa_bridge.start_session = lambda w, phone_number="", mode="qr", reset=True: {
+            "workspaceId": w,
+            "status": "qr_ready",
+            "qrDataUrl": "data:image/png;base64,FAKEQR",
+            "displayPhoneNumber": "+919876543210",
+        }
+        wa_bridge.get_session_status = lambda w: {
+            "workspaceId": w,
+            "status": "connected",
+            "displayPhoneNumber": "+919876543210",
+            "name": "Owner Linked WhatsApp",
+        }
+        wa_bridge.send_text_message = lambda w, to_phone, message: (
+            sent_log.append({"ws": w, "to": to_phone, "msg": message})
+            or {"messaging_product": "wa_web_bridge", "messages": [{"id": f"wa_single_{len(sent_log)}"}]}
+        )
+        wa_bridge.disconnect_session = lambda w: {"ok": True}
+
+        with TestClient(app) as client:
+            client.post(
+                "/api/connectors/whatsapp/bridge/start",
+                json={"mode": "qr", "agent_id": negotiator_id},
+                headers=headers,
+            )
+            assert client.get("/api/connectors/whatsapp/bridge/status", headers=headers).json()["connected"] is True
+
+            # A. Single Conversation per normalized phone + Custom Task persistence
+            cid1 = client.post("/api/conversations", headers=headers).json()["conversation_id"]
+            task_res = client.post(
+                f"/api/conversations/{cid1}/messages",
+                json={
+                    "message": (
+                        "Order my agent on WhatsApp to confirm Aadhaar and PAN documents "
+                        "with Vikrant on 9811122334"
+                    )
+                },
+                headers=headers,
+            )
+            assert task_res.status_code == 200, task_res.text
+            task_data = task_res.json()
+            assert task_data["metadata"].get("whatsapp_action") == "CUSTOM_TASK", task_data
+            assert len(sent_log) == 1
+            assert sent_log[0]["to"] == "919811122334"
+
+            # Same phone arriving in formatted (+91 98111-22334), 10-digit (9811122334),
+            # and canonical (919811122334) shapes must stay in strictly 1 conversation.
+            for idx, fmt_phone, body in [
+                (1, "+91 98111-22334", "Haan ji, main shaam tak bhej dunga documents"),
+                (2, "9811122334", "Aadhaar PDF abhi send kar raha hoon"),
+                (3, "919811122334", "PAN copy bhi ready hai"),
+            ]:
+                in_r = client.post(
+                    "/api/connectors/whatsapp/bridge/inbound",
+                    json={
+                        "workspaceId": ws_id,
+                        "messageId": f"wa_norm_{idx}",
+                        "fromPhone": fmt_phone,
+                        "contactName": "Vikrant",
+                        "text": body,
+                    },
+                    headers={"X-Bridge-Secret": "chat_wa_secret_2"},
+                )
+                assert in_r.status_code == 200, in_r.text
+                assert in_r.json()["processed"] == 1
+
+            convs = client.get("/api/connectors/whatsapp/conversations", headers=headers).json()["conversations"]
+            vikrant_convs = [c for c in convs if c["customer_phone"] == "919811122334"]
+            assert len(vikrant_convs) == 1, f"Expected 1 thread for Vikrant, got {len(vikrant_convs)}: {vikrant_convs}"
+            assert (vikrant_convs[0].get("subject") or "").startswith("TASK:"), vikrant_convs[0]
+
+            # B. Multi-turn Asking Loop + Cancel Draft in Web Chat
+            cid2 = client.post("/api/conversations", headers=headers).json()["conversation_id"]
+            sent_before_loop = len(sent_log)
+
+            ask1 = client.post(
+                f"/api/conversations/{cid2}/messages",
+                json={"message": "Order my agent to negotiate with Amit"},
+                headers=headers,
+            )
+            assert ask1.status_code == 200
+            assert ask1.json()["metadata"].get("pending") is True, ask1.json()
+            assert len(sent_log) == sent_before_loop
+
+            cancel_res = client.post(
+                f"/api/conversations/{cid2}/messages",
+                json={"message": "Cancel"},
+                headers=headers,
+            )
+            assert cancel_res.status_code == 200
+            assert cancel_res.json()["metadata"].get("whatsapp_action") == "CANCELLED", cancel_res.json()
+
+            # Restart multi-turn asking: first missing phone -> supply phone -> missing prices -> supply prices
+            ask_a = client.post(
+                f"/api/conversations/{cid2}/messages",
+                json={"message": "Negotiate on WhatsApp with Amit"},
+                headers=headers,
+            )
+            assert ask_a.status_code == 200
+            assert ask_a.json()["metadata"].get("pending") is True, ask_a.json()
+
+            ask_b = client.post(
+                f"/api/conversations/{cid2}/messages",
+                json={"message": "+919833344455"},
+                headers=headers,
+            )
+            assert ask_b.status_code == 200
+            assert ask_b.json()["metadata"].get("pending") is True, ask_b.json()
+
+            ask_c = client.post(
+                f"/api/conversations/{cid2}/messages",
+                json={"message": "Asking 1 Cr, target 95L, floor 90L"},
+                headers=headers,
+            )
+            assert ask_c.status_code == 200, ask_c.text
+            ask_c_data = ask_c.json()
+            assert ask_c_data["metadata"].get("whatsapp_action") == "NEGOTIATE_DEAL", ask_c_data
+            assert sent_log[-1]["to"] == "919833344455"
+            amit_deal_id = ask_c_data["metadata"]["deal_id"]
+
+            # C. 2 calm below-floor rounds keep deal polite & active; frustration/opt-out pauses & apologizes
+            for r_idx, offer_text in [
+                (1, "Can you consider 82 lakh please?"),
+                (2, "84 lakh final hoga kya?"),
+            ]:
+                calm_res = client.post(
+                    "/api/connectors/whatsapp/bridge/inbound",
+                    json={
+                        "workspaceId": ws_id,
+                        "messageId": f"wa_amit_{r_idx}",
+                        "fromPhone": "919833344455",
+                        "contactName": "Amit",
+                        "text": offer_text,
+                    },
+                    headers={"X-Bridge-Secret": "chat_wa_secret_2"},
+                )
+                assert calm_res.status_code == 200
+                assert "9000000" not in sent_log[-1]["msg"]
+
+            deals_mid = client.get("/api/connectors/whatsapp/deals", headers=headers).json()["deals"]
+            amit_deal_mid = next(d for d in deals_mid if d["id"] == amit_deal_id)
+            assert amit_deal_mid["status"] == "negotiating", amit_deal_mid
+
+            # Frustrated opt-out message must trigger empathetic de-escalation and pause automation
+            sent_before_deesc = len(sent_log)
+            frust_res = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "wa_amit_3",
+                    "fromPhone": "919833344455",
+                    "contactName": "Amit",
+                    "text": "Please stop messaging me, yeh bahut annoying hai, don't text me again",
+                },
+                headers={"X-Bridge-Secret": "chat_wa_secret_2"},
+            )
+            assert frust_res.status_code == 200
+            assert len(sent_log) == sent_before_deesc + 1
+
+            deals_after = client.get("/api/connectors/whatsapp/deals", headers=headers).json()["deals"]
+            amit_deal_after = next(d for d in deals_after if d["id"] == amit_deal_id)
+            assert amit_deal_after["status"] == "paused", amit_deal_after
+
+            convs_after = client.get("/api/connectors/whatsapp/conversations", headers=headers).json()["conversations"]
+            amit_conv = next(c for c in convs_after if c["customer_phone"] == "919833344455")
+            assert amit_conv["status"] == "paused", amit_conv
+            assert amit_conv["handler_type"] == "human", amit_conv
+
+            execs = client.get(
+                f"/api/connectors/whatsapp/conversations/{amit_conv['id']}/executions",
+                headers=headers,
+            ).json()["executions"]
+            assert any(ex["intent"] == "CUSTOMER_DEESCALATED" for ex in execs), execs
+
+            # Subsequent inbound while paused must NOT auto-send more AI messages
+            sent_before_silence = len(sent_log)
+            silent_res = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "wa_amit_4",
+                    "fromPhone": "919833344455",
+                    "contactName": "Amit",
+                    "text": "ok thanks",
+                },
+                headers={"X-Bridge-Secret": "chat_wa_secret_2"},
+            )
+            assert silent_res.status_code == 200
+            assert len(sent_log) == sent_before_silence
+
+            client.post("/api/connectors/whatsapp/disconnect", headers=headers)
+    finally:
+        wa_bridge.start_session = orig_start
+        wa_bridge.get_session_status = orig_status
+        wa_bridge.send_text_message = orig_send
+        wa_bridge.disconnect_session = orig_disc
+        settings.whatsapp_bridge_secret = orig_secret
+
+
 if __name__ == "__main__":
     test_token_encryption_and_decryption()
     print("[PASS] Token encryption & decryption")
@@ -490,3 +1189,11 @@ if __name__ == "__main__":
     print("[PASS] Meta webhook payload parsing")
     test_whatsapp_end_to_end_flow()
     print("[PASS] Full E2E WhatsApp + Agent + Inbox + Handoff + Security Suite")
+    test_deals_and_env_connect_flow()
+    print("[PASS] Deals + 1-Click .env Connect + AI Negotiation Guardrails Suite")
+    test_personal_whatsapp_bridge_flow()
+    print("[PASS] Personal WhatsApp QR/Pairing Bridge + AI Negotiation Suite")
+    test_chat_agent_whatsapp_commander()
+    print("[PASS] Ordering AI Agent in Web Chat -> Connected WhatsApp Suite")
+    test_single_thread_task_asking_and_deescalation()
+    print("[PASS] Single-Thread + Task Asking Loop + Empathetic De-escalation Suite")
