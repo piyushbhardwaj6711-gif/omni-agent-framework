@@ -1,23 +1,39 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bot, Wifi, UserPlus, CalendarCheck } from 'lucide-react';
+import {
+  Bot,
+  Wifi,
+  UserPlus,
+  CalendarCheck,
+  History,
+  MessageSquarePlus,
+  Trash2,
+  X,
+  MessageSquare,
+  Sparkles,
+} from 'lucide-react';
 import ChatMessage from './ChatMessage';
 import ChatInput from './ChatInput';
 import PropertyCard from './PropertyCard';
 import TypingIndicator from './TypingIndicator';
 import { api } from '../../services/api';
-import type { Message, Property, AgentResponse } from '../../services/types';
+import type {
+  Message,
+  Property,
+  AgentResponse,
+  ChatSessionSummary,
+} from '../../services/types';
 import type { View } from '../../shared/components/Sidebar';
 
 const QUICK_REPLIES = [
-  '3BHK in Baner under 90L',
-  'EMI kitna hoga?',
-  'Saturday visit book karo',
-  'Kharadi mein 2BHK dikhao',
+  'Negotiate with +919822001122 at 11 a.m. asking 1.2 Cr target 1.12 Cr floor 1.05 Cr',
+  'Check my WhatsApp customer reports & deals',
+  'Show my scheduled tasks',
+  'Remind me daily at 10 AM to follow up with Baner 3BHK leads',
 ];
 
 const WELCOME_FALLBACK =
-  'Namaste! 🙏 Main EstateIQ AI Sales Assistant hoon. Aap mujhe property se related koi bhi sawaal puch sakte hain — BHK, location, budget, EMI, ya site visit booking. Batayiye, aapko kaisi property chahiye?';
+  'Namaste! Main **PONDO AI** hoon.\n\nAap mujhse kisi bhi customer se baat karne, deal negotiate karne, **11 AM ya kisi bhi time ke liye task/reminder schedule karne**, ya CRM customer reports dekhne ke liye bol sakte hain.';
 
 interface ChatEntry {
   message: Message;
@@ -26,21 +42,32 @@ interface ChatEntry {
 }
 
 interface ChatViewProps {
-  /**
-   * Optional prompt handed off from the Home composer. Sent automatically
-   * once the conversation is initialised. Existing behaviour is unchanged
-   * when this prop is not provided.
-   */
+  /** Optional prompt handed off from Home composer or Report suggestion. */
   initialPrompt?: string;
+  /** Called immediately after reading initialPrompt so switching tabs never replays it. */
+  onConsumePrompt?: () => void;
+  /** Preserved active chat ID across navigation tabs. */
+  activeChatId?: string | null;
+  onSelectChatId?: (id: string | null) => void;
   /** Enables composer actions that navigate elsewhere in the shell. */
   onNavigate?: (view: View) => void;
 }
 
-export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
+export default function ChatView({
+  initialPrompt,
+  onConsumePrompt,
+  activeChatId = null,
+  onSelectChatId,
+  onNavigate,
+}: ChatViewProps) {
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [isTyping, setIsTyping] = useState(false);
-  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState<string | null>(activeChatId);
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
+  const [quickReplies, setQuickReplies] = useState<string[]>(QUICK_REPLIES);
   const scrollRef = useRef<HTMLDivElement>(null);
   const initRef = useRef(false);
   const initialPromptRef = useRef<string | null>(initialPrompt ?? null);
@@ -54,59 +81,139 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
     }, 100);
   }, []);
 
+  const refreshSessions = useCallback(async () => {
+    try {
+      const res = await api.listConversations();
+      const list = res.conversations ?? [];
+      setSessions(list);
+      return list;
+    } catch {
+      return [] as ChatSessionSummary[];
+    }
+  }, []);
+
+  const showNotification = (msg: string) => {
+    setNotification(msg);
+    setTimeout(() => setNotification(null), 3000);
+  };
+
+  const makeWelcomeEntry = (welcomeText = WELCOME_FALLBACK): ChatEntry => ({
+    message: {
+      id: 'welcome',
+      role: 'agent',
+      content: welcomeText,
+      timestamp: new Date().toISOString(),
+    },
+  });
+
   const handleSendRef = useRef<(text: string) => Promise<void>>(async () => {});
 
-  // Initialize conversation
+  const startDraftCanvas = useCallback(() => {
+    setConversationId(null);
+    onSelectChatId?.(null);
+    setEntries([makeWelcomeEntry()]);
+    setMobileHistoryOpen(false);
+  }, [onSelectChatId]);
+
+  const loadPreviousChat = useCallback(
+    async (id: string) => {
+      try {
+        const conv = await api.getConversation(id);
+        setConversationId(conv.id);
+        onSelectChatId?.(conv.id);
+        const restored: ChatEntry[] = (conv.messages ?? []).map((m) => {
+          const normalizedRole = (String(m.role || 'agent').toLowerCase() === 'user'
+            ? 'user'
+            : 'agent') as Message['role'];
+          const meta = (m.metadata || {}) as Record<string, unknown>;
+          return {
+            message: {
+              id: m.id,
+              role: normalizedRole,
+              content: m.content,
+              timestamp: m.timestamp,
+              metadata: meta,
+            },
+            properties: Array.isArray(meta.properties)
+              ? (meta.properties as Property[])
+              : undefined,
+            metadata: (meta.metadata as Record<string, unknown> | undefined) || meta,
+          };
+        });
+        setEntries(restored.length > 0 ? restored : [makeWelcomeEntry()]);
+        setMobileHistoryOpen(false);
+      } catch {
+        showNotification('Could not load previous chat');
+      }
+    },
+    [onSelectChatId],
+  );
+
+  const handleDeleteChat = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    try {
+      await api.deleteConversation(id);
+      const list = await refreshSessions();
+      if (conversationId === id) {
+        if (list.length > 0) {
+          await loadPreviousChat(list[0].id);
+        } else {
+          startDraftCanvas();
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // Initialize cleanly: either consume Home prompt ONCE or restore existing chat history (no duplicate sessions)
   useEffect(() => {
     if (initRef.current) return;
     initRef.current = true;
 
     (async () => {
-      try {
-        const res = await api.startConversation();
-        setConversationId(res.conversation_id);
-        const welcomeMsg: Message = {
-          id: 'welcome',
-          role: 'agent',
-          content: res.welcome_message || WELCOME_FALLBACK,
-          timestamp: new Date().toISOString(),
-        };
-        setEntries([{ message: welcomeMsg }]);
-
-        // Hand-off from the Home composer: send the prompt through the
-        // existing pipeline once the conversation is ready.
-        if (initialPromptRef.current) {
-          const prompt = initialPromptRef.current;
-          initialPromptRef.current = null;
-          handleSendRef.current(prompt);
+      const promptToRun = initialPromptRef.current;
+      initialPromptRef.current = null;
+      if (promptToRun) {
+        onConsumePrompt?.();
+        try {
+          const res = await api.startConversation();
+          setConversationId(res.conversation_id);
+          onSelectChatId?.(res.conversation_id);
+          setEntries([makeWelcomeEntry(res.welcome_message || WELCOME_FALLBACK)]);
+          await refreshSessions();
+          await handleSendRef.current(promptToRun);
+        } catch {
+          setEntries([makeWelcomeEntry()]);
+          await handleSendRef.current(promptToRun);
         }
-      } catch {
-        const welcomeMsg: Message = {
-          id: 'welcome',
-          role: 'agent',
-          content: WELCOME_FALLBACK,
-          timestamp: new Date().toISOString(),
-        };
-        setEntries([{ message: welcomeMsg }]);
+        return;
+      }
 
-        if (initialPromptRef.current) {
-          const prompt = initialPromptRef.current;
-          initialPromptRef.current = null;
-          handleSendRef.current(prompt);
-        }
+      const list = await refreshSessions();
+      api
+        .getWorkspaceSuggestions()
+        .then((ctx) => {
+          const dyn = ctx.suggestions.map((s) => s.prompt).filter(Boolean);
+          if (dyn.length > 0) setQuickReplies(dyn.slice(0, 4));
+        })
+        .catch(() => {});
+      const targetId =
+        activeChatId && list.some((s) => s.id === activeChatId)
+          ? activeChatId
+          : list[0]?.id ?? null;
+
+      if (targetId) {
+        await loadPreviousChat(targetId);
+      } else {
+        startDraftCanvas();
       }
     })();
-  }, []);
+  }, [activeChatId, loadPreviousChat, onConsumePrompt, onSelectChatId, refreshSessions, startDraftCanvas]);
 
   useEffect(() => {
     scrollToBottom();
   }, [entries, isTyping, scrollToBottom]);
-
-  // Show temporary notification
-  const showNotification = (msg: string) => {
-    setNotification(msg);
-    setTimeout(() => setNotification(null), 3000);
-  };
 
   const handleSend = async (text: string) => {
     const userMsg: Message = {
@@ -119,9 +226,15 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
     setIsTyping(true);
 
     try {
-      const response: AgentResponse = conversationId
-        ? await api.sendMessage(conversationId, text)
-        : await api.sendMessage('demo', text);
+      let cid = conversationId;
+      if (!cid) {
+        const started = await api.startConversation();
+        cid = started.conversation_id;
+        setConversationId(cid);
+        onSelectChatId?.(cid);
+      }
+
+      const response: AgentResponse = await api.sendMessage(cid, text);
 
       const agentMsg: Message = {
         id: `agent-${Date.now()}`,
@@ -140,19 +253,29 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
         },
       ]);
 
-      // Detect lead creation or site visit booking
+      await refreshSessions();
+
       if (response.actions_taken) {
         for (const action of response.actions_taken) {
           if (action.toLowerCase().includes('lead')) {
             showNotification('✅ Lead Created Successfully');
           }
-          if (action.toLowerCase().includes('visit') || action.toLowerCase().includes('schedule')) {
+          if (action.toLowerCase().includes('visit')) {
             showNotification('📅 Site Visit Booked!');
+          }
+          if (action.toLowerCase().includes('schedule')) {
+            showNotification('⏰ Scheduled in PONDO Automations!');
           }
         }
       }
       if (response.lead_update) {
         showNotification('✅ Lead Updated');
+      }
+      if (
+        response.metadata?.whatsapp_action === 'KILL_SWITCH_ACTIVATED' ||
+        response.metadata?.whatsapp_action === 'KILL_SWITCH_DEACTIVATED'
+      ) {
+        window.dispatchEvent(new CustomEvent('pondo-kill-switch-changed'));
       }
     } catch {
       const errorMsg: Message = {
@@ -168,7 +291,6 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
     }
   };
 
-  // Keep the ref in sync so the init effect can trigger the first send.
   useEffect(() => {
     handleSendRef.current = handleSend;
   });
@@ -177,94 +299,264 @@ export default function ChatView({ initialPrompt, onNavigate }: ChatViewProps) {
     handleSend(`Book a site visit for ${property.name} this Saturday`);
   };
 
-  return (
+  const HistorySidebarContent = (
     <div className="flex flex-col h-full">
-      {/* Header */}
-      <div className="flex items-center gap-3 px-1 py-4 border-b border-bronze-faint">
-        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F0C273] to-[#D9A24A] flex items-center justify-center">
-          <Bot className="h-5 w-5 text-ink" />
+      <div className="p-3 border-b border-bronze-faint flex items-center justify-between gap-2 bg-canvas-soft/40">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <History className="w-4 h-4 text-brand-500 shrink-0" />
+          <span className="text-xs font-bold uppercase tracking-wider text-ivory truncate">
+            Previous Chats
+          </span>
         </div>
-        <div className="flex-1 min-w-0">
-          <h1 className="font-semibold text-ivory text-lg leading-tight">
-            PONDO AI
-          </h1>
-          <p className="text-ivory-faint text-xs">Business Assistant</p>
-        </div>
-        <div className="flex items-center gap-1.5 bg-success-100 border border-success-200 rounded-full px-3 py-1">
-          <Wifi className="h-3 w-3 text-success-400" />
-          <span className="text-xs text-success-400 font-medium">Online</span>
+        <div className="flex items-center gap-1">
+          <motion.button
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.96 }}
+            type="button"
+            onClick={startDraftCanvas}
+            className="inline-flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1 text-[11px] font-semibold text-ivory hover:bg-brand-600 transition-colors"
+            title="Start New Chat"
+          >
+            <MessageSquarePlus className="w-3 h-3" />
+            New
+          </motion.button>
+          {mobileHistoryOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileHistoryOpen(false)}
+              className="md:hidden p-1 text-ivory-muted hover:text-ivory"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Notification Toast */}
-      <AnimatePresence>
-        {notification && (
-          <motion.div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            initial={{ opacity: 0, y: -20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -20 }}
-            className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] bg-canvas-raised border border-bronze shadow-card rounded-xl px-4 py-2.5 flex items-center gap-2"
+      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        {sessions.length === 0 ? (
+          <div className="text-center px-3 py-6 space-y-1.5">
+            <Sparkles className="w-5 h-5 text-brand-500/70 mx-auto" />
+            <p className="text-[11px] text-ivory-faint">
+              Your previous conversations will appear here after your first message.
+            </p>
+          </div>
+        ) : (
+          sessions.map((s) => {
+            const active = s.id === conversationId;
+            return (
+              <motion.div
+                key={s.id}
+                layout="position"
+                whileHover={{ x: 2 }}
+                transition={{ duration: 0.14 }}
+                role="button"
+                tabIndex={0}
+                onClick={() => void loadPreviousChat(s.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') void loadPreviousChat(s.id);
+                }}
+                className={`group rounded-xl border p-2.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'border-brand-500/60 bg-brand-100/60 shadow-sm'
+                    : 'border-transparent hover:border-bronze-faint hover:bg-canvas-soft/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ivory truncate">
+                    <MessageSquare className="w-3 h-3 text-brand-500 shrink-0" />
+                    <span className="truncate">{s.title}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => void handleDeleteChat(e, s.id)}
+                    aria-label="Delete chat"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 text-ivory-faint hover:text-danger-400 transition-opacity shrink-0"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+                {s.preview && (
+                  <p className="text-[10px] text-ivory-muted truncate mt-1">
+                    {s.preview}
+                  </p>
+                )}
+                <p className="text-[9px] text-ivory-faint mt-1">
+                  {s.message_count} msgs
+                  {s.updated_at
+                    ? ` · ${new Date(s.updated_at + (s.updated_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString()}`
+                    : ''}
+                </p>
+              </motion.div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-full gap-4">
+      {/* Desktop Previous Chats Sidebar */}
+      <AnimatePresence initial={false}>
+        {historyOpen && (
+          <motion.aside
+            initial={{ opacity: 0, width: 0 }}
+            animate={{ opacity: 1, width: 256 }}
+            exit={{ opacity: 0, width: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="hidden md:flex shrink-0 flex-col rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden"
           >
-            {notification.includes('Lead') && (
-              <UserPlus className="h-4 w-4 text-success-500" />
-            )}
-            {notification.includes('Visit') && (
-              <CalendarCheck className="h-4 w-4 text-brand-400" />
-            )}
-            <span className="min-w-0 break-words text-sm font-medium text-ivory">
-              {notification}
-            </span>
+            {HistorySidebarContent}
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Previous Chats Overlay */}
+      <AnimatePresence>
+        {mobileHistoryOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-sm md:hidden flex"
+          >
+            <motion.div
+              initial={{ x: -24 }}
+              animate={{ x: 0 }}
+              exit={{ x: -24 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="w-72 max-w-[85vw] h-full bg-canvas-overlay border-r border-bronze"
+            >
+              {HistorySidebarContent}
+            </motion.div>
+            <button
+              type="button"
+              aria-label="Close chat history"
+              className="flex-1"
+              onClick={() => setMobileHistoryOpen(false)}
+            />
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Messages */}
-      <div
-        ref={scrollRef}
-        className="flex-1 overflow-y-auto py-4 space-y-1"
-      >
-        {entries.map((entry) => (
-          <div key={entry.message.id}>
-            <ChatMessage message={entry.message}>
-              {/* Inline property cards */}
-              {entry.properties && entry.properties.length > 0 && (
-                <div className="grid grid-cols-1 gap-2.5 mt-1">
-                  {entry.properties.map((prop) => (
-                    <PropertyCard
-                      key={prop.id}
-                      property={prop}
-                      matchScore={
-                        entry.metadata?.match_scores
-                          ? (entry.metadata.match_scores as Record<string, number>)[prop.id]
-                          : undefined
-                      }
-                      emiEstimate={
-                        entry.metadata?.emi_estimates
-                          ? (entry.metadata.emi_estimates as Record<string, string>)[prop.id]
-                          : undefined
-                      }
-                      onBookVisit={handleBookVisit}
-                    />
-                  ))}
-                </div>
-              )}
-            </ChatMessage>
+      {/* Main Chat Column */}
+      <div className="flex-1 min-w-0 flex flex-col h-full">
+        {/* Header */}
+        <div className="flex items-center gap-3 px-1 py-4 border-b border-bronze-faint">
+          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F0C273] to-[#D9A24A] flex items-center justify-center shrink-0 shadow-sm">
+            <Bot className="h-5 w-5 text-ink" />
           </div>
-        ))}
+          <div className="flex-1 min-w-0">
+            <h1 className="font-semibold text-ivory text-lg leading-tight">
+              PONDO AI
+            </h1>
+            <p className="text-ivory-faint text-xs">
+              Adaptive Operator &amp; Business Assistant
+            </p>
+          </div>
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
+            type="button"
+            onClick={() => {
+              if (window.innerWidth < 768) {
+                setMobileHistoryOpen(true);
+              } else {
+                setHistoryOpen((prev) => !prev);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-overlay px-3 py-1 text-xs font-medium text-ivory hover:border-brand-500/60 transition-colors"
+          >
+            <History className="w-3.5 h-3.5 text-brand-500" />
+            <span>Previous Chats ({sessions.length})</span>
+          </motion.button>
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
+            type="button"
+            onClick={startDraftCanvas}
+            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-bronze bg-canvas-overlay px-3 py-1 text-xs font-medium text-ivory hover:border-brand-500/60 transition-colors"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5 text-brand-500" />
+            New Chat
+          </motion.button>
+          <div className="flex items-center gap-1.5 bg-success-100 border border-success-200 rounded-full px-3 py-1">
+            <Wifi className="h-3 w-3 text-success-400" />
+            <span className="text-xs text-success-400 font-medium">Online</span>
+          </div>
+        </div>
 
-        {isTyping && <TypingIndicator />}
-      </div>
+        {/* Notification Toast */}
+        <AnimatePresence>
+          {notification && (
+            <motion.div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              initial={{ opacity: 0, y: -14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.96 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] bg-canvas-raised border border-bronze shadow-card rounded-xl px-4 py-2.5 flex items-center gap-2"
+            >
+              {notification.includes('Lead') && (
+                <UserPlus className="h-4 w-4 text-success-500" />
+              )}
+              {notification.includes('Visit') && (
+                <CalendarCheck className="h-4 w-4 text-brand-400" />
+              )}
+              <span className="min-w-0 break-words text-sm font-medium text-ivory">
+                {notification}
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-      {/* Input */}
+        {/* Messages */}
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto py-4 space-y-1"
+        >
+          {entries.map((entry) => (
+            <div key={entry.message.id}>
+              <ChatMessage message={entry.message}>
+                {entry.properties && entry.properties.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2.5 mt-1">
+                    {entry.properties.map((prop) => (
+                      <PropertyCard
+                        key={prop.id}
+                        property={prop}
+                        matchScore={
+                          entry.metadata?.match_scores
+                            ? (entry.metadata.match_scores as Record<string, number>)[prop.id]
+                            : undefined
+                        }
+                        emiEstimate={
+                          entry.metadata?.emi_estimates
+                            ? (entry.metadata.emi_estimates as Record<string, string>)[prop.id]
+                            : undefined
+                        }
+                        onBookVisit={handleBookVisit}
+                      />
+                    ))}
+                  </div>
+                )}
+              </ChatMessage>
+            </div>
+          ))}
+
+          {isTyping && <TypingIndicator />}
+        </div>
+
+        {/* Input */}
       <ChatInput
         onSend={handleSend}
         disabled={isTyping}
-        quickReplies={QUICK_REPLIES}
+        quickReplies={quickReplies}
         onNavigate={onNavigate}
       />
+      </div>
     </div>
   );
 }

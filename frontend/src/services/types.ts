@@ -71,6 +71,17 @@ export interface Conversation {
   status: string;
 }
 
+export interface ChatSessionSummary {
+  id: string;
+  workspace_id: string;
+  title: string;
+  preview: string;
+  message_count: number;
+  status: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
 export interface AgentResponse {
   message: string;
   properties?: Property[];
@@ -105,4 +116,39 @@ export interface ActivityItem {
   actor: string;
   action: string;
   details: string;
+}
+
+export interface KillSwitchStatus {
+  workspace_id: string;
+  active: boolean;
+  activated_at?: string | null;
+  activated_by?: string | null;
+  reason?: string;
+  active_agents: number;
+  paused_agents: number;
+  scheduled_tasks: number;
+  active_deals: number;
+  agents_killed?: number;
+  tasks_killed?: number;
+  conversations_paused?: number;
+  deals_paused?: number;
+  drafts_cleared?: number;
+}
+
+export interface WorkspaceSuggestionItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  prompt: string;
+  target_view: string;
+  chat_id?: string | null;
+}
+
+export interface WorkspaceSuggestionsResponse {
+  workspace_id: string;
+  kill_switch_active: boolean;
+  based_on_previous_tasks: boolean;
+  greeting_context: string;
+  suggestions: WorkspaceSuggestionItem[];
 }

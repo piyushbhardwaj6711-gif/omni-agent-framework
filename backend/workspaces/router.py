@@ -8,12 +8,19 @@ from sqlalchemy.orm import Session as OrmSession
 from auth import registration, service
 from auth.dependencies import client_ip, require_permission
 from auth.email import EmailDeliveryError, EmailNotConfigured
+from auth.permissions import has_permission
+from config.settings import settings
+from core.kill_switch import activate_kill_switch, deactivate_kill_switch, get_kill_switch_status
 from db.base import get_db
+from domains.real_estate.mock_data import DEMO_TENANT_ID
 from workspaces.schemas import (
     InvitationCreateRequest,
     InvitationCreateResponse,
     InvitationListResponse,
     InvitationOut,
+    KillSwitchActivateRequest,
+    KillSwitchActionResponse,
+    KillSwitchStatusResponse,
     MemberListResponse,
     MemberOut,
 )
@@ -112,4 +119,67 @@ def create_invitation(
     return InvitationCreateResponse(
         invitation=_invitation_out(started.invitation),
         expires_in=started.challenge.expires_in,
+    )
+
+
+def _resolve_kill_switch_actor(
+    request: Request, required_perm: str
+) -> tuple[str, Optional[str]]:
+    if not settings.auth_required:
+        identity = getattr(request.state, "request_identity", None)
+        if identity is not None:
+            return identity.workspace_id, identity.user_id
+        tctx = getattr(request.state, "tenant_context", None)
+        if tctx is not None:
+            return str(tctx.tenant_id), str(tctx.user_id) if tctx.user_id else None
+        return str(DEMO_TENANT_ID), None
+
+    identity = getattr(request.state, "request_identity", None)
+    if identity is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"code": "missing_token", "message": "Sign in to continue."},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not has_permission(identity.role, required_perm):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "permission_denied",
+                "message": f"Your role ({identity.role}) cannot control the AI Kill Switch.",
+                "required_permission": required_perm,
+            },
+        )
+    return identity.workspace_id, identity.user_id
+
+
+@router.get("/kill-switch", response_model=KillSwitchStatusResponse)
+def read_kill_switch_status(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> KillSwitchStatusResponse:
+    workspace_id, _ = _resolve_kill_switch_actor(request, "workspace:read")
+    return KillSwitchStatusResponse(**get_kill_switch_status(db, workspace_id))
+
+
+@router.post("/kill-switch/activate", response_model=KillSwitchActionResponse)
+def trigger_ai_kill_switch(
+    request: Request,
+    payload: KillSwitchActivateRequest = KillSwitchActivateRequest(),
+    db: OrmSession = Depends(get_db),
+) -> KillSwitchActionResponse:
+    workspace_id, user_id = _resolve_kill_switch_actor(request, "agents:write")
+    return KillSwitchActionResponse(
+        **activate_kill_switch(db, workspace_id, user_id=user_id, reason=payload.reason)
+    )
+
+
+@router.post("/kill-switch/deactivate", response_model=KillSwitchStatusResponse)
+def release_ai_kill_switch(
+    request: Request,
+    db: OrmSession = Depends(get_db),
+) -> KillSwitchStatusResponse:
+    workspace_id, user_id = _resolve_kill_switch_actor(request, "agents:write")
+    return KillSwitchStatusResponse(
+        **deactivate_kill_switch(db, workspace_id, user_id=user_id)
     )

@@ -16,6 +16,7 @@ import ai.mock_provider  # noqa: F401
 from agents.tools import tool_registry
 from ai.gemini_provider import GeminiUnavailableError, gemini_provider
 from ai.provider import ai_provider_registry
+from ai.tone import detect_user_tone
 from core.types import AgentId, LeadStatus, LeadTemperature
 from domains.real_estate.calculators import calculate_emi, format_inr, format_lakhs
 
@@ -49,8 +50,10 @@ class SalesAgent(BaseAgent):
 
     def process_message(self, message: str, context: AgentContext) -> AgentResponse:
         """Process incoming user message and generate a grounded, actionable response."""
+        # Step 1: Understand Intent AND Tone FIRST before composing response
         rules_ai = ai_provider_registry.get("mock")
         use_gemini = gemini_provider.is_configured()
+        tone_info = detect_user_tone(message)
         nlu = rules_ai.extract_intent(message, context.customer_profile)
 
         # Let Gemini refine intent extraction when configured (with deterministic fallback)
@@ -89,6 +92,7 @@ class SalesAgent(BaseAgent):
         suggestions: list[str] = []
         metadata: dict[str, Any] = {
             "nlu": nlu,
+            "tone": tone_info,
             "simulated": not use_gemini,
             "model": gemini_provider.model_name if use_gemini else "rules",
         }
@@ -120,14 +124,22 @@ class SalesAgent(BaseAgent):
                 "has_site_visit": True,
             }
 
-            reply = (
-                "🎉 **Shandaar! Site Visit Confirm Ho Gayi Hai!**\n\n"
-                "Aapki site visit **is Shanivar (Saturday) subah 11:30 AM** ke liye book kar di gayi hai.\n\n"
-                "📍 **Location:** VTP Blue Waters / Kumar Megapolis Experience Center\n"
-                "👤 **Assigned Executive:** Rahul Sharma (+91-9876543210)\n\n"
-                "Hamare executive aapko 1 ghante pehle call karke direction aur gate pass share karenge. "
-                "Kya aapko koi specific payment plan ya loan documentation ki details chahiye?"
-            )
+            if tone_info["language_code"] == "en":
+                reply = (
+                    "Site Visit Confirmed!\n\n"
+                    "I've scheduled your visit for **this Saturday at 11:30 AM** at the VTP Blue Waters / Kumar Megapolis Experience Center.\n\n"
+                    "Your dedicated coordinator **Rahul Sharma (+91-9876543210)** will call an hour before with directions and your gate pass. "
+                    "Would you also like me to share the payment schedule or loan details?"
+                )
+            else:
+                reply = (
+                    "🎉 **Shandaar! Site Visit Confirm Ho Gayi Hai!**\n\n"
+                    "Aapki site visit **is Shanivar (Saturday) subah 11:30 AM** ke liye book kar di gayi hai.\n\n"
+                    "📍 **Location:** VTP Blue Waters / Kumar Megapolis Experience Center\n"
+                    "👤 **Assigned Executive:** Rahul Sharma (+91-9876543210)\n\n"
+                    "Hamare executive aapko 1 ghante pehle call karke direction aur gate pass share karenge. "
+                    "Kya aapko koi specific payment plan ya loan documentation ki details chahiye?"
+                )
             suggestions = [
                 "EMI calculator details dikhao",
                 "Project brochure WhatsApp par bhejo",
@@ -313,12 +325,19 @@ class SalesAgent(BaseAgent):
                     reply = None
 
             if not reply:
-                reply = (
-                    "Namaste! Main PONDO ka AI Sales Assistant hoon.\n\n"
-                    "Aap Pune ke prime locations (Baner, Wakad, Hinjewadi, Kharadi, Viman Nagar) mein "
-                    "apne budget aur requirement ke mutabiq RERA-verified properties search kar sakte hain.\n\n"
-                    "Bataiye, aap kis area mein property dekh rahe hain aur aapka preferred budget kya hai?"
-                )
+                if tone_info["language_code"] == "en":
+                    reply = (
+                        "I'm here to help! Tell me what you're looking for — whether it's finding a verified property in Pune, "
+                        "checking EMI options, or having me reach out and negotiate with a client on WhatsApp — "
+                        "and I'll take care of it step by step."
+                    )
+                else:
+                    reply = (
+                        "Namaste! Main PONDO AI hoon.\n\n"
+                        "Aap mujhse Pune ke prime locations mein verified properties search karne, EMI check karne, "
+                        "ya WhatsApp par kisi client se baat aur deal negotiate karne ke liye keh sakte hain.\n\n"
+                        "Batayiye, abhi main aapki kis tarah madad karoon?"
+                    )
             suggestions = [
                 "Baner mein 3BHK chahiye budget 90 lakh tak",
                 "Hinjewadi mein 2BHK options dikhao",
@@ -350,11 +369,12 @@ class SalesAgent(BaseAgent):
                 synthesized = gemini_provider.synthesize_reply(
                     customer_message=message,
                     agent_name=self._config.name,
-                    agent_instructions=self._config.instructions,
+                    agent_instructions=f"{self._config.instructions}\n{tone_info['human_guidance']}",
                     tool_name=intent_type.lower(),
                     tool_success=True,
                     tool_output=tool_data,
                     tool_error=None,
+                    communication_guidance=tone_info["human_guidance"],
                 )
                 if synthesized and synthesized.strip():
                     reply = synthesized.strip()

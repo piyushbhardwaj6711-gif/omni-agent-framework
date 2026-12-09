@@ -316,6 +316,12 @@ def publish_agent(
     agent_id: str,
     published_by: Optional[str],
 ) -> Agent:
+    from core.kill_switch import is_kill_switch_active
+
+    if is_kill_switch_active(db, workspace_id):
+        raise AgentConflict(
+            "AI Kill Switch is currently active — deactivate it before publishing or activating agents."
+        )
     agent = _get_agent_or_404(db, workspace_id=workspace_id, agent_id=agent_id)
     if agent.status == "active":
         raise AgentConflict("This agent is already active.")

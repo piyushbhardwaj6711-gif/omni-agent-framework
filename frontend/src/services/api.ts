@@ -1,11 +1,14 @@
 ﻿import type {
   AgentResponse,
+  ChatSessionSummary,
   Conversation,
   DashboardData,
+  KillSwitchStatus,
   Lead,
   LeadScoreBreakdown,
   NextBestAction,
   Property,
+  WorkspaceSuggestionsResponse,
 } from './types';
 import type {
   Agent,
@@ -112,6 +115,19 @@ class ApiClient {
       return undefined as T;
     }
     return response.json() as Promise<T>;
+  }
+
+  async listConversations(): Promise<{
+    conversations: ChatSessionSummary[];
+    total: number;
+  }> {
+    return this.request('/conversations');
+  }
+
+  async deleteConversation(conversationId: string): Promise<{ success: boolean }> {
+    return this.request(`/conversations/${encodeURIComponent(conversationId)}`, {
+      method: 'DELETE',
+    });
   }
 
   async startConversation(): Promise<{
@@ -505,6 +521,83 @@ class ApiClient {
     return this.request('/connectors/whatsapp/deals/start-all', {
       method: 'POST',
       body: JSON.stringify(payload || {}),
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Customer Reports & Scheduled Tasks
+  // -------------------------------------------------------------------------
+
+  async listWhatsAppCustomerReports(limit = 100): Promise<any> {
+    return this.request(`/connectors/whatsapp/customers/reports?limit=${limit}`);
+  }
+
+  async refreshWhatsAppCustomerReport(customerId: string): Promise<any> {
+    return this.request(
+      `/connectors/whatsapp/customers/${encodeURIComponent(customerId)}/report/refresh`,
+      { method: 'POST' },
+    );
+  }
+
+  async listWhatsAppSchedules(statusFilter?: string, customerId?: string): Promise<any> {
+    const q = new URLSearchParams();
+    if (statusFilter && statusFilter !== 'all') q.set('status', statusFilter);
+    if (customerId) q.set('customer_id', customerId);
+    const qs = q.toString();
+    return this.request(`/connectors/whatsapp/schedules${qs ? `?${qs}` : ''}`);
+  }
+
+  async createWhatsAppSchedule(payload: any): Promise<any> {
+    return this.request('/connectors/whatsapp/schedules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async pauseWhatsAppSchedule(taskId: string): Promise<any> {
+    return this.request(`/connectors/whatsapp/schedules/${encodeURIComponent(taskId)}/pause`, {
+      method: 'POST',
+    });
+  }
+
+  async resumeWhatsAppSchedule(taskId: string): Promise<any> {
+    return this.request(`/connectors/whatsapp/schedules/${encodeURIComponent(taskId)}/resume`, {
+      method: 'POST',
+    });
+  }
+
+  async cancelWhatsAppSchedule(taskId: string): Promise<any> {
+    return this.request(`/connectors/whatsapp/schedules/${encodeURIComponent(taskId)}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  async getWorkspaceSuggestions(): Promise<WorkspaceSuggestionsResponse> {
+    return this.request('/conversations/workspace-suggestions');
+  }
+
+  async getKillSwitchStatus(): Promise<KillSwitchStatus> {
+    return this.request('/workspaces/kill-switch');
+  }
+
+  async activateKillSwitch(
+    reason = 'Emergency AI Kill Switch pressed by user',
+  ): Promise<KillSwitchStatus> {
+    return this.request('/workspaces/kill-switch/activate', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  async deactivateKillSwitch(): Promise<KillSwitchStatus> {
+    return this.request('/workspaces/kill-switch/deactivate', {
+      method: 'POST',
+    });
+  }
+
+  async runNowWhatsAppSchedule(taskId: string): Promise<any> {
+    return this.request(`/connectors/whatsapp/schedules/${encodeURIComponent(taskId)}/run-now`, {
+      method: 'POST',
     });
   }
 }

@@ -24,10 +24,11 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from config.settings import settings
+from core.kill_switch import is_kill_switch_active
 from connectors import service
 from connectors.dependencies import ConnectorActor, require_connector_permission
 from connectors.schemas import ConnectorListResponse, ConnectorOut
-from connectors.whatsapp import bridge, deals, inbox
+from connectors.whatsapp import bridge, deals, inbox, reports, scheduler
 from connectors.whatsapp import service as whatsapp_service
 from connectors.whatsapp.client import WhatsAppApiError, whatsapp_client
 from connectors.whatsapp.crypto import decrypt_secret
@@ -49,6 +50,7 @@ from connectors.whatsapp.schemas import (
     WhatsAppEmbeddedSignupCompleteRequest,
     WhatsAppEmbeddedSignupStartRequest,
     WhatsAppEmbeddedSignupStartResponse,
+    WhatsAppScheduledTaskCreateRequest,
     WhatsAppSettingsUpdateRequest,
     WhatsAppStatusResponse,
     WhatsAppTestMessageRequest,
@@ -450,6 +452,11 @@ def resume_conversation_ai(
     actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if is_kill_switch_active(db, actor.workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail="AI Kill Switch is active — deactivate it before resuming AI on conversations.",
+        )
     conv = inbox.handoff_to_ai(db, actor.workspace_id, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
@@ -511,6 +518,16 @@ def get_whatsapp_conversation_executions(
     }
 
 
+@router.get("/whatsapp/customers/reports")
+def list_whatsapp_customer_reports(
+    limit: int = Query(100, ge=1, le=200),
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    items = reports.list_customer_reports(db, actor.workspace_id, limit=limit)
+    return {"reports": items, "total": len(items)}
+
+
 @router.get("/whatsapp/customers/{customer_id}")
 def get_whatsapp_customer(
     customer_id: str,
@@ -520,7 +537,35 @@ def get_whatsapp_customer(
     cust = inbox.get_customer(db, actor.workspace_id, customer_id)
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found.")
+    cust["report"] = reports.get_customer_report(db, actor.workspace_id, customer_id)
+    cust["schedules"] = scheduler.list_scheduled_tasks(
+        db, actor.workspace_id, customer_id=customer_id, limit=20
+    )
     return cust
+
+
+@router.get("/whatsapp/customers/{customer_id}/report")
+def get_whatsapp_customer_report(
+    customer_id: str,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    rep = reports.get_customer_report(db, actor.workspace_id, customer_id)
+    if not rep:
+        raise HTTPException(status_code=404, detail="Customer report not found.")
+    return {"report": rep}
+
+
+@router.post("/whatsapp/customers/{customer_id}/report/refresh")
+def refresh_whatsapp_customer_report(
+    customer_id: str,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    rep = reports.refresh_customer_report(db, actor.workspace_id, customer_id, use_llm=True)
+    if not rep:
+        raise HTTPException(status_code=404, detail="Customer not found.")
+    return {"report": rep}
 
 
 @router.patch("/whatsapp/customers/{customer_id}")
@@ -588,6 +633,11 @@ def start_all_pending_deals(
     actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if is_kill_switch_active(db, actor.workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail="AI Kill Switch is active — deactivate it before starting deal outreach.",
+        )
     pending = deals.list_deals(db, actor.workspace_id, status_filter="pending")
     started = []
     failed = []
@@ -631,6 +681,11 @@ def start_whatsapp_deal_negotiation(
     actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if is_kill_switch_active(db, actor.workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail="AI Kill Switch is active — deactivate it before starting deal outreach.",
+        )
     try:
         return deals.start_deal_negotiation(
             db,
@@ -645,6 +700,143 @@ def start_whatsapp_deal_negotiation(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (RuntimeError, WhatsAppApiError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Tasks, Recurring Follow-ups & Self-Reminders
+# ---------------------------------------------------------------------------
+
+
+@router.get("/whatsapp/schedules")
+def list_whatsapp_schedules(
+    status_filter: Optional[str] = Query(None, alias="status"),
+    customer_id: Optional[str] = Query(None),
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    items = scheduler.list_scheduled_tasks(
+        db, actor.workspace_id, status_filter=status_filter, customer_id=customer_id
+    )
+    return {"schedules": items, "total": len(items)}
+
+
+@router.post("/whatsapp/schedules", status_code=status.HTTP_201_CREATED)
+def create_whatsapp_schedule(
+    payload: WhatsAppScheduledTaskCreateRequest,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if is_kill_switch_active(db, actor.workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail="AI Kill Switch is active — deactivate it before creating new scheduled AI tasks.",
+        )
+    from datetime import datetime, timedelta, timezone as dt_timezone
+
+    parsed = scheduler.parse_schedule_expression(payload.schedule_text or "") if payload.schedule_text else None
+    if payload.next_run_at_iso:
+        try:
+            dt = datetime.fromisoformat(payload.next_run_at_iso.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(dt_timezone.utc).replace(tzinfo=None)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid next_run_at_iso: {exc}") from exc
+        mode = payload.schedule_mode or "once"
+        interval_mins = payload.interval_minutes
+        max_runs = payload.max_runs or (5 if mode != "once" else 1)
+        run_at_str = dt.strftime("%H:%M")
+    elif parsed:
+        dt = parsed["next_run_utc"]
+        mode = parsed["schedule_mode"] if payload.schedule_mode == "once" else payload.schedule_mode
+        interval_mins = payload.interval_minutes or parsed["interval_minutes"]
+        max_runs = payload.max_runs or parsed["max_runs"]
+        run_at_str = parsed["run_at_time_str"]
+    else:
+        dt = datetime.now(dt_timezone.utc).replace(tzinfo=None) + timedelta(minutes=60)
+        mode = payload.schedule_mode or "once"
+        interval_mins = payload.interval_minutes
+        max_runs = payload.max_runs or (5 if mode != "once" else 1)
+        run_at_str = None
+
+    task = scheduler.create_scheduled_task(
+        db,
+        workspace_id=actor.workspace_id,
+        customer_phone=payload.customer_phone,
+        customer_name=payload.customer_name,
+        title=payload.title,
+        instructions=payload.instructions or payload.title,
+        task_type=payload.task_type,
+        created_by="owner",
+        next_run_at=dt,
+        schedule_mode=mode,
+        interval_minutes=interval_mins,
+        run_at_time_str=run_at_str,
+        max_runs=max_runs,
+        stop_on_customer_reply=payload.stop_on_customer_reply,
+        deal_id=payload.deal_id,
+        deal_payload=payload.deal_payload,
+        agent_id=payload.agent_id,
+    )
+    return {"schedule": task}
+
+
+@router.post("/whatsapp/schedules/{task_id}/pause")
+def pause_whatsapp_schedule(
+    task_id: str,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    task = scheduler.update_task_status(db, actor.workspace_id, task_id, "paused")
+    if not task:
+        raise HTTPException(status_code=404, detail="Scheduled task not found.")
+    return {"schedule": task}
+
+
+@router.post("/whatsapp/schedules/{task_id}/resume")
+def resume_whatsapp_schedule(
+    task_id: str,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if is_kill_switch_active(db, actor.workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail="AI Kill Switch is active — deactivate it before resuming scheduled tasks.",
+        )
+    task = scheduler.update_task_status(db, actor.workspace_id, task_id, "scheduled")
+    if not task:
+        raise HTTPException(status_code=404, detail="Scheduled task not found.")
+    return {"schedule": task}
+
+
+@router.post("/whatsapp/schedules/{task_id}/cancel")
+def cancel_whatsapp_schedule(
+    task_id: str,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    task = scheduler.update_task_status(db, actor.workspace_id, task_id, "cancelled")
+    if not task:
+        raise HTTPException(status_code=404, detail="Scheduled task not found.")
+    return {"schedule": task}
+
+
+@router.post("/whatsapp/schedules/{task_id}/run-now")
+def run_whatsapp_schedule_now(
+    task_id: str,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if is_kill_switch_active(db, actor.workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail="AI Kill Switch is active — deactivate it before running AI tasks.",
+        )
+    try:
+        task = scheduler.execute_single_task(db, task_id, workspace_id=actor.workspace_id)
+        return {"schedule": task}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 # ---------------------------------------------------------------------------

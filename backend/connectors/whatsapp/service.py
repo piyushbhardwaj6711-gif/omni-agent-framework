@@ -16,7 +16,7 @@ from agents.execution_engine import execute_for_whatsapp
 from config.settings import settings
 from db.base import open_session, utcnow
 from db.models import AuthAuditLog, WhatsAppConnection, WhatsAppConversation, WhatsAppMessage, Workspace
-from . import bridge, deals, inbox
+from . import bridge, deals, inbox, reports, scheduler
 from .client import WhatsAppApiError, whatsapp_client
 from .crypto import decrypt_secret, encrypt_secret
 from .schemas import (
@@ -809,6 +809,7 @@ def send_operator_message(
     db.commit()
     db.refresh(out_msg)
     inbox.update_conversation_on_message(db, conv, out_msg)
+    reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
 
     return inbox._msg_to_dict(out_msg)
 
@@ -874,6 +875,7 @@ def send_operator_template(
     db.commit()
     db.refresh(out_msg)
     inbox.update_conversation_on_message(db, conv, out_msg)
+    reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
 
     return inbox._msg_to_dict(out_msg)
 
@@ -1003,13 +1005,17 @@ def _process_verified_inbound_message(
     db.commit()
     inbox.update_conversation_on_message(db, conv, inbound_record)
 
-    if conn.automation_paused or inbox.is_human_handled(db, conv.id):
+    from core.kill_switch import is_kill_switch_active
+
+    if is_kill_switch_active(db, conn.workspace_id) or conn.automation_paused or inbox.is_human_handled(db, conv.id):
         logger.info(
-            "Skipping AI reply for conversation %s (automation_paused=%s, handler=%s)",
+            "Skipping AI reply for conversation %s (kill_switch=%s, automation_paused=%s, handler=%s)",
             conv.id,
+            is_kill_switch_active(db, conn.workspace_id),
             conn.automation_paused,
             conv.handler_type,
         )
+        reports.refresh_customer_report(db, conn.workspace_id, customer.id, use_llm=False)
         return 1
 
     recent_msgs = (
@@ -1038,6 +1044,7 @@ def _process_verified_inbound_message(
             "phone": f"+{from_phone.lstrip('+')}",
             "active_task": conv.subject or "",
             "notes": customer.notes or "",
+            "communication_guidance": reports.get_communication_guidance_for_customer(customer),
         },
         history=history,
         agent_id=(active_deal.agent_id if active_deal and active_deal.agent_id else None)
@@ -1071,6 +1078,11 @@ def _process_verified_inbound_message(
         conv.status = "paused" if outcome.intent == "CUSTOMER_DEESCALATED" else "human_handling"
         conv.updated_at = utcnow()
         db.commit()
+        if outcome.intent == "CUSTOMER_DEESCALATED":
+            for active_sched in scheduler.list_scheduled_tasks(
+                db, conn.workspace_id, status_filter="scheduled", customer_id=customer.id
+            ):
+                scheduler.update_task_status(db, conn.workspace_id, active_sched["id"], "paused")
         _record_audit(
             db,
             workspace_id=conn.workspace_id,
@@ -1081,6 +1093,34 @@ def _process_verified_inbound_message(
                 "reason": outcome.escalation_reason,
             },
         )
+    elif outcome.self_reminder_request:
+        try:
+            sr_parsed = outcome.self_reminder_request.get("parsed") or scheduler.parse_schedule_expression(
+                str(outcome.self_reminder_request.get("time_expression") or "")
+            )
+            if sr_parsed:
+                scheduler.create_scheduled_task(
+                    db,
+                    workspace_id=conn.workspace_id,
+                    customer_phone=customer.phone,
+                    customer_name=customer.name or contact_name,
+                    title=str(outcome.self_reminder_request.get("reason") or "AI Follow-up Reminder"),
+                    instructions=conv.subject[5:].strip() if (conv.subject or "").startswith("TASK:") else str(outcome.self_reminder_request.get("reason") or "Follow up warmly with customer."),
+                    task_type="SELF_REMINDER",
+                    created_by="ai_self_reminder",
+                    next_run_at=sr_parsed["next_run_utc"],
+                    schedule_mode=sr_parsed["schedule_mode"],
+                    interval_minutes=sr_parsed["interval_minutes"],
+                    run_at_time_str=sr_parsed["run_at_time_str"],
+                    max_runs=sr_parsed["max_runs"],
+                    stop_on_customer_reply=True,
+                    deal_id=active_deal.id if active_deal else None,
+                    agent_id=conv.agent_id or conn.agent_id,
+                    conversation_id=conv.id,
+                    customer_id=customer.id,
+                )
+        except Exception as exc:
+            logger.debug("AI self-reminder scheduling skipped: %s", exc)
 
     try:
         send_res = bridge.dispatch_whatsapp_text(
@@ -1114,6 +1154,7 @@ def _process_verified_inbound_message(
         db.add(outbound_record)
         db.commit()
         inbox.update_conversation_on_message(db, conv, outbound_record)
+        reports.refresh_customer_report(db, conn.workspace_id, customer.id, use_llm=False)
         return 1
     except Exception as exc:
         logger.error("Failed to send WhatsApp reply to %s: %s", from_phone, exc)

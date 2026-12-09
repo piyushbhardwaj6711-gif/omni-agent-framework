@@ -24,6 +24,7 @@ from agents.base import AgentContext, agent_registry
 from agents.tools import ToolResult, tool_registry
 from ai.gemini_provider import GeminiUnavailableError, gemini_provider
 from ai.provider import ai_provider_registry
+from ai.tone import detect_user_tone
 from application.conversation_service import conversation_service
 from core.types import AgentId, ConversationId, TenantId
 from db.models import Agent as DbAgent, WhatsAppDeal
@@ -83,6 +84,7 @@ class AgentExecutionOutcome:
     agent_id: Optional[str] = None
     agent_name: str = "PONDO AI Sales Agent"
     engine_source: str = "rules"
+    self_reminder_request: Optional[dict[str, Any]] = None
 
 
 # Deterministic customer frustration / opt-out signals (English, Hinglish, Hindi)
@@ -151,6 +153,22 @@ def execute_for_whatsapp(
 ) -> AgentExecutionOutcome:
     """Process an inbound WhatsApp message via the workspace's AI agent safely."""
     started = time.perf_counter()
+
+    from core.kill_switch import is_kill_switch_active
+
+    if is_kill_switch_active(db, workspace_id):
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return AgentExecutionOutcome(
+            reply_text="AI Kill Switch is currently active — all autonomous AI actions are halted.",
+            intent="KILL_SWITCH_ACTIVE",
+            tool_name="ai_kill_switch",
+            success=False,
+            error_message="AI Kill Switch is active for this workspace.",
+            duration_ms=elapsed,
+            agent_id=agent_id,
+            agent_name="AI Kill Switch Guard",
+            engine_source="kill_switch_guard",
+        )
 
     # 1. Resolve DB agent (if bound) and validate workspace & status
     db_agent: Optional[DbAgent] = None
@@ -292,14 +310,45 @@ def execute_for_whatsapp(
 
     allowed_tools = _allowed_tools_for_agent(db_agent)
     effective_instructions = agent_instructions
+    tone_info = detect_user_tone(customer_message)
+    comm_guidance = str((customer_profile or {}).get("communication_guidance") or "").strip()
+    combined_guidance = " | ".join(
+        p for p in [tone_info["human_guidance"], comm_guidance] if p
+    )
+    effective_instructions = (
+        f"{effective_instructions}\n"
+        f"Intent & Tone First Protocol: First understand the user's intent and emotional tone ({tone_info['tone']}), "
+        "speak to them warmly like a normal everyday human matching that tone, and then give the clear result.\n"
+        f"Adaptation Guidance: {combined_guidance}"
+    ).strip()
     active_task = (customer_profile or {}).get("active_task")
     if active_task and str(active_task).startswith("TASK:"):
         effective_instructions = (
-            f"{agent_instructions}\n"
+            f"{effective_instructions}\n"
             f"Active Workspace Task for this contact: {active_task[5:].strip()}\n"
             "Politely guide the conversation in the user's language and ask helpful clarifying questions "
             "to complete this task cleanly. If the user declines or says they are busy, respect it immediately."
         ).strip()
+
+    # Check whether the customer explicitly asked to follow up at a later time
+    deterministic_followup: Optional[dict[str, Any]] = None
+    try:
+        from connectors.whatsapp import scheduler as _wa_sched
+
+        if re.search(
+            r"\b(remind|call\s+me|msg\s+me|message\s+me|text\s+me|ping\s+me|talk|baad\s+mein|kal|tomorrow|later|busy|after\s+\d+|in\s+\d+|baje|a\.?\s*m\.?|p\.?\s*m\.?)\b",
+            customer_message or "",
+            re.IGNORECASE,
+        ):
+            parsed_fu = _wa_sched.parse_schedule_expression(customer_message)
+            if parsed_fu:
+                deterministic_followup = {
+                    "time_expression": customer_message,
+                    "reason": "Customer requested follow-up at their preferred time",
+                    "parsed": parsed_fu,
+                }
+    except Exception:
+        deterministic_followup = None
 
     # 3b. Active Deal Negotiation Loop (deterministic boundary checks + Gemini phrasing)
     if deal is not None and deal.status in ("pending", "negotiating"):
@@ -329,7 +378,7 @@ def execute_for_whatsapp(
             deal=deal,
             customer_message=customer_message,
             agent_name=agent_name,
-            agent_instructions=agent_instructions,
+            agent_instructions=effective_instructions,
         )
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
@@ -345,6 +394,31 @@ def execute_for_whatsapp(
             agent_id=db_agent.id if db_agent else None,
             agent_name=agent_name,
             engine_source="deal_negotiator",
+            self_reminder_request=deterministic_followup,
+        )
+
+    # Enforce agent tool capability boundary deterministically before invoking LLM
+    rules_provider = ai_provider_registry.get("mock")
+    pre_nlu = rules_provider.extract_intent(customer_message, customer_profile)
+    pre_intent = str(pre_nlu.get("intent_type") or "GENERAL")
+    pre_mapped_tool = INTENT_TO_TOOL.get(pre_intent)
+    if db_agent is not None and pre_mapped_tool and pre_mapped_tool not in allowed_tools:
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return AgentExecutionOutcome(
+            reply_text=(
+                f"Namaste! Main {agent_name} hoon. ({agent_purpose}) "
+                "Yeh specific action mere current permissions mein enabled nahi hai — "
+                "kya main aapki general inquiry mein madad karoon ya aapko human specialist se connect karoon?"
+            ),
+            intent=pre_intent,
+            tool_name=pre_mapped_tool,
+            tool_input=pre_nlu,
+            success=False,
+            error_message=f"Tool '{pre_mapped_tool}' is not in agent '{agent_name}' capabilities.",
+            duration_ms=elapsed,
+            agent_id=db_agent.id,
+            agent_name=agent_name,
+            engine_source="rules_permission_guard",
         )
 
     # 4. Try Gemini AI Orchestration if configured
@@ -424,8 +498,16 @@ def execute_for_whatsapp(
                     tool_success=tool_res.success,
                     tool_output=tool_res.data,
                     tool_error=tool_res.error,
+                    communication_guidance=combined_guidance,
                 )
                 elapsed = int((time.perf_counter() - started) * 1000)
+                sr_block = plan.get("self_reminder") if isinstance(plan.get("self_reminder"), dict) else None
+                self_rem = deterministic_followup
+                if not self_rem and sr_block and sr_block.get("needed") and sr_block.get("time_expression"):
+                    self_rem = {
+                        "time_expression": str(sr_block.get("time_expression")),
+                        "reason": str(sr_block.get("reason") or "AI follow-up reminder"),
+                    }
                 return AgentExecutionOutcome(
                     reply_text=reply,
                     intent=intent,
@@ -438,11 +520,19 @@ def execute_for_whatsapp(
                     agent_id=db_agent.id if db_agent else None,
                     agent_name=agent_name,
                     engine_source="gemini",
+                    self_reminder_request=self_rem,
                 )
 
             draft_reply = str(plan.get("draft_reply") or "").strip()
             if draft_reply:
                 elapsed = int((time.perf_counter() - started) * 1000)
+                sr_block = plan.get("self_reminder") if isinstance(plan.get("self_reminder"), dict) else None
+                self_rem = deterministic_followup
+                if not self_rem and sr_block and sr_block.get("needed") and sr_block.get("time_expression"):
+                    self_rem = {
+                        "time_expression": str(sr_block.get("time_expression")),
+                        "reason": str(sr_block.get("reason") or "AI follow-up reminder"),
+                    }
                 return AgentExecutionOutcome(
                     reply_text=draft_reply,
                     intent=intent,
@@ -451,6 +541,7 @@ def execute_for_whatsapp(
                     agent_id=db_agent.id if db_agent else None,
                     agent_name=agent_name,
                     engine_source="gemini",
+                    self_reminder_request=self_rem,
                 )
         except (GeminiUnavailableError, Exception) as exc:
             logger.warning("Gemini unavailable, falling back to rules engine: %s", exc)
@@ -523,6 +614,7 @@ def execute_for_whatsapp(
             agent_id=db_agent.id if db_agent else None,
             agent_name=agent_name,
             engine_source="rules",
+            self_reminder_request=deterministic_followup,
         )
     except Exception as exc:
         elapsed = int((time.perf_counter() - started) * 1000)

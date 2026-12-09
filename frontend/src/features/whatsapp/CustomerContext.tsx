@@ -3,13 +3,17 @@ import {
   Activity,
   ArrowLeft,
   Bot,
+  Brain,
   Briefcase,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Save,
+  Sparkles,
   User,
   XCircle,
 } from 'lucide-react';
+import { refreshWhatsAppCustomerReport } from '../../services/connectors';
 import type { Agent } from '../../services/agentTypes';
 import type {
   AgentExecutionRecord,
@@ -46,6 +50,7 @@ export default function CustomerContext({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [savedFlag, setSavedFlag] = useState(false);
+  const [refreshingRep, setRefreshingRep] = useState(false);
 
   useEffect(() => {
     setName(customer?.name || '');
@@ -175,6 +180,91 @@ export default function CustomerContext({
           </div>
         )}
       </div>
+
+      {/* AI Customer Report & Communication Adaptation */}
+      {customer?.report && (
+        <div className="p-4 border-b border-bronze-faint space-y-2.5 bg-canvas-overlay/40">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Brain className="w-4 h-4 text-brand-500 shrink-0" />
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-ivory truncate">
+                AI Customer Report
+              </h3>
+            </div>
+            <button
+              type="button"
+              disabled={refreshingRep}
+              onClick={async () => {
+                if (!customer) return;
+                setRefreshingRep(true);
+                try {
+                  await refreshWhatsAppCustomerReport(customer.id);
+                  await onUpdateCustomer({});
+                } finally {
+                  setRefreshingRep(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-bronze px-2 py-0.5 text-[10px] font-medium text-ivory hover:border-brand-500 disabled:opacity-50"
+            >
+              <Sparkles className={`w-2.5 h-2.5 text-brand-500 ${refreshingRep ? 'animate-pulse' : ''}`} />
+              {refreshingRep ? 'Updating…' : 'Refresh'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+            <span className="rounded-full border border-brand-500/40 bg-brand-100/60 px-2 py-0.5 font-semibold text-brand-700 capitalize">
+              {customer.report.interest_level.replace('_', ' ')}
+            </span>
+            <span className="rounded-full border border-bronze-faint bg-canvas-soft px-2 py-0.5 text-ivory-muted capitalize">
+              {customer.report.sentiment}
+            </span>
+            <span className="rounded-full border border-bronze-faint bg-canvas-soft px-2 py-0.5 text-ivory-muted">
+              {customer.report.communication_profile.language}
+            </span>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-ivory">
+            {customer.report.summary}
+          </p>
+
+          <p className="text-[10px] text-ivory-muted">
+            <strong className="text-ivory">Intent:</strong> {customer.report.detected_intent}
+          </p>
+          <div className="space-y-1.5 pt-1">
+            {customer.report.owner_suggestion && (
+              <div className="rounded-lg border border-bronze-faint bg-canvas-soft/75 p-2 text-[10px]">
+                <span className="font-semibold text-ivory block">What You Should Do:</span>
+                <span className="text-ivory-muted leading-snug">
+                  {customer.report.owner_suggestion}
+                </span>
+              </div>
+            )}
+            <div className="rounded-lg border border-brand-500/30 bg-brand-100/35 p-2 text-[10px]">
+              <span className="font-semibold text-brand-700 block">What PONDO Should Do:</span>
+              <span className="text-ivory leading-snug">
+                {customer.report.pondo_suggestion || customer.report.next_recommended_action}
+              </span>
+            </div>
+          </div>
+
+          {customer.schedules && customer.schedules.filter((s) => s.status === 'scheduled').length > 0 && (
+            <div className="pt-1.5 border-t border-bronze-faint space-y-1">
+              <p className="text-[10px] font-semibold text-ivory flex items-center gap-1">
+                <CalendarClock className="w-3 h-3 text-brand-500" />
+                Upcoming Schedules
+              </p>
+              {customer.schedules
+                .filter((s) => s.status === 'scheduled')
+                .slice(0, 3)
+                .map((s) => (
+                  <p key={s.id} className="text-[10px] text-ivory-muted truncate">
+                    • {s.title} ({s.schedule_mode})
+                  </p>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Active Deal Guardrails */}
       {conversation.active_deal && (

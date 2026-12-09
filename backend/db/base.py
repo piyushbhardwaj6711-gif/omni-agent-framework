@@ -135,6 +135,22 @@ def _ensure_additive_columns(engine: Engine) -> None:
     from sqlalchemy import inspect, text
 
     inspector = inspect(engine)
+    if "workspaces" in inspector.get_table_names():
+        ws_existing = {col["name"] for col in inspector.get_columns("workspaces")}
+        ws_additions = {
+            "ai_kill_switch": "BOOLEAN NOT NULL DEFAULT 0",
+            "ai_kill_switch_at": "DATETIME",
+            "ai_kill_switch_by": "VARCHAR(64)",
+            "ai_kill_switch_reason": "VARCHAR(300) NOT NULL DEFAULT ''",
+        }
+        with engine.begin() as conn:
+            for col_name, col_type in ws_additions.items():
+                if col_name not in ws_existing:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE workspaces ADD COLUMN {col_name} {col_type}"
+                        )
+                    )
     if "whatsapp_connections" in inspector.get_table_names():
         existing = {col["name"] for col in inspector.get_columns("whatsapp_connections")}
         additions = {

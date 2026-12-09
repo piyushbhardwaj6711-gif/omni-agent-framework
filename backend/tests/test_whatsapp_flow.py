@@ -1007,6 +1007,7 @@ def test_single_thread_task_asking_and_deescalation():
                 headers=headers,
             )
             assert client.get("/api/connectors/whatsapp/bridge/status", headers=headers).json()["connected"] is True
+            assert client.get("/api/connectors/whatsapp/bridge/status", headers=headers).json()["connected"] is True
 
             # A. Single Conversation per normalized phone + Custom Task persistence
             cid1 = client.post("/api/conversations", headers=headers).json()["conversation_id"]
@@ -1180,6 +1181,440 @@ def test_single_thread_task_asking_and_deescalation():
         settings.whatsapp_bridge_secret = orig_secret
 
 
+def test_schedules_self_reminders_reports_and_chat_history():
+    print("  [SCHED + REPORT + CHAT-HIST] Testing Scheduling (11 AM / Recurring), Self-Reminders, Customer Reports & Previous Chats...")
+    from application.conversation_service import conversation_service
+    from connectors.whatsapp import bridge as wa_bridge
+
+    init_db()
+    ws_id = "ws-wa-test-01"
+    other_ws = "ws-wa-test-02"
+    user_id = "user-wa-tester-01"
+    negotiator_id = "ag-wa-negotiator-01"
+    token1, _ = create_access_token(user_id=user_id, workspace_id=ws_id, role="owner")
+    token2, _ = create_access_token(user_id="user-wa-tester-02", workspace_id=other_ws, role="owner")
+    headers = {"Authorization": f"Bearer {token1}"}
+    headers2 = {"Authorization": f"Bearer {token2}"}
+
+    sent_log: list[dict[str, str]] = []
+    orig_start = wa_bridge.start_session
+    orig_status = wa_bridge.get_session_status
+    orig_send = wa_bridge.send_text_message
+    orig_disc = wa_bridge.disconnect_session
+    orig_secret = settings.whatsapp_bridge_secret
+
+    try:
+        settings.whatsapp_bridge_secret = "chat_wa_secret_3"
+        wa_bridge.start_session = lambda w, phone_number="", mode="qr", reset=True: {
+            "workspaceId": w,
+            "status": "qr_ready",
+            "qrDataUrl": "data:image/png;base64,FAKEQR",
+            "displayPhoneNumber": "+919876543210",
+        }
+        wa_bridge.get_session_status = lambda w: {
+            "workspaceId": w,
+            "status": "connected",
+            "displayPhoneNumber": "+919876543210",
+            "name": "Owner Linked WhatsApp",
+        }
+        wa_bridge.send_text_message = lambda w, to_phone, message: (
+            sent_log.append({"ws": w, "to": to_phone, "msg": message})
+            or {"messaging_product": "wa_web_bridge", "messages": [{"id": f"wa_sched_{len(sent_log)}"}]}
+        )
+        wa_bridge.disconnect_session = lambda w: {"ok": True}
+
+        with TestClient(app) as client:
+            client.post(
+                "/api/connectors/whatsapp/bridge/start",
+                json={"mode": "qr", "agent_id": negotiator_id},
+                headers=headers,
+            )
+            assert client.get("/api/connectors/whatsapp/bridge/status", headers=headers).json()["connected"] is True
+
+            # 1. Start Web Chat -> Order scheduled negotiation for 11 a.m.
+            c1 = client.post("/api/conversations", headers=headers).json()["conversation_id"]
+            c_del = client.post("/api/conversations", headers=headers).json()["conversation_id"]
+
+            sched_res = client.post(
+                f"/api/conversations/{c1}/messages",
+                json={
+                    "message": (
+                        "Negotiate with Neha +919844455566 at 11 a.m. for Aurelia 3BHK "
+                        "— asking 1.2 Cr, target 1.12 Cr, floor 1.05 Cr"
+                    )
+                },
+                headers=headers,
+            )
+            assert sched_res.status_code == 200, sched_res.text
+            sched_data = sched_res.json()
+            assert sched_data["metadata"].get("whatsapp_action") == "SCHEDULED_NEGOTIATE_DEAL", sched_data
+            sched_id = sched_data["metadata"]["schedule_id"]
+            assert len(sent_log) == 0, "Should wait until 11 AM instead of sending prematurely!"
+
+            # 2. Simulate server restart by clearing in-memory chat cache -> verify previous chat loads from DB
+            conversation_service._conversations.clear()
+            conversation_service._context_store.clear()
+
+            list_chats = client.get("/api/conversations", headers=headers)
+            assert list_chats.status_code == 200
+            chat_ids = [item["id"] for item in list_chats.json()["conversations"]]
+            assert c1 in chat_ids
+            assert c_del not in chat_ids, "Untouched 1-message draft must not clutter previous chat list"
+
+            reloaded = client.get(f"/api/conversations/{c1}", headers=headers)
+            assert reloaded.status_code == 200
+            assert len(reloaded.json()["messages"]) >= 3
+            assert client.delete(f"/api/conversations/{c_del}", headers=headers).status_code == 200
+
+            # 3. Verify scheduled task exists & run-now launches the deal negotiation cleanly
+            scheds_res = client.get("/api/connectors/whatsapp/schedules", headers=headers)
+            assert scheds_res.status_code == 200
+            neha_sched = next(s for s in scheds_res.json()["schedules"] if s["id"] == sched_id)
+            assert neha_sched["run_at_time_str"] == "11:00"
+            assert neha_sched["status"] == "scheduled"
+            assert client.get("/api/connectors/whatsapp/schedules", headers=headers2).json()["total"] == 0
+
+            run_res = client.post(f"/api/connectors/whatsapp/schedules/{sched_id}/run-now", headers=headers)
+            assert run_res.status_code == 200, run_res.text
+            assert run_res.json()["schedule"]["status"] == "completed"
+            assert run_res.json()["schedule"]["run_count"] == 1
+            assert len(sent_log) == 1
+            assert sent_log[0]["to"] == "919844455566"
+
+            # 4. Recurring follow-up ("again and again every 2 hours") stays scheduled after run-now + pause/resume
+            rec_create = client.post(
+                "/api/connectors/whatsapp/schedules",
+                json={
+                    "customer_phone": "+919844455566",
+                    "customer_name": "Neha",
+                    "title": "Follow up Aurelia 3BHK offer",
+                    "instructions": "Check if Neha reviewed our proposal gently.",
+                    "task_type": "FOLLOW_UP",
+                    "schedule_text": "Follow up again and again every 2 hours",
+                    "stop_on_customer_reply": False,
+                },
+                headers=headers,
+            )
+            assert rec_create.status_code == 201, rec_create.text
+            rec_id = rec_create.json()["schedule"]["id"]
+            assert rec_create.json()["schedule"]["schedule_mode"] == "interval"
+            assert rec_create.json()["schedule"]["interval_minutes"] == 120
+
+            rec_run = client.post(f"/api/connectors/whatsapp/schedules/{rec_id}/run-now", headers=headers)
+            assert rec_run.status_code == 200
+            assert rec_run.json()["schedule"]["run_count"] == 1
+            assert rec_run.json()["schedule"]["status"] == "scheduled"
+            assert len(sent_log) == 2
+
+            assert client.post(f"/api/connectors/whatsapp/schedules/{rec_id}/pause", headers=headers).json()["schedule"]["status"] == "paused"
+            assert client.post(f"/api/connectors/whatsapp/schedules/{rec_id}/resume", headers=headers).json()["schedule"]["status"] == "scheduled"
+            assert client.post(f"/api/connectors/whatsapp/schedules/{rec_id}/cancel", headers=headers).json()["schedule"]["status"] == "cancelled"
+
+            # 5. Customer asks to be messaged tomorrow at 11am on WhatsApp -> AI creates self-reminder automatically
+            in_sr = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "wa_neha_sr_1",
+                    "fromPhone": "919844455566",
+                    "contactName": "Neha",
+                    "text": "Main abhi meeting mein hoon bhai, kal subah 11 baje message karo please",
+                },
+                headers={"X-Bridge-Secret": "chat_wa_secret_3"},
+            )
+            assert in_sr.status_code == 200, in_sr.text
+            assert len(sent_log) == 3
+
+            scheds_after = client.get("/api/connectors/whatsapp/schedules", headers=headers).json()["schedules"]
+            assert any(
+                s["customer_phone"] == "919844455566" and s["created_by"] == "ai_self_reminder"
+                for s in scheds_after
+            ), scheds_after
+
+            # 6. Customer Intelligence Reports maintained & Hinglish style detected
+            reps_res = client.get("/api/connectors/whatsapp/customers/reports", headers=headers)
+            assert reps_res.status_code == 200
+            reps = reps_res.json()["reports"]
+            neha_rep = next(r for r in reps if r["customer_phone"] == "919844455566")
+            assert "Hinglish" in neha_rep["communication_profile"]["language"], neha_rep
+            assert neha_rep["summary"]
+            assert neha_rep["owner_suggestion"]
+            assert neha_rep["pondo_suggestion"]
+            assert neha_rep["next_recommended_action"]
+            highlights = neha_rep.get("conversation_highlights") or []
+            assert any(h["sender"] == "PONDO AI" for h in highlights), highlights
+            assert any(h["sender"] == "Customer" for h in highlights), highlights
+
+            ref_res = client.post(
+                f"/api/connectors/whatsapp/customers/{neha_rep['customer_id']}/report/refresh",
+                headers=headers,
+            )
+            assert ref_res.status_code == 200
+            assert ref_res.json()["report"]["customer_id"] == neha_rep["customer_id"]
+            assert client.get("/api/connectors/whatsapp/customers/reports", headers=headers2).json()["total"] == 0
+
+            client.post("/api/connectors/whatsapp/disconnect", headers=headers)
+    finally:
+        wa_bridge.start_session = orig_start
+        wa_bridge.get_session_status = orig_status
+        wa_bridge.send_text_message = orig_send
+        wa_bridge.disconnect_session = orig_disc
+        settings.whatsapp_bridge_secret = orig_secret
+
+
+def test_kill_switch_suggestions_and_tone():
+    print("  [KILL-SWITCH + SUGGESTIONS + TONE] Testing Global AI Kill Switch across all conditions, Previous-Task Suggestions & Tone Adaptation...")
+    from ai.tone import detect_user_tone
+    from connectors.whatsapp import bridge as wa_bridge, scheduler
+    from db.models import Membership, WhatsAppScheduledTask
+
+    init_db()
+    ws_id = "ws-wa-test-01"
+    other_ws = "ws-wa-test-02"
+    user_id = "user-wa-tester-01"
+    viewer_id = "user-wa-viewer-ks"
+    negotiator_id = "ag-wa-negotiator-01"
+
+    # Seed a viewer user for RBAC check on kill switch
+    db_seed = open_session()
+    try:
+        if db_seed.get(User, viewer_id) is None:
+            db_seed.add(
+                User(
+                    id=viewer_id,
+                    email="viewer_ks@test.local",
+                    name="Viewer KS",
+                    password_hash="not-for-login",
+                )
+            )
+            db_seed.flush()
+        if not db_seed.query(Membership).filter_by(workspace_id=ws_id, user_id=viewer_id).first():
+            db_seed.add(
+                Membership(
+                    id="memb-ks-viewer-01",
+                    workspace_id=ws_id,
+                    user_id=viewer_id,
+                    role="viewer",
+                    status="active",
+                )
+            )
+        db_seed.commit()
+    finally:
+        db_seed.close()
+
+    token_owner, _ = create_access_token(user_id=user_id, workspace_id=ws_id, role="owner")
+    token_other, _ = create_access_token(user_id="user-wa-tester-02", workspace_id=other_ws, role="owner")
+    token_viewer, _ = create_access_token(user_id=viewer_id, workspace_id=ws_id, role="viewer")
+    headers = {"Authorization": f"Bearer {token_owner}"}
+    headers2 = {"Authorization": f"Bearer {token_other}"}
+    headers_viewer = {"Authorization": f"Bearer {token_viewer}"}
+
+    # 1. Verify Intent + Tone detection helper across styles
+    t_formal = detect_user_tone("Could you kindly share 3BHK flat options in Baner please?")
+    assert t_formal["language"] == "English" and t_formal["tone"] == "formal_polite", t_formal
+    t_casual = detect_user_tone("bhai baner me koi acha flat batao na")
+    assert t_casual["language"] == "Hinglish" and t_casual["tone"] == "casual_friendly", t_casual
+    t_urgent = detect_user_tone("Need 2BHK options ASAP please!")
+    assert t_urgent["tone"] == "urgent_direct", t_urgent
+
+    sent_log: list[dict[str, str]] = []
+    orig_start = wa_bridge.start_session
+    orig_status = wa_bridge.get_session_status
+    orig_send = wa_bridge.send_text_message
+    orig_disc = wa_bridge.disconnect_session
+    orig_secret = settings.whatsapp_bridge_secret
+
+    try:
+        settings.whatsapp_bridge_secret = "chat_wa_secret_ks"
+        wa_bridge.start_session = lambda w, phone_number="", mode="qr", reset=True: {
+            "workspaceId": w,
+            "status": "qr_ready",
+            "qrDataUrl": "data:image/png;base64,FAKEQR",
+            "displayPhoneNumber": "+919876543210",
+        }
+        wa_bridge.get_session_status = lambda w: {
+            "workspaceId": w,
+            "status": "connected",
+            "displayPhoneNumber": "+919876543210",
+            "name": "Owner Linked WhatsApp",
+        }
+        wa_bridge.send_text_message = lambda w, to_phone, message: (
+            sent_log.append({"ws": w, "to": to_phone, "msg": message})
+            or {"messaging_product": "wa_web_bridge", "messages": [{"id": f"wa_ks_{len(sent_log)}"}]}
+        )
+        wa_bridge.disconnect_session = lambda w: {"ok": True}
+
+        with TestClient(app) as client:
+            client.post("/api/connectors/whatsapp/bridge/start", json={"mode": "qr", "agent_id": negotiator_id}, headers=headers)
+            assert client.get("/api/connectors/whatsapp/bridge/status", headers=headers).json()["connected"] is True
+
+            # 2. Previous-task contextual suggestions when user enters workspace
+            sug_res = client.get("/api/conversations/workspace-suggestions", headers=headers)
+            assert sug_res.status_code == 200, sug_res.text
+            sug_data = sug_res.json()
+            assert sug_data["based_on_previous_tasks"] is True, sug_data
+            assert len(sug_data["suggestions"]) >= 1, sug_data
+
+            # Dynamic start_conversation preserves "Namaste" and reflects prior tasks
+            c_dyn = client.post("/api/conversations", headers=headers)
+            assert c_dyn.status_code == 200
+            assert "Namaste" in c_dyn.json()["welcome_message"]
+            cid_ks = c_dyn.json()["conversation_id"]
+
+            # English user gets tone-matched English response metadata (not mismatched Hinglish)
+            tone_msg = client.post(
+                f"/api/conversations/{cid_ks}/messages",
+                json={"message": "Kindly show me 3BHK options in Baner under 90 lakh"},
+                headers=headers,
+            )
+            assert tone_msg.status_code == 200
+            assert tone_msg.json()["metadata"]["tone"]["language"] == "English", tone_msg.json()["metadata"]
+
+            # 3. Create live negotiation deal + scheduled task + ensure agent active before Kill Switch
+            deal_res = client.post(
+                "/api/connectors/whatsapp/deals",
+                json={
+                    "title": "KillSwitch Tower 3BHK",
+                    "customer_name": "Karan",
+                    "customer_phone": "+919877766655",
+                    "asking_price": 12000000,
+                    "target_price": 11200000,
+                    "floor_price": 10500000,
+                    "agent_id": negotiator_id,
+                },
+                headers=headers,
+            )
+            assert deal_res.status_code == 201
+            ks_deal_id = deal_res.json()["deal"]["id"]
+            start_ks = client.post(f"/api/connectors/whatsapp/deals/{ks_deal_id}/start", json={}, headers=headers)
+            assert start_ks.status_code == 200
+            ks_conv_id = start_ks.json()["conversation_id"]
+
+            due_sched = client.post(
+                "/api/connectors/whatsapp/schedules",
+                json={
+                    "customer_phone": "+919877766655",
+                    "customer_name": "Karan",
+                    "title": "Follow up KillSwitch Tower",
+                    "instructions": "Gentle check-in",
+                    "task_type": "FOLLOW_UP",
+                    "next_run_at_iso": "2020-01-01T00:00:00",
+                    "stop_on_customer_reply": False,
+                },
+                headers=headers,
+            )
+            assert due_sched.status_code == 201
+            ks_sched_id = due_sched.json()["schedule"]["id"]
+
+            # RBAC: viewer cannot press Kill Switch
+            assert client.post("/api/workspaces/kill-switch/activate", json={}, headers=headers_viewer).status_code == 403
+
+            # 4. ACTIVATE GLOBAL AI KILL SWITCH -> kills ALL active agents, tasks, deals, & conversations
+            ks_act = client.post(
+                "/api/workspaces/kill-switch/activate",
+                json={"reason": "Emergency test stop"},
+                headers=headers,
+            )
+            assert ks_act.status_code == 200, ks_act.text
+            ks_body = ks_act.json()
+            assert ks_body["active"] is True
+            assert ks_body["agents_killed"] >= 1, ks_body
+            assert ks_body["tasks_killed"] >= 1, ks_body
+            assert ks_body["deals_paused"] >= 1, ks_body
+            assert ks_body["conversations_paused"] >= 1, ks_body
+
+            # Cross-workspace isolation: other workspace MUST stay unaffected
+            assert client.get("/api/workspaces/kill-switch", headers=headers2).json()["active"] is False
+
+            # Verify every Agent in ws-wa-test-01 is paused (0 active)
+            agents_now = client.get("/api/agents", headers=headers).json()["agents"]
+            assert all(a["status"] != "active" for a in agents_now), agents_now
+
+            # Verify scheduled task is cancelled
+            s_db = open_session()
+            try:
+                assert s_db.get(WhatsAppScheduledTask, ks_sched_id).status == "cancelled"
+            finally:
+                s_db.close()
+
+            # 5. Enforce Kill Switch under EVERY condition while ON:
+            # Condition A: Inbound WhatsApp bridge webhook sends ZERO AI auto-replies
+            sent_at_kill = len(sent_log)
+            in_blocked = client.post(
+                "/api/connectors/whatsapp/bridge/inbound",
+                json={
+                    "workspaceId": ws_id,
+                    "messageId": "wa_ks_in_1",
+                    "fromPhone": "919877766655",
+                    "contactName": "Karan",
+                    "text": "Hello? Are you there?",
+                },
+                headers={"X-Bridge-Secret": "chat_wa_secret_ks"},
+            )
+            assert in_blocked.status_code == 200
+            assert len(sent_log) == sent_at_kill
+
+            # Condition B: Due scheduler run executes ZERO messages
+            scheduler.run_due_tasks()
+            assert len(sent_log) == sent_at_kill
+
+            # Condition C: Resume AI, Create Schedule, Run-Now, Start Deal all return 409 Conflict
+            assert client.post(f"/api/connectors/whatsapp/conversations/{ks_conv_id}/resume-ai", headers=headers).status_code == 409
+            assert client.post(f"/api/connectors/whatsapp/schedules/{ks_sched_id}/run-now", headers=headers).status_code == 409
+            assert client.post(f"/api/connectors/whatsapp/deals/{ks_deal_id}/start", json={}, headers=headers).status_code == 409
+            assert client.post(
+                "/api/connectors/whatsapp/schedules",
+                json={"customer_phone": "+919877766655", "title": "Blocked task"},
+                headers=headers,
+            ).status_code == 409
+
+            # Condition D: Publish draft agent is blocked while Kill Switch ON
+            import uuid as _uuid_ks
+            draft_ag = client.post(
+                "/api/agents",
+                json={
+                    "name": f"KS Blocked Agent {_uuid_ks.uuid4().hex[:6]}",
+                    "description": "Blocked publish test agent",
+                    "purpose": "Assist buyers safely and courteously",
+                    "instructions": "Be polite, calm, and always adapt to user tone cleanly.",
+                    "capabilities": ["property_search"],
+                    "channel": "internal_chat",
+                    "autonomy": "suggest",
+                },
+                headers=headers,
+            )
+            assert draft_ag.status_code == 201
+            draft_id = (draft_ag.json().get("agent") or draft_ag.json())["id"]
+            assert client.post(f"/api/agents/{draft_id}/publish", headers=headers).status_code == 409
+
+            # Condition E: Web Chat cannot execute AI orders while Kill Switch ON
+            chat_blocked = client.post(
+                f"/api/conversations/{cid_ks}/messages",
+                json={"message": "Order agent to negotiate with +919877766655 asking 1 Cr floor 90L"},
+                headers=headers,
+            )
+            assert chat_blocked.status_code == 200
+            assert chat_blocked.json()["metadata"].get("kill_switch_active") is True
+            assert len(sent_log) == sent_at_kill
+
+            # 6. Deactivate Kill Switch -> cleanly restores publish & operations, disconnect
+            ks_off = client.post("/api/workspaces/kill-switch/deactivate", headers=headers)
+            assert ks_off.status_code == 200
+            assert ks_off.json()["active"] is False
+            assert client.post(f"/api/agents/{draft_id}/publish", headers=headers).status_code == 200
+
+            client.post("/api/connectors/whatsapp/disconnect", headers=headers)
+    finally:
+        # Guarantee kill switch does not stay latched on test workspace after suite ends
+        from core.kill_switch import deactivate_kill_switch
+        deactivate_kill_switch(None, ws_id)
+        wa_bridge.start_session = orig_start
+        wa_bridge.get_session_status = orig_status
+        wa_bridge.send_text_message = orig_send
+        wa_bridge.disconnect_session = orig_disc
+        settings.whatsapp_bridge_secret = orig_secret
+
+
 if __name__ == "__main__":
     test_token_encryption_and_decryption()
     print("[PASS] Token encryption & decryption")
@@ -1197,3 +1632,7 @@ if __name__ == "__main__":
     print("[PASS] Ordering AI Agent in Web Chat -> Connected WhatsApp Suite")
     test_single_thread_task_asking_and_deescalation()
     print("[PASS] Single-Thread + Task Asking Loop + Empathetic De-escalation Suite")
+    test_schedules_self_reminders_reports_and_chat_history()
+    print("[PASS] Scheduling (11 AM / Recurring) + Self-Reminders + Customer Reports + Chat History Suite")
+    test_kill_switch_suggestions_and_tone()
+    print("[PASS] Global AI Kill Switch + Previous-Task Suggestions + Tone Adaptation Suite")

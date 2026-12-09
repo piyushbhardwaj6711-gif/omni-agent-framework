@@ -229,6 +229,105 @@ export interface WhatsAppMessageItem {
   created_at?: string | null;
 }
 
+export interface CustomerCommunicationProfile {
+  language: string;
+  language_code: string;
+  tone: string;
+  verbosity: string;
+  adaptation_guidance: string;
+}
+
+export interface ConversationHighlightItem {
+  sender: string;
+  direction: 'inbound' | 'outbound' | string;
+  text: string;
+  created_at?: string | null;
+}
+
+export interface CustomerIntelligenceReport {
+  customer_id: string;
+  customer_name: string;
+  customer_phone: string;
+  summary: string;
+  detected_intent: string;
+  interest_level: 'hot' | 'warm' | 'cold' | 'paused' | 'closed_won' | string;
+  sentiment: 'positive' | 'neutral' | 'hesitant' | 'frustrated' | string;
+  communication_profile: CustomerCommunicationProfile;
+  key_facts: string[];
+  owner_suggestion?: string;
+  pondo_suggestion?: string;
+  next_recommended_action: string;
+  conversation_highlights?: ConversationHighlightItem[];
+  last_customer_reply?: string | null;
+  last_ai_message?: string | null;
+  outbound_messages?: number;
+  conversation_id?: string | null;
+  conversation_status?: string | null;
+  handler_type?: string | null;
+  active_task?: string | null;
+  active_deal?: {
+    id: string;
+    title: string;
+    status: string;
+    asking_price: number;
+    target_price: number;
+    current_offer?: number | null;
+    currency: string;
+  } | null;
+  pending_schedules_count: number;
+  total_messages: number;
+  inbound_messages: number;
+  last_message_preview?: string;
+  last_customer_message_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface WhatsAppScheduledTask {
+  id: string;
+  workspace_id: string;
+  connection_id?: string | null;
+  customer_id?: string | null;
+  conversation_id?: string | null;
+  deal_id?: string | null;
+  agent_id?: string | null;
+  task_type: 'NEGOTIATE_DEAL' | 'CUSTOM_TASK' | 'FOLLOW_UP' | 'SELF_REMINDER' | string;
+  created_by: 'owner' | 'ai_self_reminder' | string;
+  title: string;
+  instructions: string;
+  customer_phone: string;
+  customer_name: string;
+  schedule_mode: 'once' | 'daily' | 'weekly' | 'interval' | string;
+  interval_minutes?: number | null;
+  timezone: string;
+  run_at_time_str?: string | null;
+  next_run_at: string;
+  run_count: number;
+  max_runs?: number | null;
+  stop_on_customer_reply: boolean;
+  status: 'scheduled' | 'completed' | 'paused' | 'cancelled' | 'failed' | string;
+  last_run_at?: string | null;
+  last_message_id?: string | null;
+  last_result: string;
+  last_error?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface WhatsAppScheduledTaskCreatePayload {
+  customer_phone: string;
+  customer_name?: string;
+  title: string;
+  instructions?: string;
+  task_type?: string;
+  schedule_text?: string;
+  next_run_at_iso?: string;
+  schedule_mode?: string;
+  interval_minutes?: number;
+  max_runs?: number;
+  stop_on_customer_reply?: boolean;
+  deal_payload?: Record<string, unknown>;
+}
+
 export interface WhatsAppCustomerDetail {
   id: string;
   phone: string;
@@ -241,6 +340,8 @@ export interface WhatsAppCustomerDetail {
   last_seen_at?: string | null;
   conversation_count?: number;
   total_messages?: number;
+  report?: CustomerIntelligenceReport | null;
+  schedules?: WhatsAppScheduledTask[];
 }
 
 export interface AgentExecutionRecord {

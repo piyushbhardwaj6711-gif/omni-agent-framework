@@ -39,8 +39,9 @@ logger = logging.getLogger(__name__)
 _PHONE_RE = re.compile(r"(?:\+?\d[\d\-\s]{8,15}\d)")
 _COMMAND_KEYWORDS_RE = re.compile(
     r"\b(whatsapp|negotiate|negotiation|deal|deals|inbox|client|reach out|talk to|"
-    r"message\s+\+?\d|send\s+(?:a\s+)?(?:whatsapp|message)|check\s+(?:my\s+)?(?:whatsapp|chats|messages)|"
-    r"status\s+of|counter\s*offer|floor\s*price|schedule|follow\s*up|coordinate|ask\s+them|remind)\b",
+    r"message\s+\+?\d|send\s+(?:a\s+)?(?:whatsapp|message)|check\s+(?:my\s+)?(?:whatsapp|chats|messages|reports?|schedules?)|"
+    r"status\s+of|counter\s*offer|floor\s*price|schedule|scheduled|follow\s*up|coordinate|ask\s+them|"
+    r"remind\w*|report\w*|baje|daily|tomorrow|again\s+and\s+again|every\s+\d+\s*(?:hours?|days?|mins?))\b",
     re.IGNORECASE,
 )
 
@@ -108,6 +109,8 @@ def _format_money(amount: Optional[int], currency: str = "INR") -> str:
 def _fallback_parse_command(
     text: str, pending: Optional[dict[str, Any]] = None
 ) -> dict[str, Any]:
+    from connectors.whatsapp import scheduler
+
     lower = text.lower()
     phone_match = _PHONE_RE.search(text)
     phone = _normalize_phone(phone_match.group(0)) if phone_match else None
@@ -115,6 +118,7 @@ def _fallback_parse_command(
     asking = _extract_labeled_price(text, ("asking", "ask", "list", "price", "quoted", "rate"))
     target = _extract_labeled_price(text, ("target", "goal", "aim"))
     floor = _extract_labeled_price(text, ("floor", "minimum", "min", "lowest", "bottom"))
+    parsed_sched = scheduler.parse_schedule_expression(text)
 
     if pending:
         merged = dict(pending)
@@ -126,17 +130,24 @@ def _fallback_parse_command(
             merged["target_price"] = target
         if floor:
             merged["floor_price"] = floor
+        if parsed_sched and not merged.get("schedule_time_text"):
+            merged["schedule_time_text"] = text.strip()
+            merged["recurrence"] = parsed_sched["schedule_mode"]
+            merged["interval_minutes"] = parsed_sched["interval_minutes"]
+            merged["max_runs"] = parsed_sched["max_runs"]
         if not merged.get("action") or merged.get("action") == "NONE":
             merged["action"] = "NEGOTIATE_DEAL"
         return merged
 
-    if re.search(r"\b(check|show|status|what happened|replies|messages|inbox|summary|how is)\b", lower) and not re.search(r"\b(negotiate|send|tell|message|ask|schedule|remind)\b", lower):
+    if re.search(r"\b(show|list|view|check)\b", lower) and re.search(r"\b(schedules?|scheduled|reminders?|automations?)\b", lower) and not phone:
+        action = "VIEW_SCHEDULES"
+    elif re.search(r"\b(check|show|status|what happened|replies|messages|inbox|summary|how is|reports?|report)\b", lower) and not re.search(r"\b(negotiate|send|tell|message|ask|schedule|remind)\b", lower):
         action = "CHECK_WHATSAPP"
     elif re.search(r"\b(update|change|lower|raise|close)\b", lower) and re.search(r"\b(deal|target|floor|asking)\b", lower):
         action = "UPDATE_DEAL"
     elif re.search(r"\b(negotiate|deal|close deal|bargain)\b", lower):
         action = "NEGOTIATE_DEAL"
-    elif re.search(r"\b(task|ask\b|schedule|follow\s*up|remind|coordinate)\b", lower) and (phone or re.search(r"\b(client|whatsapp|with|them|him|her)\b", lower)):
+    elif re.search(r"\b(task|ask\b|schedule|follow\s*up|remind\w*|coordinate)\b", lower) and (phone or parsed_sched or re.search(r"\b(client|whatsapp|with|them|him|her|lead)\b", lower)):
         action = "CUSTOM_TASK"
     elif phone or re.search(r"\b(send|tell|reply|message|text|ping)\b", lower):
         action = "SEND_WHATSAPP_MESSAGE"
@@ -163,6 +174,10 @@ def _fallback_parse_command(
         "customer_name": None,
         "deal_title": deal_title,
         "task_goal": text.strip() if action == "CUSTOM_TASK" else None,
+        "schedule_time_text": text.strip() if parsed_sched else None,
+        "recurrence": parsed_sched["schedule_mode"] if parsed_sched else None,
+        "interval_minutes": parsed_sched["interval_minutes"] if parsed_sched else None,
+        "max_runs": parsed_sched["max_runs"] if parsed_sched else None,
         "asking_price": asking,
         "target_price": target,
         "floor_price": floor,
@@ -223,6 +238,42 @@ def execute_whatsapp_command(
     ctx_data: dict[str, Any],
 ) -> Optional[AgentResponse]:
     """Run an owner-directed WhatsApp check, custom follow-up task, direct message, or autonomous deal negotiation."""
+    from core.kill_switch import (
+        activate_kill_switch,
+        deactivate_kill_switch,
+        is_kill_switch_active,
+        looks_like_kill_switch_command,
+    )
+
+    ks_cmd = looks_like_kill_switch_command(message_text)
+    if ks_cmd == "activate":
+        res = activate_kill_switch(None, workspace_id, reason="Triggered via PONDO Chat order")
+        ctx_data.pop("pending_wa_order", None)
+        return AgentResponse(
+            message=(
+                "**Emergency AI Kill Switch ACTIVATED.**\n\n"
+                f"Every AI agent and task in your workspace has been halted immediately:\n"
+                f"- **Agents paused:** {res['agents_killed']}\n"
+                f"- **Scheduled tasks / self-reminders cancelled:** {res['tasks_killed']}\n"
+                f"- **Active deals paused:** {res['deals_paused']}\n"
+                f"- **WhatsApp conversations paused:** {res['conversations_paused']}\n\n"
+                "No autonomous AI replies, negotiations, or scheduled follow-ups will fire until you release the Kill Switch."
+            ),
+            actions_taken=["ai_kill_switch_activated"],
+            suggestions=["Deactivate kill switch", "Check my WhatsApp customer reports & deals"],
+            metadata={"whatsapp_action": "KILL_SWITCH_ACTIVATED", "kill_switch": res},
+        )
+    if ks_cmd == "deactivate":
+        res = deactivate_kill_switch(None, workspace_id)
+        return AgentResponse(
+            message=(
+                "**AI Kill Switch Deactivated.** WhatsApp automation flag has been re-enabled so new tasks you give me can run cleanly. "
+                "Previously halted deals and cancelled schedules stay safely stopped unless you re-schedule or resume them manually."
+            ),
+            actions_taken=["ai_kill_switch_deactivated"],
+            metadata={"whatsapp_action": "KILL_SWITCH_DEACTIVATED", "kill_switch": res},
+        )
+
     pending = ctx_data.get("pending_wa_order")
     if pending and re.match(r"^\s*(cancel|stop|never\s*mind|leave\s*it|chhod\s*do|band\s*karo|ruko)\b", message_text or "", re.IGNORECASE):
         ctx_data.pop("pending_wa_order", None)
@@ -235,7 +286,19 @@ def execute_whatsapp_command(
     if not looks_like_whatsapp_command(message_text, has_pending=bool(pending)):
         return None
 
-    from connectors.whatsapp import bridge, deals, inbox, service as whatsapp_service
+    if is_kill_switch_active(None, workspace_id):
+        ctx_data.pop("pending_wa_order", None)
+        return AgentResponse(
+            message=(
+                "The **AI Kill Switch is currently ON**, so every AI agent and WhatsApp task in this workspace is halted. "
+                "Click **Resume AI** in the top bar (or tell me *\"deactivate kill switch\"*) before assigning new WhatsApp or negotiation tasks."
+            ),
+            actions_taken=["blocked_by_kill_switch"],
+            suggestions=["Deactivate kill switch"],
+            metadata={"whatsapp_action": "KILL_SWITCH_ACTIVE", "kill_switch_active": True},
+        )
+
+    from connectors.whatsapp import bridge, deals, inbox, reports, scheduler, service as whatsapp_service
 
     db = open_session()
     if db is None:
@@ -277,6 +340,10 @@ def execute_whatsapp_command(
                 "customer_name",
                 "deal_title",
                 "task_goal",
+                "schedule_time_text",
+                "recurrence",
+                "interval_minutes",
+                "max_runs",
                 "asking_price",
                 "target_price",
                 "floor_price",
@@ -289,12 +356,46 @@ def execute_whatsapp_command(
                 merged["action"] = plan["action"]
             plan = merged
 
+        # Deterministic supplement: if owner mentioned a schedule or recurrence phrase, ensure it's captured
+        parsed_sched = scheduler.parse_schedule_expression(
+            str(plan.get("schedule_time_text") or message_text)
+        )
+        if parsed_sched and not plan.get("schedule_time_text"):
+            if re.search(r"\b(at\s+\d|a\.?\s*m\.?|p\.?\s*m\.?|baje|tomorrow|kal|daily|every\s+\d|again\s*,?\s*again|again\s+and\s+again|in\s+\d+\s*(?:min|hour)|after\s+\d+)\b", message_text, re.IGNORECASE):
+                plan["schedule_time_text"] = message_text.strip()
+                plan.setdefault("recurrence", parsed_sched["schedule_mode"])
+                plan.setdefault("interval_minutes", parsed_sched["interval_minutes"])
+                plan.setdefault("max_runs", parsed_sched["max_runs"])
+
         action = str(plan.get("action") or "NONE").upper()
         if action == "NONE":
             return None
 
         # -----------------------------------------------------------------
-        # ACTION 1: CHECK_WHATSAPP (inspect connected number, chats, deals)
+        # ACTION 0: VIEW_SCHEDULES (inspect active & recurring automations)
+        # -----------------------------------------------------------------
+        if action == "VIEW_SCHEDULES":
+            scheds = scheduler.list_scheduled_tasks(db, workspace_id, limit=15)
+            if not scheds:
+                return AgentResponse(
+                    message="You don't have any scheduled WhatsApp tasks or reminders yet. Tell me something like *\"Negotiate with +919822001122 at 11 a.m. asking 1 Cr floor 90L\"* or *\"Follow up daily with Vikrant\"* and I'll handle it!",
+                    actions_taken=["viewed_schedules"],
+                    metadata={"whatsapp_action": "VIEW_SCHEDULES", "count": 0},
+                )
+            lines = [f"**Scheduled Tasks & Self-Reminders ({len(scheds)}):**"]
+            for s in scheds[:8]:
+                lines.append(
+                    f"- **{s['title']}** -> `{s['customer_phone']}` · mode `{s['schedule_mode']}` · status `{s['status']}` · runs `{s['run_count']}/{s['max_runs'] or '∞'}` · next `{s['next_run_at']}`"
+                )
+            ctx_data.pop("pending_wa_order", None)
+            return AgentResponse(
+                message="\n".join(lines),
+                actions_taken=["viewed_schedules"],
+                metadata={"whatsapp_action": "VIEW_SCHEDULES", "count": len(scheds)},
+            )
+
+        # -----------------------------------------------------------------
+        # ACTION 1: CHECK_WHATSAPP (inspect connected number, chats, deals, reports, schedules)
         # -----------------------------------------------------------------
         if action == "CHECK_WHATSAPP":
             lines: list[str] = []
@@ -324,6 +425,22 @@ def execute_whatsapp_command(
             else:
                 lines.append("\n**Deals:** No active WhatsApp deals yet.")
 
+            cust_reports = reports.list_customer_reports(db, workspace_id, limit=5)
+            if cust_reports:
+                lines.append(f"\n**Customer Intelligence Reports ({len(cust_reports)}):**")
+                for rep in cust_reports[:5]:
+                    comm = rep.get("communication_profile") or {}
+                    lines.append(
+                        f"- **{rep['customer_name']}** (`{rep['interest_level']}` · `{rep['sentiment']}` · {comm.get('language', 'Auto')}): "
+                        f"{rep['detected_intent']} — *Next:* {rep['next_recommended_action']}"
+                    )
+
+            pending_scheds = scheduler.list_scheduled_tasks(db, workspace_id, status_filter="scheduled", limit=5)
+            if pending_scheds:
+                lines.append(f"\n**Upcoming Scheduled Tasks ({len(pending_scheds)}):**")
+                for ps in pending_scheds[:4]:
+                    lines.append(f"- **{ps['title']}** (`{ps['customer_phone']}` · {ps['schedule_mode']} · {ps['next_run_at']})")
+
             if convs_data:
                 lines.append(f"\n**Recent WhatsApp Threads ({len(convs_data)}):**")
                 for c in convs_data[:5]:
@@ -337,7 +454,8 @@ def execute_whatsapp_command(
                 message="\n".join(lines),
                 actions_taken=["checked_whatsapp_status_and_deals"],
                 suggestions=[
-                    "Negotiate with +919822001122 for Skyline 3BHK — asking 1.2 Cr, target 1.12 Cr, floor 1.05 Cr",
+                    "Negotiate with +919822001122 at 11 a.m. asking 1.2 Cr, target 1.12 Cr, floor 1.05 Cr",
+                    "Show my scheduled tasks",
                 ],
                 metadata={"whatsapp_action": "CHECK_WHATSAPP", "connected": is_connected},
             )
@@ -481,6 +599,74 @@ def execute_whatsapp_command(
                 },
             )
 
+            sched_expr = str(plan.get("schedule_time_text") or "").strip()
+            sched_parsed = scheduler.parse_schedule_expression(sched_expr) if sched_expr else None
+            has_explicit_clock_or_delay = bool(
+                sched_expr
+                and re.search(r"\b(\d{1,2}(?::\d{2})?\s*(?:a\.?\s*m\.?|p\.?\s*m\.?|baje)|in\s+\d+|after\s+\d+|tomorrow|kal|@\s*\d{1,2}:\d{2})\b", sched_expr, re.IGNORECASE)
+            )
+            agent_label = neg_agent.name if chosen_agent_id and neg_agent else "PONDO Deal Closer AI"
+
+            if sched_parsed and has_explicit_clock_or_delay:
+                sched_mode = plan.get("recurrence") or sched_parsed["schedule_mode"]
+                interval_mins = plan.get("interval_minutes") or sched_parsed["interval_minutes"]
+                max_runs = plan.get("max_runs") or sched_parsed["max_runs"]
+                sched_rec = scheduler.create_scheduled_task(
+                    db,
+                    workspace_id=workspace_id,
+                    customer_phone=target_phone,
+                    customer_name=target_name or "",
+                    title=f"Negotiate: {deal_title}",
+                    instructions=plan.get("message_to_send") or f"Negotiate {deal_title} within asking/target/floor limits.",
+                    task_type="NEGOTIATE_DEAL",
+                    created_by="owner",
+                    next_run_at=sched_parsed["next_run_utc"],
+                    schedule_mode=sched_mode,
+                    interval_minutes=interval_mins,
+                    run_at_time_str=sched_parsed["run_at_time_str"],
+                    max_runs=max_runs,
+                    stop_on_customer_reply=(sched_mode == "once"),
+                    deal_id=created["id"],
+                    deal_payload={
+                        "deal_title": deal_title,
+                        "asking_price": int(asking),
+                        "target_price": int(target),
+                        "floor_price": int(floor),
+                        "terms": plan.get("terms") or "",
+                        "currency": "INR",
+                    },
+                    agent_id=chosen_agent_id,
+                )
+                ctx_data.pop("pending_wa_order", None)
+                repeat_note = (
+                    f" (`{sched_mode}`, up to {max_runs} follow-up runs unless replied/closed)"
+                    if sched_mode != "once"
+                    else ""
+                )
+                return AgentResponse(
+                    message=(
+                        f"Scheduled! I'll remember and start the WhatsApp negotiation automatically at **{sched_parsed['next_run_display']}**{repeat_note}.\n\n"
+                        f"- **Client:** {target_name + ' · ' if target_name else ''}`{target_phone}`\n"
+                        f"- **Deal:** {created['title']} (`{created['id']}`)\n"
+                        f"- **Asking:** {_format_money(asking)} · **Target:** {_format_money(target)} · **Confidential Floor:** {_format_money(floor)}\n"
+                        f"- **Assigned AI:** {agent_label}\n"
+                        f"- **Schedule ID:** `{sched_rec['id']}`\n\n"
+                        "You can view, pause, or trigger it immediately inside **Automations** or **WhatsApp Inbox -> Deals**."
+                    ),
+                    actions_taken=["created_whatsapp_deal", "scheduled_whatsapp_negotiation"],
+                    suggestions=[
+                        "Show my scheduled tasks",
+                        f"Check how {target_name or target_phone}'s deal is going",
+                    ],
+                    metadata={
+                        "whatsapp_action": "SCHEDULED_NEGOTIATE_DEAL",
+                        "deal_id": created["id"],
+                        "schedule_id": sched_rec["id"],
+                        "conversation_id": sched_rec.get("conversation_id"),
+                        "next_run_at": sched_rec["next_run_at"],
+                    },
+                )
+
             use_tpl = bool(plan.get("use_template")) and not bridge.is_bridge_connection(conn)
             launch = deals.start_deal_negotiation(
                 db,
@@ -489,9 +675,32 @@ def execute_whatsapp_command(
                 use_template=use_tpl,
                 custom_opening=plan.get("message_to_send"),
             )
+            extra_sched_id = None
+            if sched_parsed:
+                sched_mode = plan.get("recurrence") or sched_parsed["schedule_mode"]
+                if sched_mode != "once":
+                    sched_rec = scheduler.create_scheduled_task(
+                        db,
+                        workspace_id=workspace_id,
+                        customer_phone=target_phone,
+                        customer_name=target_name or "",
+                        title=f"Follow up: {deal_title}",
+                        instructions=f"Gentle follow-up on {deal_title} negotiation if customer hasn't closed.",
+                        task_type="FOLLOW_UP",
+                        created_by="owner",
+                        next_run_at=sched_parsed["next_run_utc"],
+                        schedule_mode=sched_mode,
+                        interval_minutes=plan.get("interval_minutes") or sched_parsed["interval_minutes"],
+                        run_at_time_str=sched_parsed["run_at_time_str"],
+                        max_runs=plan.get("max_runs") or sched_parsed["max_runs"],
+                        stop_on_customer_reply=True,
+                        deal_id=created["id"],
+                        agent_id=chosen_agent_id,
+                        conversation_id=launch["conversation_id"],
+                    )
+                    extra_sched_id = sched_rec["id"]
             ctx_data.pop("pending_wa_order", None)
 
-            agent_label = neg_agent.name if chosen_agent_id and neg_agent else "PONDO Deal Closer AI"
             return AgentResponse(
                 message=(
                     f"Done! I've started an active WhatsApp negotiation using your connected number **`{conn.display_phone_number or conn.phone_number_id}`**.\n\n"
@@ -499,10 +708,12 @@ def execute_whatsapp_command(
                     f"- **Deal:** {created['title']} (`{created['id']}`)\n"
                     f"- **Asking:** {_format_money(asking)} · **Target:** {_format_money(target)} · **Confidential Floor:** {_format_money(floor)}\n"
                     f"- **Assigned AI:** {agent_label}\n"
-                    f"- **Opening WhatsApp Message Sent:**\n  > {launch.get('opening_message') or 'Outreach sent successfully'}\n\n"
-                    "Whenever the client replies on WhatsApp, I will automatically negotiate within your target and floor limits without ever revealing your minimum price."
+                    + (f"- **Auto Follow-up Reminder:** `{extra_sched_id}`\n" if extra_sched_id else "")
+                    + f"- **Opening WhatsApp Message Sent:**\n  > {launch.get('opening_message') or 'Outreach sent successfully'}\n\n"
+                    "Whenever the client replies on WhatsApp, I will adapt to their language and negotiate within your target and floor limits without ever revealing your minimum price."
                 ),
-                actions_taken=["created_whatsapp_deal", "sent_whatsapp_outreach"],
+                actions_taken=["created_whatsapp_deal", "sent_whatsapp_outreach"]
+                + (["scheduled_recurring_followup"] if extra_sched_id else []),
                 suggestions=[
                     f"Check how {target_name or target_phone}'s deal is going",
                     "Check my WhatsApp messages",
@@ -510,6 +721,7 @@ def execute_whatsapp_command(
                 metadata={
                     "whatsapp_action": "NEGOTIATE_DEAL",
                     "deal_id": created["id"],
+                    "schedule_id": extra_sched_id,
                     "conversation_id": launch["conversation_id"],
                     "message_id": launch["message_id"],
                     "from_number": conn.display_phone_number,
@@ -571,6 +783,55 @@ def execute_whatsapp_command(
             )
             db.commit()
 
+            sched_expr = str(plan.get("schedule_time_text") or "").strip()
+            sched_parsed = scheduler.parse_schedule_expression(sched_expr) if sched_expr else None
+            has_explicit_clock_or_delay = bool(
+                sched_expr
+                and re.search(r"\b(\d{1,2}(?::\d{2})?\s*(?:a\.?\s*m\.?|p\.?\s*m\.?|baje)|in\s+\d+|after\s+\d+|tomorrow|kal|@\s*\d{1,2}:\d{2})\b", sched_expr, re.IGNORECASE)
+            )
+
+            # Deferred scheduled task (e.g., "Remind/ask Vikrant tomorrow at 11 a.m."): schedule without sending now
+            if sched_parsed and has_explicit_clock_or_delay:
+                sched_mode = plan.get("recurrence") or sched_parsed["schedule_mode"]
+                interval_mins = plan.get("interval_minutes") or sched_parsed["interval_minutes"]
+                max_runs = plan.get("max_runs") or sched_parsed["max_runs"]
+                sched_rec = scheduler.create_scheduled_task(
+                    db,
+                    workspace_id=workspace_id,
+                    customer_phone=digits,
+                    customer_name=target_name or "",
+                    title=task_goal[:120],
+                    instructions=task_goal,
+                    task_type="CUSTOM_TASK",
+                    created_by="owner",
+                    next_run_at=sched_parsed["next_run_utc"],
+                    schedule_mode=sched_mode,
+                    interval_minutes=interval_mins,
+                    run_at_time_str=sched_parsed["run_at_time_str"],
+                    max_runs=max_runs,
+                    stop_on_customer_reply=(sched_mode == "once"),
+                    agent_id=conn.agent_id,
+                    conversation_id=conv.id,
+                    customer_id=customer.id,
+                )
+                ctx_data.pop("pending_wa_order", None)
+                return AgentResponse(
+                    message=(
+                        f"Scheduled! I've added this task to **`{target_phone}`**'s single WhatsApp thread (`{conv.id}`) and will message them automatically at **{sched_parsed['next_run_display']}** (`{sched_rec['schedule_mode']}`).\n\n"
+                        f"- **Task:** {task_goal}\n"
+                        f"- **Schedule ID:** `{sched_rec['id']}`\n\n"
+                        "PONDO will adapt to their language & replies, update your Customer Report automatically, and pause respectfully if they decline."
+                    ),
+                    actions_taken=["scheduled_whatsapp_custom_task"],
+                    suggestions=["Show my scheduled tasks"],
+                    metadata={
+                        "whatsapp_action": "SCHEDULED_CUSTOM_TASK",
+                        "conversation_id": conv.id,
+                        "schedule_id": sched_rec["id"],
+                        "next_run_at": sched_rec["next_run_at"],
+                    },
+                )
+
             opening_text = (plan.get("message_to_send") or "").strip()
             if not opening_text:
                 if gemini_provider.is_configured():
@@ -614,20 +875,50 @@ def execute_whatsapp_command(
             db.commit()
             db.refresh(out_msg)
             inbox.update_conversation_on_message(db, conv, out_msg)
+            reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
+
+            sched_note = ""
+            sched_id = None
+            if sched_parsed:
+                sched_mode = plan.get("recurrence") or sched_parsed["schedule_mode"]
+                if sched_mode != "once":
+                    sched_rec = scheduler.create_scheduled_task(
+                        db,
+                        workspace_id=workspace_id,
+                        customer_phone=digits,
+                        customer_name=target_name or "",
+                        title=f"Follow up: {task_goal[:110]}",
+                        instructions=task_goal,
+                        task_type="FOLLOW_UP",
+                        created_by="owner",
+                        next_run_at=sched_parsed["next_run_utc"],
+                        schedule_mode=sched_mode,
+                        interval_minutes=plan.get("interval_minutes") or sched_parsed["interval_minutes"],
+                        run_at_time_str=sched_parsed["run_at_time_str"],
+                        max_runs=plan.get("max_runs") or sched_parsed["max_runs"],
+                        stop_on_customer_reply=True,
+                        agent_id=conn.agent_id,
+                        conversation_id=conv.id,
+                        customer_id=customer.id,
+                    )
+                    sched_id = sched_rec["id"]
+                    sched_note = f"\n- **Auto Follow-up Reminder:** `{sched_mode}` next `{sched_parsed['next_run_display']}` (`{sched_id}`)"
+
             ctx_data.pop("pending_wa_order", None)
 
             return AgentResponse(
                 message=(
                     f"On it! I've messaged **`{target_phone}`** from your connected number **`{conn.display_phone_number or conn.phone_number_id}`** inside their single WhatsApp conversation (`{conv.id}`):\n\n"
-                    f"> {opening_text}\n\n"
-                    "I will stay on top of their replies in their natural language, keep asking politely until the task is done, and pause respectfully if they decline."
+                    f"> {opening_text}{sched_note}\n\n"
+                    "I will stay on top of their replies in their natural language, adapt my communication, keep your Customer Report updated, and pause respectfully if they decline."
                 ),
-                actions_taken=["started_whatsapp_custom_task"],
+                actions_taken=["started_whatsapp_custom_task"] + (["scheduled_recurring_followup"] if sched_id else []),
                 suggestions=[f"Check how {target_name or target_phone}'s chat is going"],
                 metadata={
                     "whatsapp_action": "CUSTOM_TASK",
                     "conversation_id": conv.id,
                     "message_id": msg_id,
+                    "schedule_id": sched_id,
                 },
             )
 
@@ -685,6 +976,7 @@ def execute_whatsapp_command(
             db.commit()
             db.refresh(out_msg)
             inbox.update_conversation_on_message(db, conv, out_msg)
+            reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
             ctx_data.pop("pending_wa_order", None)
 
             return AgentResponse(

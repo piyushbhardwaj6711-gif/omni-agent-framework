@@ -9,8 +9,13 @@ import {
   Loader2,
   Search,
   CornerDownLeft,
+  ShieldAlert,
+  ShieldCheck,
+  OctagonX,
 } from 'lucide-react';
 import SimulatedBanner from './SimulatedBanner';
+import { api } from '../../services/api';
+import type { KillSwitchStatus } from '../../services/types';
 import {
   CURRENT_USER,
   TENANT,
@@ -53,6 +58,10 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [killSwitch, setKillSwitch] = useState<KillSwitchStatus | null>(null);
+  const [confirmKillOpen, setConfirmKillOpen] = useState(false);
+  const [killBusy, setKillBusy] = useState(false);
+  const [killSummaryToast, setKillSummaryToast] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { user, workspace, role, logout } = useAuth();
@@ -81,6 +90,49 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
     closeSearch();
     searchInputRef.current?.blur();
     onNavigate(view);
+  };
+
+  useEffect(() => {
+    const syncKill = () => {
+      api.getKillSwitchStatus().then(setKillSwitch).catch(() => {});
+    };
+    syncKill();
+    const onChanged = (e: Event) => {
+      const detail = (e as CustomEvent<KillSwitchStatus>).detail;
+      if (detail) setKillSwitch(detail);
+      else syncKill();
+    };
+    window.addEventListener('pondo-kill-switch-changed', onChanged);
+    return () => window.removeEventListener('pondo-kill-switch-changed', onChanged);
+  }, []);
+
+  const handleActivateKillSwitch = async () => {
+    setKillBusy(true);
+    try {
+      const res = await api.activateKillSwitch();
+      setKillSwitch(res);
+      setConfirmKillOpen(false);
+      window.dispatchEvent(new CustomEvent('pondo-kill-switch-changed', { detail: res }));
+      setKillSummaryToast(
+        `AI Kill Switch ON — halted ${res.agents_killed ?? 0} agents, ${res.tasks_killed ?? 0} tasks, ${res.deals_paused ?? 0} deals.`,
+      );
+      setTimeout(() => setKillSummaryToast(null), 5000);
+    } finally {
+      setKillBusy(false);
+    }
+  };
+
+  const handleDeactivateKillSwitch = async () => {
+    setKillBusy(true);
+    try {
+      const res = await api.deactivateKillSwitch();
+      setKillSwitch(res);
+      window.dispatchEvent(new CustomEvent('pondo-kill-switch-changed', { detail: res }));
+      setKillSummaryToast('AI Kill Switch OFF — workspace ready for new tasks.');
+      setTimeout(() => setKillSummaryToast(null), 3500);
+    } finally {
+      setKillBusy(false);
+    }
   };
 
   useEffect(() => {
@@ -244,6 +296,86 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
 
       {/* Right cluster */}
       <div className="flex flex-1 items-center justify-end gap-2.5 sm:gap-3">
+        {/* Global Emergency AI Kill Switch */}
+        <div className="relative">
+          {killSwitch?.active ? (
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              disabled={killBusy}
+              onClick={() => void handleDeactivateKillSwitch()}
+              title="AI Kill Switch is ACTIVE (all AI agents & tasks stopped). Click to deactivate."
+              className="inline-flex items-center gap-1.5 rounded-full border border-danger-500/60 bg-danger-100/90 px-3 py-1.5 text-xs font-bold text-danger-500 shadow-sm hover:bg-danger-100 transition-colors"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+              <span className="hidden sm:inline">Kill Switch ON</span>
+              <span className="text-[10px] underline ml-1">Resume AI</span>
+            </motion.button>
+          ) : (
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={() => setConfirmKillOpen((o) => !o)}
+              title="Emergency AI Kill Switch — stop EVERY AI agent & task immediately"
+              className="inline-flex items-center gap-1.5 rounded-full border border-danger-500/35 bg-canvas-overlay px-3 py-1.5 text-xs font-semibold text-danger-500 hover:bg-danger-100/40 hover:border-danger-500/60 transition-colors"
+            >
+              <OctagonX className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Kill AI</span>
+            </motion.button>
+          )}
+
+          <AnimatePresence>
+            {confirmKillOpen && !killSwitch?.active && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Cancel kill switch confirmation"
+                  className="fixed inset-0 z-40 cursor-default"
+                  onClick={() => setConfirmKillOpen(false)}
+                />
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl border border-danger-500/40 bg-canvas-overlay p-4 shadow-card space-y-3"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <OctagonX className="w-5 h-5 text-danger-500 shrink-0 mt-0.5" />
+                    <div>
+                      <h3 className="text-xs font-bold text-ivory">
+                        Activate Emergency AI Kill Switch?
+                      </h3>
+                      <p className="text-[11px] text-ivory-muted mt-1 leading-relaxed">
+                        Stops every AI agent, cancels all scheduled follow-ups &amp; self-reminders, pauses active deals, and blocks all auto-replies across every condition.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmKillOpen(false)}
+                      className="rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] text-ivory-muted hover:text-ivory"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={killBusy}
+                      onClick={() => void handleActivateKillSwitch()}
+                      className="rounded-lg bg-danger-500 px-3 py-1.5 text-[11px] font-bold text-white hover:opacity-90 disabled:opacity-50"
+                    >
+                      {killBusy ? 'Stopping All…' : 'Kill All AI & Tasks'}
+                    </button>
+                  </div>
+                </motion.div>
+              </>
+            )}
+          </AnimatePresence>
+        </div>
+
         {/* Demo-mode disclosure */}
         <span className="hidden xl:block">
           <SimulatedBanner />
@@ -357,6 +489,26 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
           </AnimatePresence>
         </div>
       </div>
+
+      {/* Global Kill Switch Feedback Toast */}
+      <AnimatePresence>
+        {killSummaryToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -12, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.97 }}
+            transition={{ duration: 0.18 }}
+            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] rounded-xl border border-danger-500/40 bg-canvas-overlay px-4 py-2.5 shadow-card flex items-center gap-2 text-xs font-semibold text-ivory"
+          >
+            {killSwitch?.active ? (
+              <ShieldAlert className="w-4 h-4 text-danger-500 shrink-0" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 text-success-500 shrink-0" />
+            )}
+            <span>{killSummaryToast}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

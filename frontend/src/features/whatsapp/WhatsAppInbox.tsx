@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Briefcase, MessageCircle, Plug, RefreshCw } from 'lucide-react';
+import { Briefcase, FileBarChart2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
 import {
   assignWhatsAppConversationAgent,
   closeWhatsAppConversation,
@@ -11,9 +11,11 @@ import {
   getWhatsAppTemplates,
   handoffWhatsAppToHuman,
   listWhatsAppConversations,
+  listWhatsAppCustomerReports,
   listWhatsAppDeals,
   markWhatsAppConversationRead,
   pauseWhatsAppAI,
+  refreshWhatsAppCustomerReport,
   resumeWhatsAppAI,
   sendWhatsAppConversationMessage,
   sendWhatsAppConversationTemplate,
@@ -21,6 +23,7 @@ import {
 } from '../../services/connectors';
 import type {
   AgentExecutionRecord,
+  CustomerIntelligenceReport,
   WhatsAppConversation,
   WhatsAppCustomerDetail,
   WhatsAppDeal,
@@ -35,6 +38,7 @@ import ConversationList, { type InboxFilter } from './ConversationList';
 import MessageView from './MessageView';
 import CustomerContext from './CustomerContext';
 import DealsPanel from './DealsPanel';
+import CustomerReportsPanel from './CustomerReportsPanel';
 import type { View } from '../../shared/components/Sidebar';
 
 interface WhatsAppInboxProps {
@@ -52,7 +56,8 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [templates, setTemplates] = useState<WhatsAppTemplateItem[]>([]);
   const [deals, setDeals] = useState<WhatsAppDeal[]>([]);
-  const [activeTab, setActiveTab] = useState<'inbox' | 'deals'>('inbox');
+  const [reports, setReports] = useState<CustomerIntelligenceReport[]>([]);
+  const [activeTab, setActiveTab] = useState<'inbox' | 'deals' | 'reports'>('inbox');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<InboxFilter>('all');
@@ -73,16 +78,18 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
       if (filter === 'ai') params.handler = 'ai';
       if (searchQuery.trim()) params.q = searchQuery.trim();
 
-      const [convRes, statsRes, statusRes, dealsRes] = await Promise.all([
+      const [convRes, statsRes, statusRes, dealsRes, repsRes] = await Promise.all([
         listWhatsAppConversations(params),
         getWhatsAppStats(),
         getWhatsAppStatus(),
         listWhatsAppDeals().catch(() => [] as WhatsAppDeal[]),
+        listWhatsAppCustomerReports().catch(() => [] as CustomerIntelligenceReport[]),
       ]);
       setConversations(convRes.conversations ?? []);
       setStats(statsRes);
       setWaStatus(statusRes);
       setDeals(Array.isArray(dealsRes) ? dealsRes : []);
+      setReports(Array.isArray(repsRes) ? repsRes : []);
     } finally {
       setLoadingList(false);
     }
@@ -227,6 +234,23 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('reports')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeTab === 'reports'
+                  ? 'bg-brand-500 text-ivory'
+                  : 'text-ivory-muted hover:text-ivory'
+              }`}
+            >
+              <FileBarChart2 className="w-3 h-3" />
+              Reports
+              {reports.length > 0 && (
+                <span className="rounded-full bg-canvas-soft/60 px-1.5 text-[10px]">
+                  {reports.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
@@ -255,7 +279,23 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
         </div>
       </div>
 
-      {activeTab === 'deals' ? (
+      {activeTab === 'reports' ? (
+        <div className="flex-1 min-h-0 flex">
+          <CustomerReportsPanel
+            reports={reports}
+            loading={loadingList}
+            onRefreshAll={loadConversations}
+            onRefreshOne={async (cid) => {
+              await refreshWhatsAppCustomerReport(cid);
+              await loadConversations();
+            }}
+            onOpenConversation={(convId) => {
+              void handleOpenConversationFromDeal(convId);
+            }}
+            onScheduleCustomer={onNavigate ? () => onNavigate('automations') : undefined}
+          />
+        </div>
+      ) : activeTab === 'deals' ? (
         <div className="flex-1 min-h-0 flex">
           <DealsPanel
             deals={deals}
@@ -386,8 +426,10 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
             }}
             onUpdateCustomer={async (updates) => {
               if (!customer) return;
-              const updatedCust = await updateWhatsAppCustomer(customer.id, updates);
-              setCustomer((prev) => (prev ? { ...prev, ...updatedCust } : updatedCust));
+              if (Object.keys(updates).length > 0) {
+                await updateWhatsAppCustomer(customer.id, updates);
+              }
+              await refreshSelected();
               await loadConversations();
             }}
           />

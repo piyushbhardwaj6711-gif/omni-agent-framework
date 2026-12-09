@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowUp,
@@ -8,6 +8,7 @@ import {
   Bot,
   Users,
   Plug,
+  ShieldAlert,
   type LucideIcon,
 } from 'lucide-react';
 import PondoMark from '../../shared/components/PondoMark';
@@ -15,10 +16,14 @@ import ComposerActions from '../../shared/components/ComposerActions';
 import type { View } from '../../shared/components/Sidebar';
 import { getGreetingName } from '../../shared/constants';
 import { useAuth } from '../auth/AuthProvider';
+import { api } from '../../services/api';
+import type { WorkspaceSuggestionsResponse, WorkspaceSuggestionItem } from '../../services/types';
 
 interface HomeViewProps {
   /** Sends a prompt into the PONDO AI conversation (existing chat pipeline). */
   onAsk: (prompt: string) => void;
+  /** Opens a saved chat thread directly. */
+  onOpenChat?: (chatId: string) => void;
   /** Navigates to builder surfaces from the composer action menu. */
   onNavigate: (view: View) => void;
 }
@@ -59,11 +64,33 @@ const FEATURE_CARDS: FeatureCard[] = [
   },
 ];
 
-export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
+export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProps) {
   const { user } = useAuth();
   const [prompt, setPrompt] = useState('');
+  const [workspaceCtx, setWorkspaceCtx] = useState<WorkspaceSuggestionsResponse | null>(null);
   const canSend = prompt.trim().length > 0;
   const greetingName = user?.name.split(/\s+/)[0] ?? getGreetingName();
+
+  useEffect(() => {
+    const loadCtx = () => {
+      api.getWorkspaceSuggestions().then(setWorkspaceCtx).catch(() => {});
+    };
+    loadCtx();
+    window.addEventListener('pondo-kill-switch-changed', loadCtx);
+    return () => window.removeEventListener('pondo-kill-switch-changed', loadCtx);
+  }, []);
+
+  const handleSuggestionClick = (item: WorkspaceSuggestionItem) => {
+    if (item.chat_id && onOpenChat) {
+      onOpenChat(item.chat_id);
+      return;
+    }
+    if (item.prompt) {
+      onAsk(item.prompt);
+      return;
+    }
+    onNavigate((item.target_view as View) || 'chat');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,17 +147,26 @@ export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
 
           {/* Mobile quick prompts + compact workspace chips (balanced medium density) */}
           <div className="mt-5 sm:hidden space-y-2.5 px-0.5">
-            <button
-              type="button"
-              onClick={() => onAsk(SUGGESTED_PROMPT)}
-              className="w-full flex items-center justify-between gap-2.5 rounded-2xl border border-bronze bg-canvas-overlay/90 px-3.5 py-3 text-left text-[13px] text-ivory hover:border-brand-400/70 transition-colors shadow-sm"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Sparkles className="w-4 h-4 text-brand-500 shrink-0" />
-                <span className="truncate">{SUGGESTED_PROMPT}</span>
-              </span>
-              <ArrowRight className="w-4 h-4 text-ivory-faint shrink-0" />
-            </button>
+            {(() => {
+              const topItem = workspaceCtx?.suggestions?.[0];
+              return (
+                <button
+                  type="button"
+                  onClick={() =>
+                    topItem ? handleSuggestionClick(topItem) : onAsk(SUGGESTED_PROMPT)
+                  }
+                  className="w-full flex items-center justify-between gap-2.5 rounded-2xl border border-bronze bg-canvas-overlay/90 px-3.5 py-3 text-left text-[13px] text-ivory hover:border-brand-400/70 transition-colors shadow-sm"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-4 h-4 text-brand-500 shrink-0" />
+                    <span className="truncate">
+                      {topItem ? topItem.title : SUGGESTED_PROMPT}
+                    </span>
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-ivory-faint shrink-0" />
+                </button>
+              );
+            })()}
 
             <div className="grid grid-cols-2 gap-2">
               {FEATURE_CARDS.map(({ view, title, description, icon: Icon }) => (
@@ -225,19 +261,68 @@ export default function HomeView({ onAsk, onNavigate }: HomeViewProps) {
           </div>
         </motion.form>
 
-        {/* Desktop suggestion shortcut */}
-        <div className="hidden sm:flex mt-3 justify-center">
-          <button
-            type="button"
-            onClick={() => onAsk(SUGGESTED_PROMPT)}
-            className="group inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs text-ivory-muted hover:text-ivory transition-colors"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-brand-500 shrink-0" />
-            <span className="truncate">
-              Try asking: &ldquo;{SUGGESTED_PROMPT}&rdquo;
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </button>
+        {/* Previous-Task Contextual Suggestions & Quick Shortcut */}
+        <div className="hidden sm:block mt-5 space-y-2.5">
+          {workspaceCtx?.kill_switch_active && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mx-auto max-w-2xl rounded-2xl border border-danger-500/40 bg-danger-100/40 px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+            >
+              <span className="inline-flex items-center gap-2 font-semibold text-danger-500">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                AI Kill Switch is ON — all AI agents &amp; tasks are halted across this workspace.
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('automations')}
+                className="shrink-0 font-bold text-danger-500 underline hover:opacity-80"
+              >
+                Manage
+              </button>
+            </motion.div>
+          )}
+
+          {workspaceCtx && workspaceCtx.suggestions.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-center text-xs text-ivory-muted">
+                {workspaceCtx.greeting_context}
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {workspaceCtx.suggestions.slice(0, 4).map((item, idx) => (
+                  <motion.button
+                    key={item.id}
+                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.18, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
+                    whileHover={{ y: -1 }}
+                    type="button"
+                    onClick={() => handleSuggestionClick(item)}
+                    title={item.subtitle}
+                    className="group inline-flex items-center gap-2 rounded-full border border-bronze bg-canvas-overlay/90 px-3.5 py-1.5 text-xs font-medium text-ivory hover:border-brand-400 hover:bg-canvas-raised transition-colors shadow-sm max-w-xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-brand-500 shrink-0" />
+                    <span className="truncate">{item.title}</span>
+                    <ArrowRight className="w-3 h-3 text-ivory-faint shrink-0 transition-transform group-hover:translate-x-0.5" />
+                  </motion.button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => onAsk(SUGGESTED_PROMPT)}
+                className="group inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs text-ivory-muted hover:text-ivory transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-brand-500 shrink-0" />
+                <span className="truncate">
+                  Try asking: &ldquo;{SUGGESTED_PROMPT}&rdquo;
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Desktop quick destinations */}

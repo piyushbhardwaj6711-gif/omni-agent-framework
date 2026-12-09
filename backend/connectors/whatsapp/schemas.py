@@ -187,3 +187,20 @@ class WhatsAppDealStartRequest(BaseModel):
     template_name: str = Field("hello_world", max_length=128)
     language_code: str = Field("en_US", max_length=16)
     custom_opening: Optional[str] = Field(None, max_length=1500)
+
+
+class WhatsAppScheduledTaskCreateRequest(BaseModel):
+    customer_phone: str = Field(..., min_length=8, max_length=32)
+    customer_name: str = Field("", max_length=200)
+    title: str = Field(..., min_length=2, max_length=200)
+    instructions: str = Field("", max_length=2000)
+    task_type: str = Field("FOLLOW_UP", max_length=32)
+    schedule_text: Optional[str] = Field(None, max_length=200)
+    next_run_at_iso: Optional[str] = Field(None, max_length=64)
+    schedule_mode: str = Field("once", max_length=24)
+    interval_minutes: Optional[int] = Field(None, ge=5, le=43200)
+    max_runs: Optional[int] = Field(None, ge=1, le=50)
+    stop_on_customer_reply: bool = True
+    agent_id: Optional[str] = None
+    deal_id: Optional[str] = None
+    deal_payload: Optional[dict[str, Any]] = None

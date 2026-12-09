@@ -88,9 +88,9 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
+      initial={{ opacity: 0, y: 8, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
       className={`flex items-end gap-2 px-3 sm:px-4 py-1.5 ${
         isUser ? 'justify-end' : 'justify-start'
       }`}

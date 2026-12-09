@@ -40,10 +40,13 @@ async def lifespan(_app: FastAPI):
             "ESTATEIQ_AUTH_REQUIRED=true requires ESTATEIQ_JWT_SECRET to be set."
         )
     init_db()
+    from connectors.whatsapp.scheduler import start_background_scheduler, stop_background_scheduler
+    start_background_scheduler(poll_seconds=15.0)
     if not settings.is_production:
         from auth.email import ensure_dev_mail_sink_running
         ensure_dev_mail_sink_running()
     yield
+    await stop_background_scheduler()
     if not settings.is_production:
         from auth.email import stop_dev_mail_sink
         stop_dev_mail_sink()

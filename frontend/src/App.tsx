@@ -13,22 +13,37 @@ import VisionView from './features/vision/VisionView';
 import AgentsView from './features/agents/AgentsView';
 import ConnectorsView from './features/connectors/ConnectorsView';
 import WhatsAppInbox from './features/whatsapp/WhatsAppInbox';
+import AutomationsView from './features/automations/AutomationsView';
 
 export default function App() {
   const [activeView, setActiveView] = useState<View>('home');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   /** Prompt handed from the Home composer into a fresh chat session. */
   const [chatPrompt, setChatPrompt] = useState<string | null>(null);
-  /** Bumped on every hand-off so ChatView remounts with a clean session. */
+  /** Active conversation ID remembered across tab switches. */
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  /** Bumped on every Home hand-off so ChatView mounts cleanly for the new prompt. */
   const [chatKey, setChatKey] = useState(0);
 
   const navigate = (view: View) => {
+    if (view !== 'chat') {
+      setChatPrompt(null);
+    }
     setActiveView(view);
     setMobileNavOpen(false);
   };
 
+  /** Opens a specific existing chat session cleanly from Home suggestions. */
+  const openExistingChat = (chatId: string) => {
+    setChatPrompt(null);
+    setActiveChatId(chatId);
+    setChatKey((k) => k + 1);
+    setActiveView('chat');
+    setMobileNavOpen(false);
+  };
   /** Home composer / assistant card → live PONDO AI conversation. */
   const askPondo = (prompt: string) => {
+    setActiveChatId(null);
     setChatPrompt(prompt);
     setChatKey((k) => k + 1);
     setActiveView('chat');
@@ -105,13 +120,20 @@ export default function App() {
                 }
               >
                 {activeView === 'home' && (
-                  <HomeView onAsk={askPondo} onNavigate={navigate} />
+                  <HomeView
+                    onAsk={askPondo}
+                    onOpenChat={openExistingChat}
+                    onNavigate={navigate}
+                  />
                 )}
 
                 {activeView === 'chat' && (
                   <ChatView
                     key={chatKey}
                     initialPrompt={chatPrompt ?? undefined}
+                    onConsumePrompt={() => setChatPrompt(null)}
+                    activeChatId={activeChatId}
+                    onSelectChatId={setActiveChatId}
                     onNavigate={navigate}
                   />
                 )}
@@ -131,12 +153,7 @@ export default function App() {
                 )}
 
                 {activeView === 'automations' && (
-                  <ComingSoonView
-                    icon={Zap}
-                    title="Automations"
-                    description="Put repetitive work on autopilot — follow-ups, reminders, reports and workflows that run themselves. This area unlocks once the workflow engine is connected."
-                    onNavigate={navigate}
-                  />
+                  <AutomationsView onNavigate={navigate} />
                 )}
 
                 {activeView === 'templates' && (

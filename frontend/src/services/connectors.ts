@@ -5,6 +5,7 @@ import type {
   AgentExecutionRecord,
   Connector,
   ConnectorCatalog,
+  CustomerIntelligenceReport,
   WhatsAppBridgeStartPayload,
   WhatsAppBridgeStatusResult,
   WhatsAppConnectPayload,
@@ -18,6 +19,8 @@ import type {
   WhatsAppEmbeddedSignupStartResult,
   WhatsAppInboxStats,
   WhatsAppMessageItem,
+  WhatsAppScheduledTask,
+  WhatsAppScheduledTaskCreatePayload,
   WhatsAppSettingsUpdatePayload,
   WhatsAppStatus,
   WhatsAppTemplateItem,
@@ -223,4 +226,57 @@ export function startAllWhatsAppDeals(
   payload?: WhatsAppDealStartPayload,
 ): Promise<{ started: Array<{ deal: WhatsAppDeal; conversation_id: string }>; failed: Array<{ deal_id: string; error: string }> }> {
   return api.startAllWhatsAppDeals(payload);
+}
+
+// ---------------------------------------------------------------------------
+// Customer Reports & Scheduled Tasks
+// ---------------------------------------------------------------------------
+
+export async function listWhatsAppCustomerReports(
+  limit = 100,
+): Promise<CustomerIntelligenceReport[]> {
+  const res = await api.listWhatsAppCustomerReports(limit);
+  return res.reports ?? [];
+}
+
+export async function refreshWhatsAppCustomerReport(
+  customerId: string,
+): Promise<CustomerIntelligenceReport> {
+  const res = await api.refreshWhatsAppCustomerReport(customerId);
+  return res.report;
+}
+
+export async function listWhatsAppSchedules(
+  statusFilter?: string,
+  customerId?: string,
+): Promise<WhatsAppScheduledTask[]> {
+  const res = await api.listWhatsAppSchedules(statusFilter, customerId);
+  return res.schedules ?? [];
+}
+
+export async function createWhatsAppSchedule(
+  payload: WhatsAppScheduledTaskCreatePayload,
+): Promise<WhatsAppScheduledTask> {
+  const res = await api.createWhatsAppSchedule(payload);
+  return res.schedule;
+}
+
+export async function pauseWhatsAppSchedule(taskId: string): Promise<WhatsAppScheduledTask> {
+  const res = await api.pauseWhatsAppSchedule(taskId);
+  return res.schedule;
+}
+
+export async function resumeWhatsAppSchedule(taskId: string): Promise<WhatsAppScheduledTask> {
+  const res = await api.resumeWhatsAppSchedule(taskId);
+  return res.schedule;
+}
+
+export async function cancelWhatsAppSchedule(taskId: string): Promise<WhatsAppScheduledTask> {
+  const res = await api.cancelWhatsAppSchedule(taskId);
+  return res.schedule;
+}
+
+export async function runNowWhatsAppSchedule(taskId: string): Promise<WhatsAppScheduledTask> {
+  const res = await api.runNowWhatsAppSchedule(taskId);
+  return res.schedule;
 }

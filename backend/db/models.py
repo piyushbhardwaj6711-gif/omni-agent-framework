@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -41,6 +43,7 @@ class User(Base):
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
 
+
     memberships: Mapped[list["Membership"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
@@ -56,6 +59,14 @@ class Workspace(Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
     industry: Mapped[str] = mapped_column(String(80), default="general", nullable=False)
+    ai_kill_switch: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("0"), nullable=False
+    )
+    ai_kill_switch_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    ai_kill_switch_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    ai_kill_switch_reason: Mapped[str] = mapped_column(
+        String(300), default="", server_default="", nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     memberships: Mapped[list["Membership"]] = relationship(
@@ -238,6 +249,7 @@ class Agent(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
+
     published_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     versions: Mapped[list["AgentVersion"]] = relationship(
@@ -307,6 +319,7 @@ class WhatsAppConnection(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
+
     last_webhook_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     messages: Mapped[list["WhatsAppMessage"]] = relationship(
@@ -433,6 +446,7 @@ class WhatsAppConversation(Base):
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
 
+
     customer: Mapped[WhatsAppCustomer] = relationship(back_populates="conversations")
 
 
@@ -513,4 +527,99 @@ class WhatsAppDeal(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+# ---------------------------------------------------------------------------
+# Web Chat History & Scheduled Autonomous Tasks
+# ---------------------------------------------------------------------------
+
+
+class ChatSession(Base):
+    """Persisted Web Chat conversation + operator context so previous chats load cleanly."""
+
+    __tablename__ = "chat_sessions"
+    __table_args__ = (
+        Index("ix_chat_sess_workspace_updated", "workspace_id", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    lead_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    title: Mapped[str] = mapped_column(String(200), default="New PONDO AI Chat", nullable=False)
+    preview: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="ACTIVE", nullable=False)
+    message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    messages_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    context_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class WhatsAppScheduledTask(Base):
+    """Scheduled or recurring WhatsApp task / self-reminder executed by PONDO AI."""
+
+    __tablename__ = "whatsapp_scheduled_tasks"
+    __table_args__ = (
+        Index("ix_wsched_due", "status", "next_run_at"),
+        Index("ix_wsched_workspace_status", "workspace_id", "status"),
+        Index("ix_wsched_customer", "customer_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("whatsapp_connections.id", ondelete="SET NULL"), nullable=True
+    )
+    customer_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("whatsapp_customers.id", ondelete="SET NULL"), nullable=True
+    )
+    conversation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    deal_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    agent_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+    )
+
+    task_type: Mapped[str] = mapped_column(
+        String(32), default="FOLLOW_UP", nullable=False
+    )  # NEGOTIATE_DEAL | CUSTOM_TASK | FOLLOW_UP | SELF_REMINDER
+    created_by: Mapped[str] = mapped_column(
+        String(32), default="owner", nullable=False
+    )  # owner | ai_self_reminder
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    customer_phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    customer_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+
+    # Scheduling & recurrence ("at 11 a.m.", "again, again, again")
+    schedule_mode: Mapped[str] = mapped_column(
+        String(24), default="once", nullable=False
+    )  # once | daily | weekly | interval
+    interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
+    run_at_time_str: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    next_run_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    run_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_runs: Mapped[Optional[int]] = mapped_column(Integer, default=1, nullable=True)
+    stop_on_customer_reply: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    deal_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+    status: Mapped[str] = mapped_column(
+        String(32), default="scheduled", nullable=False
+    )  # scheduled | completed | paused | cancelled | failed
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_message_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    last_result: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    last_error: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
 

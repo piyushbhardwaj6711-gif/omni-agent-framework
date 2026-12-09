@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from api.middleware import get_tenant_context
 from application.conversation_service import conversation_service
+from application.workspace_suggestions import get_workspace_suggestions
 from core.types import ConversationId, TenantContext
 
 router = APIRouter(tags=["conversations"])
@@ -43,6 +44,23 @@ def _format_send_response(result: dict[str, Any]) -> dict[str, Any]:
 
 
 # Standard /conversations routes
+@router.get("/conversations/workspace-suggestions", summary="Contextual suggestions from previous tasks")
+@router.get("/chat/workspace-suggestions", summary="Alias: Contextual suggestions from previous tasks")
+def get_workspace_context_suggestions(
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> dict[str, Any]:
+    return get_workspace_suggestions(str(tenant_ctx.tenant_id))
+
+
+@router.get("/conversations", summary="List previous Web Chat conversations")
+@router.get("/chat", summary="Alias: List previous Web Chat conversations")
+def list_conversations(
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> dict[str, Any]:
+    convs = conversation_service.list_conversations(tenant_id=tenant_ctx.tenant_id)
+    return {"conversations": convs, "total": len(convs)}
+
+
 @router.post("/conversations", summary="Start a new AI sales conversation")
 @router.post("/chat/start", summary="Alias: Start chat conversation")
 def start_conversation(
@@ -65,7 +83,9 @@ def get_conversation(
     conversation_id: str,
     tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
-    conv = conversation_service.get_conversation(ConversationId(conversation_id))
+    conv = conversation_service.get_conversation(
+        ConversationId(conversation_id), tenant_id=tenant_ctx.tenant_id
+    )
     if not conv:
         # Return fallback conversation if demo id
         if conversation_id in ("demo", "new"):
@@ -73,6 +93,20 @@ def get_conversation(
         else:
             raise HTTPException(status_code=404, detail="Conversation not found")
     return conv.model_dump(mode="json")
+
+
+@router.delete("/conversations/{conversation_id}", summary="Delete a previous chat")
+@router.delete("/chat/{conversation_id}", summary="Alias: Delete a previous chat")
+def delete_conversation(
+    conversation_id: str,
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> dict[str, bool]:
+    deleted = conversation_service.delete_conversation(
+        ConversationId(conversation_id), tenant_id=tenant_ctx.tenant_id
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"success": True}
 
 
 @router.post("/conversations/{conversation_id}/messages", summary="Send message to agent")

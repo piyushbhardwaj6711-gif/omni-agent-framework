@@ -441,6 +441,13 @@ def start_deal_negotiation(
     custom_opening: Optional[str] = None,
 ) -> dict[str, Any]:
     """Initiate an outbound WhatsApp negotiation message from the user's connected number."""
+    from core.kill_switch import is_kill_switch_active
+
+    if is_kill_switch_active(db, workspace_id):
+        raise RuntimeError(
+            "AI Kill Switch is currently active — resume AI first before starting deal outreach."
+        )
+
     deal = db.scalar(
         select(WhatsAppDeal).where(
             WhatsAppDeal.id == deal_id,
@@ -566,6 +573,8 @@ def start_deal_negotiation(
     db.commit()
     db.refresh(out_msg)
     inbox.update_conversation_on_message(db, conv, out_msg)
+    from . import reports
+    reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
 
     inbox.log_agent_execution(
         db,

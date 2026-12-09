@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Crown,
   MessageCircle,
+  MessageSquareText,
   X,
 } from 'lucide-react';
 import PondoMark from './PondoMark';
@@ -51,12 +52,13 @@ interface NavItem {
 
 const MAIN_NAV: NavItem[] = [
   { view: 'home', label: 'Home', icon: Home },
+  { view: 'chat', label: 'PONDO Chat', icon: MessageSquareText },
   { view: 'whatsapp-inbox', label: 'WhatsApp Inbox', icon: MessageCircle, badge: 'Live' },
   { view: 'analytics', label: 'Analytics', icon: BarChart3 },
   { view: 'leads', label: 'Leads', icon: Users },
   { view: 'agents', label: 'AI Agents', icon: Sparkles },
   { view: 'connectors', label: 'Connectors', icon: Plug, badge: 'New' },
-  { view: 'automations', label: 'Automations', icon: Zap },
+  { view: 'automations', label: 'Automations', icon: Zap, badge: 'Live' },
   { view: 'templates', label: 'Templates', icon: LayoutGrid },
 ];
 
@@ -76,7 +78,7 @@ export default function Sidebar({
   const initials = user ? initialsFromName(user.name) : CURRENT_USER.initials;
 
   const renderNavItem = ({ view, label, icon: Icon, badge }: NavItem) => {
-    const isActive = activeView === view || (view === 'home' && activeView === 'chat');
+    const isActive = activeView === view;
     return (
       <li key={view}>
         <button
