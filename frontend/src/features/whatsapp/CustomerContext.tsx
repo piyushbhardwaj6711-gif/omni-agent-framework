@@ -61,7 +61,7 @@ export default function CustomerContext({
 
   if (!conversation) {
     return (
-      <aside className="hidden xl:flex w-80 shrink-0 border-l border-bronze-faint bg-canvas-soft/40 p-6 items-center justify-center text-center">
+      <aside className="hidden w-full items-center justify-center border-l border-bronze-faint bg-canvas-soft p-5 text-center xl:flex">
         <p className="text-xs text-ivory-faint">
           Customer details, assigned AI agent, and task execution audit log will
           appear here.
@@ -82,9 +82,9 @@ export default function CustomerContext({
   };
 
   return (
-    <aside className="flex w-full lg:w-80 shrink-0 flex-col h-full lg:border-l border-bronze-faint bg-canvas-soft/40 overflow-y-auto">
+    <aside className="flex h-full w-full flex-col overflow-y-auto border-bronze-faint bg-canvas-soft xl:border-l">
       {onBack && (
-        <div className="lg:hidden px-4 py-2.5 border-b border-bronze-faint bg-canvas-soft/80 flex items-center gap-2">
+        <div className="flex items-center gap-2 border-b border-bronze-faint px-4 py-2.5 xl:hidden">
           <button
             type="button"
             onClick={onBack}
@@ -111,6 +111,11 @@ export default function CustomerContext({
             </label>
             <input
               type="text"
+              name="pondo_customer_name"
+              autoComplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-form-type="other"
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1.5 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
@@ -132,6 +137,11 @@ export default function CustomerContext({
             </label>
             <input
               type="email"
+              name="pondo_customer_email"
+              autoComplete="off"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-form-type="other"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="customer@example.com"
@@ -393,7 +403,7 @@ export default function CustomerContext({
                 </div>
 
                 <p className="text-[10px] text-ivory-muted">
-                  Intent: <code className="text-peach-200">{ex.intent}</code>
+                  Intent: <code className="break-all text-peach-800">{ex.intent}</code>
                 </p>
 
                 {ex.error_message && (

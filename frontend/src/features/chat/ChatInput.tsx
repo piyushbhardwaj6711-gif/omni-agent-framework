@@ -18,11 +18,11 @@ export default function ChatInput({
   onNavigate,
 }: ChatInputProps) {
   const [text, setText] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!disabled) {
-      inputRef.current?.focus();
+      textareaRef.current?.focus();
     }
   }, [disabled]);
 
@@ -33,15 +33,15 @@ export default function ChatInput({
     setText('');
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
   };
 
   return (
-    <div className="border-t border-bronze-faint pb-1">
+    <div className="shrink-0 rounded-b-2xl border-t border-bronze bg-canvas-soft pb-1">
       {/* Quick replies */}
       {quickReplies.length > 0 && (
         <div className="flex gap-2 px-3 sm:px-4 pt-3 pb-1 overflow-x-auto scrollbar-hide">
@@ -52,7 +52,7 @@ export default function ChatInput({
                 if (!disabled) onSend(reply);
               }}
               disabled={disabled}
-              className="flex-shrink-0 min-h-[44px] sm:min-h-0 text-xs px-3 py-1.5 rounded-full border border-bronze text-brand-700 bg-canvas-raised hover:border-brand-500/50 hover:text-brand-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="min-h-10 max-w-[min(80vw,26rem)] shrink-0 rounded-xl border border-bronze bg-brand-50 px-3 py-1.5 text-left text-xs leading-snug text-brand-800 transition-colors hover:border-brand-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {reply}
             </button>
@@ -65,15 +65,28 @@ export default function ChatInput({
         {onNavigate && (
           <ComposerActions onNavigate={onNavigate} disabled={disabled} />
         )}
-        <input
-          ref={inputRef}
-          type="text"
+        <textarea
+          ref={textareaRef}
+          id="pondo-chat-input"
+          name="pondo_chat_message"
+          rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
           disabled={disabled}
-          placeholder="Apna sawaal puchiye... (Ask your question)"
-          className="min-w-0 flex-1 px-3.5 sm:px-4 py-2.5 rounded-xl border border-bronze bg-canvas-raised text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed transition-shadow"
+          inputMode="text"
+          enterKeyHint="send"
+          autoComplete="off"
+          autoCorrect="on"
+          autoCapitalize="sentences"
+          spellCheck={true}
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-bwignore="true"
+          data-form-type="other"
+          aria-label="Ask PONDO AI"
+          placeholder="Ask PONDO AI…"
+          className="min-w-0 flex-1 max-h-32 resize-none overflow-y-auto px-3.5 sm:px-4 py-2.5 rounded-xl border border-bronze bg-canvas-raised text-base sm:text-sm leading-snug text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed transition-shadow"
         />
         <button
           onClick={handleSend}

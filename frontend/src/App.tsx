@@ -3,6 +3,7 @@ import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import { Zap, LayoutGrid } from 'lucide-react';
 import Sidebar, { type View } from './shared/components/Sidebar';
 import TopBar from './shared/components/TopBar';
+import ModalSurface from './shared/components/ModalSurface';
 import HomeView from './features/home/HomeView';
 import ChatView from './features/chat/ChatView';
 import DashboardView from './features/dashboard/DashboardView';
@@ -53,13 +54,6 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen supports-[height:100dvh]:min-h-dvh bg-canvas font-sans">
-      {/* Ambient warm background — soft gold washes across the workspace */}
-      <div aria-hidden className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -top-48 -right-32 w-[640px] h-[640px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.16),transparent_65%)] blur-3xl" />
-        <div className="absolute top-1/3 -left-48 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle,rgba(234,190,140,0.16),transparent_65%)] blur-3xl" />
-        <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.08),transparent_65%)] blur-3xl" />
-      </div>
-
       <div className="relative flex min-h-screen supports-[height:100dvh]:min-h-dvh">
         {/* Desktop sidebar */}
         <aside className="hidden lg:block sticky top-0 h-screen supports-[height:100dvh]:h-dvh z-30">
@@ -69,12 +63,13 @@ export default function App() {
         {/* Mobile drawer */}
         <AnimatePresence>
           {mobileNavOpen && (
-            <>
+            <ModalSurface label="Workspace navigation" onClose={() => setMobileNavOpen(false)} dismissAt="(min-width: 1024px)">
               <motion.button
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 aria-label="Close navigation"
+                tabIndex={-1}
                 onClick={() => setMobileNavOpen(false)}
                 className="fixed inset-0 z-40 bg-ink/30 backdrop-blur-sm lg:hidden cursor-default"
               />
@@ -92,18 +87,19 @@ export default function App() {
                   onClose={() => setMobileNavOpen(false)}
                 />
               </motion.div>
-            </>
+            </ModalSurface>
           )}
         </AnimatePresence>
 
         {/* Main column — fixed viewport height; pages scroll inside <main> */}
         <div className="flex-1 flex flex-col min-w-0 h-screen supports-[height:100dvh]:h-dvh overflow-hidden">
           <TopBar
+            activeView={activeView}
             onOpenMobileNav={() => setMobileNavOpen(true)}
             onNavigate={navigate}
           />
 
-          <main className="flex-1 min-h-0 px-4 sm:px-8 lg:px-10 pb-[max(1.5rem,env(safe-area-inset-bottom))] overflow-y-auto">
+          <main className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 sm:px-6 sm:pt-6 xl:px-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeView === 'chat' ? `chat-${chatKey}` : activeView}
@@ -111,13 +107,13 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.18 }}
-                className={
+                className={'mx-auto w-full max-w-[1440px] ' + (
                   activeView === 'chat' || activeView === 'whatsapp-inbox'
                     ? 'h-full'
                     : activeView === 'home'
                       ? 'h-full sm:h-auto'
                       : ''
-                }
+                )}
               >
                 {activeView === 'home' && (
                   <HomeView

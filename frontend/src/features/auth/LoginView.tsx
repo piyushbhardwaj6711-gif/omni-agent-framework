@@ -67,7 +67,7 @@ function Field({
     <div>
       <label
         htmlFor={id}
-        className="block text-[11px] uppercase tracking-wider text-ivory-faint font-semibold mb-1.5"
+        className="mb-1.5 block text-sm font-medium text-ivory"
       >
         {label}
       </label>
@@ -77,6 +77,7 @@ function Field({
         </span>
         <input
           id={id}
+          name={id}
           type={type}
           value={value}
           onChange={(event) => onChange(event.target.value)}
@@ -85,9 +86,10 @@ function Field({
           inputMode={inputMode}
           maxLength={maxLength}
           autoFocus={autoFocus}
-          className={`w-full rounded-xl border border-bronze bg-canvas-deep/70 py-3 pl-10 ${
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          className={`form-control py-3 pl-10 ${
             trailing ? 'pr-11' : 'pr-3.5'
-          } text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors`}
+          }`}
         />
         {trailing && (
           <div className="absolute right-2 top-1/2 -translate-y-1/2">
@@ -96,7 +98,7 @@ function Field({
         )}
       </div>
       {hint && (
-        <p className="mt-1.5 text-[11px] leading-relaxed text-ivory-faint">
+        <p id={`${id}-hint`} className="mt-1.5 text-xs leading-relaxed text-ivory-muted">
           {hint}
         </p>
       )}
@@ -137,7 +139,7 @@ function ErrorBanner({ message }: { message: string }) {
 
 function NoticeBanner({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-xl border border-success-700/40 bg-success-100 px-3.5 py-3 text-xs leading-relaxed text-success-400">
+    <div role="status" className="flex items-start gap-2.5 rounded-xl border border-success-200 bg-success-100 px-3.5 py-3 text-sm leading-relaxed text-success-700">
       <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
       <span>{message}</span>
     </div>
@@ -185,11 +187,21 @@ function validateNewPassword(password: string): string | null {
   return null;
 }
 
-export default function LoginView() {
+interface LoginViewProps {
+  initialMode?: Mode;
+  canDismiss?: boolean;
+  onDismiss?: () => void;
+}
+
+export default function LoginView({
+  initialMode = 'signin',
+  canDismiss = false,
+  onDismiss,
+}: LoginViewProps) {
   const { login, signup, verifyEmail, resendVerification, acceptInvitation } =
     useAuth();
 
-  const [mode, setMode] = useState<Mode>('signin');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -220,6 +232,12 @@ export default function LoginView() {
   const [showPassword, setShowPassword] = useState(false);
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [showInvitePassword, setShowInvitePassword] = useState(false);
+
+  useEffect(() => {
+    setMode(initialMode);
+    setError(null);
+    setNotice(null);
+  }, [initialMode]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -407,7 +425,17 @@ export default function LoginView() {
 
   return (
     <AuthLayout footerNote={FOOTER_NOTES[mode]}>
-      <div className="flex items-center justify-center">
+      <div className="relative flex items-center justify-center min-h-[28px]">
+        {canDismiss && onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="absolute left-0 inline-flex items-center gap-1 text-xs font-medium text-ivory-muted hover:text-ivory transition-colors py-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+        )}
         <ShieldCheck className="w-5 h-5 text-brand-500" />
       </div>
 

@@ -196,10 +196,10 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   return (
     <div className="flex flex-col h-full rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden">
       {/* Top Stats Strip */}
-      <div className="px-3 sm:px-4 py-1.5 sm:py-2.5 border-b border-bronze-faint bg-canvas-soft flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bronze bg-canvas-soft px-3 py-3 sm:px-4">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <MessageCircle className="w-4 h-4 text-brand-500" />
-          <h1 className="text-sm font-bold text-ivory">WhatsApp</h1>
+          <h1 className="text-base font-semibold text-ivory">WhatsApp</h1>
           {waStatus?.connected && waStatus?.display_phone_number && (
             <span className="rounded-full border border-success-600/40 bg-success-100/40 px-2.5 py-0.5 text-[10px] font-medium text-success-400">
               {waStatus.display_phone_number}
@@ -310,8 +310,8 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           />
         </div>
       ) : waStatus && !waStatus.connected && conversations.length === 0 ? (
-        <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-          <div className="max-w-md text-center space-y-4">
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto p-5">
+          <div className="my-auto max-w-md space-y-4 text-center">
             <span className="w-14 h-14 mx-auto rounded-2xl border border-bronze bg-canvas-soft flex items-center justify-center">
               <MessageCircle className="w-7 h-7 text-brand-500" />
             </span>
@@ -349,7 +349,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
         <div
           className={`${
             mobileThreadOpen ? 'hidden md:block' : 'block'
-          } w-full md:w-80 shrink-0 h-full`}
+          } w-full md:w-60 2xl:w-72 shrink-0 h-full`}
         >
           <ConversationList
             conversations={conversations}
@@ -367,7 +367,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           className={`${
             mobileThreadOpen
               ? mobileDetailsOpen
-                ? 'hidden lg:flex'
+                ? 'hidden xl:flex'
                 : 'flex'
               : 'hidden md:flex'
           } flex-1 min-w-0 min-h-0`}
@@ -410,8 +410,8 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
 
         <div
           className={`${
-            mobileDetailsOpen && mobileThreadOpen ? 'flex w-full lg:w-80' : 'hidden lg:flex lg:w-80'
-          } shrink-0 h-full min-h-0`}
+            mobileDetailsOpen && mobileThreadOpen ? 'flex flex-1 xl:flex-none' : 'hidden xl:flex'
+          } h-full min-h-0 min-w-0 xl:w-64 2xl:w-72`}
         >
           <CustomerContext
             conversation={selectedConv}

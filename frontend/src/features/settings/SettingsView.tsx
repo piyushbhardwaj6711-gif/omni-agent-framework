@@ -5,12 +5,14 @@ import {
   CheckCircle2,
   KeyRound,
   Loader2,
+  LogIn,
   LogOut,
   MonitorSmartphone,
   Route,
   ShieldCheck,
   Sparkles,
   UserCircle2,
+  UserPlus,
 } from 'lucide-react';
 import Card from '../../shared/components/Card';
 import PondoMark from '../../shared/components/PondoMark';
@@ -60,8 +62,15 @@ function describeDevice(userAgent: string | null): string {
 }
 
 export default function SettingsView({ onNavigate }: SettingsViewProps) {
-  const { user, workspace, role, isAuthenticated, logout, hasPermission } =
-    useAuth();
+  const {
+    user,
+    workspace,
+    role,
+    isAuthenticated,
+    logout,
+    hasPermission,
+    openAuth,
+  } = useAuth();
 
   const displayName = user?.name ?? CURRENT_USER.name;
   const displayRole = user ? formatRole(role) : CURRENT_USER.role;
@@ -246,7 +255,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                 </span>
               )}
             </div>
-            <div className="text-sm text-ivory-muted mt-1 truncate">
+            <div className="mt-1 break-words text-sm text-ivory-muted">
               {displayEmail}
             </div>
             {user && (
@@ -255,10 +264,29 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               </p>
             )}
             {!user && (
-              <p className="text-[11px] text-ivory-faint mt-1.5">
-                This is the built-in demo identity. Sign-in is not enabled on
-                this installation.
-              </p>
+              <div className="mt-2 space-y-2.5">
+                <p className="text-[11px] text-ivory-faint">
+                  This is the built-in demo identity. Sign in or create an account to save workspace sessions.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openAuth('signin')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2 text-xs font-semibold text-ivory hover:bg-canvas-raised transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-brand-500" />
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuth('signup')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ink hover:bg-brand-400 transition-colors"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Sign up
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>

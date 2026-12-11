@@ -14,7 +14,7 @@ interface AuthLayoutProps {
  */
 export default function AuthLayout({ children, footerNote }: AuthLayoutProps) {
   return (
-    <div className="relative min-h-screen bg-canvas font-sans flex flex-col overflow-hidden">
+    <div className="relative min-h-screen supports-[height:100dvh]:min-h-dvh bg-canvas font-sans flex flex-col overflow-x-hidden overflow-y-auto">
       {/* Ambient warm background, matching the app shell */}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
         <div className="absolute -top-48 -right-32 w-[620px] h-[620px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.18),transparent_65%)] blur-3xl" />

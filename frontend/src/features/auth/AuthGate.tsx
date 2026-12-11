@@ -53,6 +53,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     setupRequired,
     authRequired,
     isAuthenticated,
+    requestedAuthMode,
+    closeAuth,
   } = useAuth();
 
   if (booting) {
@@ -79,6 +81,16 @@ export default function AuthGate({ children }: { children: ReactNode }) {
             Try again
           </button>
         }
+      />
+    );
+  }
+
+  if (requestedAuthMode && !isAuthenticated) {
+    return (
+      <LoginView
+        initialMode={requestedAuthMode}
+        canDismiss={!authRequired || setupRequired}
+        onDismiss={closeAuth}
       />
     );
   }

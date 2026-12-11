@@ -1,10 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChevronRight,
   Info,
   Loader2,
   Lock,
@@ -131,6 +130,12 @@ export default function AgentWizard({
   const [showAllCaps, setShowAllCaps] = useState(false);
 
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
+  const currentStepButton = useRef<HTMLButtonElement>(null);
+  const previousStep = useRef(step);
+  useEffect(() => {
+    if (previousStep.current !== step) currentStepButton.current?.focus();
+    previousStep.current = step;
+  }, [step]);
   const issues = useMemo(() => localIssues(draft), [draft]);
   const canName = draft.name.trim().length >= 2;
 
@@ -232,12 +237,12 @@ export default function AgentWizard({
       </div>
 
       {/* Step rail */}
-      <ol className="mt-6 flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+      <ol aria-label="Agent setup progress" className="mt-6 grid grid-cols-5 gap-1 rounded-2xl border border-bronze bg-canvas-soft p-1.5 sm:gap-2">
         {STEPS.map((entry, index) => {
           const state =
             index < stepIndex ? 'done' : index === stepIndex ? 'current' : 'todo';
           return (
-            <li key={entry.id} className="flex items-center gap-1.5 shrink-0">
+            <li key={entry.id} className="min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -247,18 +252,21 @@ export default function AgentWizard({
                   }
                 }}
                 disabled={index > stepIndex}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                ref={state === 'current' ? currentStepButton : undefined}
+                aria-current={state === 'current' ? 'step' : undefined}
+                aria-label={`Step ${index + 1} of ${STEPS.length}, ${entry.label}${state === 'done' ? ', completed' : ''}`}
+                className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-medium transition-colors sm:gap-2 sm:text-xs xl:flex-row ${
                   state === 'current'
-                    ? 'border-brand-500/60 bg-brand-500/10 text-brand-700'
+                    ? 'bg-brand-100 text-brand-800 ring-1 ring-inset ring-brand-200'
                     : state === 'done'
-                      ? 'border-bronze bg-canvas-raised text-ivory-muted hover:border-bronze-light'
-                      : 'border-bronze-faint text-ivory-faint cursor-default'
+                      ? 'text-ivory hover:bg-canvas-raised'
+                      : 'text-ivory-muted cursor-default'
                 }`}
               >
                 <span
-                  className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-semibold ${
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${
                     state === 'done'
-                      ? 'bg-success-600/30 text-success-400'
+                      ? 'bg-success-100 text-success-700'
                       : state === 'current'
                         ? 'bg-brand-500 text-ink'
                         : 'bg-canvas-raised text-ivory-faint'
@@ -266,17 +274,17 @@ export default function AgentWizard({
                 >
                   {state === 'done' ? <Check className="w-2.5 h-2.5" /> : index + 1}
                 </span>
-                {entry.label}
+                <span className="hidden min-[440px]:inline">{entry.label}</span>
               </button>
-              {index < STEPS.length - 1 && (
-                <ChevronRight className="w-3 h-3 text-ivory-faint" />
-              )}
             </li>
           );
         })}
       </ol>
 
-      <div className="mt-5 rounded-2xl border border-bronze bg-canvas-overlay shadow-card p-5 sm:p-7">
+      <p aria-live="polite" className="mt-3 text-sm font-semibold text-brand-800 min-[440px]:sr-only">
+        Step {stepIndex + 1} of {STEPS.length} · {STEPS[stepIndex].label}
+      </p>
+      <div className="mt-4 rounded-2xl border border-bronze bg-canvas-soft p-4 shadow-card sm:p-7">
         <motion.div
           key={step}
           initial={{ opacity: 0, x: direction * 12 }}
@@ -291,11 +299,17 @@ export default function AgentWizard({
               </label>
               <input
                 id="agent-name"
+                name="pondo_agent_name"
+                type="text"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={draft.name}
                 onChange={(e) => update('name', e.target.value)}
                 maxLength={120}
                 placeholder="e.g. Ananya — Buyer Qualification Agent"
-                className="mt-2 w-full rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+                className="form-control mt-2"
               />
               <p className="mt-1 text-[11px] text-ivory-faint">
                 Unique within your workspace. Letters, numbers and spaces.
@@ -307,11 +321,17 @@ export default function AgentWizard({
               </label>
               <input
                 id="agent-purpose"
+                name="pondo_agent_purpose"
+                type="text"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={draft.purpose}
                 onChange={(e) => update('purpose', e.target.value)}
                 maxLength={300}
                 placeholder="Qualify inbound buyers and book site visits"
-                className="mt-2 w-full rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+                className="form-control mt-2"
               />
             </div>
             <div>
@@ -325,7 +345,7 @@ export default function AgentWizard({
                 maxLength={600}
                 rows={3}
                 placeholder="What this agent handles, who it serves, and where it hands off to a human."
-                className="mt-2 w-full resize-y rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+                className="form-control mt-2 resize-y"
               />
             </div>
           </div>
@@ -335,7 +355,7 @@ export default function AgentWizard({
           <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-ivory">Operating instructions</h2>
+                <h2 id="agent-instructions-label" className="text-sm font-semibold text-ivory">Operating instructions</h2>
                 <p className="mt-1 text-xs text-ivory-muted max-w-xl">
                   Define goals, tone and hard boundaries. These instructions are
                   stored with the agent and snapshotted on publish.
@@ -353,12 +373,13 @@ export default function AgentWizard({
               )}
             </div>
             <textarea
+              aria-labelledby="agent-instructions-label"
               value={draft.instructions}
               onChange={(e) => update('instructions', e.target.value)}
               maxLength={4000}
               rows={14}
               placeholder="You are…&#10;&#10;Goals:&#10;- …&#10;&#10;Tone:&#10;- …&#10;&#10;Boundaries:&#10;- …"
-              className="w-full resize-y rounded-xl border border-bronze bg-canvas-raised px-3.5 py-3 text-sm leading-relaxed text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent font-mono"
+              className="form-control resize-y leading-relaxed"
             />
             <div className="flex items-center justify-between text-[11px] text-ivory-faint">
               <span>Minimum 20 characters before publishing.</span>

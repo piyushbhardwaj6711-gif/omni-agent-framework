@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import ModalSurface from '../../shared/components/ModalSurface';
 import {
   AlertTriangle,
   Bot,
@@ -398,7 +399,7 @@ function WhatsAppConfigModal({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2, ease: 'easeOut' }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 flex items-center justify-center bg-ink/35 p-3 sm:p-6"
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -428,7 +429,8 @@ function WhatsAppConfigModal({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 p-1.5 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
+            aria-label="Close WhatsApp setup"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-bronze text-ivory-muted transition-colors hover:bg-canvas-raised hover:text-ivory"
           >
             <X className="w-4 h-4" />
           </button>
@@ -495,13 +497,14 @@ function WhatsAppConfigModal({
 
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="w-full sm:w-36 shrink-0">
-                <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                <label htmlFor="wa-country" className="mb-1.5 block text-xs font-medium text-ivory">
                   Country
                 </label>
                 <select
+                  id="wa-country"
                   value={countryCode}
                   onChange={(e) => setCountryCode(e.target.value)}
-                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                  className="form-control"
                 >
                   {COUNTRY_CODES.map((c) => (
                     <option key={c.code} value={c.code}>
@@ -511,27 +514,29 @@ function WhatsAppConfigModal({
                 </select>
               </div>
               <div className="flex-1 min-w-0">
-                <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+                <label htmlFor="wa-number" className="mb-1.5 block text-xs font-medium text-ivory">
                   WhatsApp Business Number
                 </label>
                 <input
+                  id="wa-number"
                   type="tel"
                   placeholder="9876543210"
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
-                  className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+                  className="form-control"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+              <label htmlFor="wa-agent" className="mb-1.5 block text-xs font-medium text-ivory">
                 Assign AI Agent (optional)
               </label>
               <select
+                id="wa-agent"
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                className="form-control"
               >
                 <option value="">Default PONDO Sales Agent</option>
                 {agents.map((ag) => (
@@ -751,13 +756,14 @@ function WhatsAppConfigModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+              <label htmlFor="wa-env-agent" className="mb-1.5 block text-xs font-medium text-ivory">
                 Bind AI Agent (optional)
               </label>
               <select
+                id="wa-env-agent"
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                className="form-control"
               >
                 <option value="">Default PONDO Sales Agent</option>
                 {agents.map((ag) => (
@@ -907,13 +913,14 @@ function WhatsAppConfigModal({
               type="password"
             />
             <div>
-              <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+              <label htmlFor="wa-meta-agent" className="mb-1.5 block text-xs font-medium text-ivory">
                 Bind AI Agent
               </label>
               <select
+                id="wa-meta-agent"
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                className="form-control"
               >
                 <option value="">Default PONDO Sales Agent</option>
                 {agents.map((agent) => (
@@ -992,17 +999,19 @@ function InputField({
   onChange: (v: string) => void;
   type?: string;
 }) {
+  const fieldId = useId();
   return (
     <div>
-      <label className="block text-[11px] font-medium text-ivory-muted mb-1">
+      <label htmlFor={fieldId} className="mb-1.5 block text-xs font-medium text-ivory">
         {label}
       </label>
       <input
+        id={fieldId}
         type={type}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+        className="form-control"
       />
     </div>
   );
@@ -1255,7 +1264,7 @@ function WhatsAppConnectedPanel({
           <div>
             <span className="text-[10px] text-ivory-faint block">Webhook URL</span>
             <div className="flex items-center gap-2">
-              <code className="flex-1 text-[10px] text-peach-200 break-all">
+              <code className="flex-1 break-all text-xs text-peach-800">
                 {waStatus.webhook_url}
               </code>
               <CopyButton text={waStatus.webhook_url} />
@@ -1265,7 +1274,7 @@ function WhatsAppConnectedPanel({
             <div>
               <span className="text-[10px] text-ivory-faint block">Verify Token</span>
               <div className="flex items-center gap-2">
-                <code className="flex-1 text-[10px] text-peach-200 break-all">
+                <code className="flex-1 break-all text-xs text-peach-800">
                   {waStatus.verify_token}
                 </code>
                 <CopyButton text={waStatus.verify_token} />
@@ -1395,17 +1404,17 @@ function ConnectorCard({
   };
 
   return (
-    <article className="flex h-full flex-col rounded-2xl border border-bronze bg-canvas-overlay p-4">
+    <article className="catalog-card flex h-full flex-col">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="w-9 h-9 rounded-xl border border-bronze bg-canvas-raised flex items-center justify-center shrink-0">
             <Icon className="w-4 h-4 text-brand-400" />
           </span>
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-ivory truncate">
+            <h2 className="break-words text-base font-semibold leading-tight text-ivory">
               {connector.name}
             </h2>
-            <p className="text-[10px] text-ivory-faint">
+            <p className="mt-0.5 text-xs text-ivory-muted">
               {connector.provider} · {connector.category}
             </p>
           </div>
@@ -1413,7 +1422,7 @@ function ConnectorCard({
         <StatusBadge connector={connector} />
       </div>
 
-      <p className="mt-3 text-xs leading-relaxed text-ivory-muted">
+      <p className="mt-3 text-sm leading-relaxed text-ivory-muted">
         {isWhatsApp
           ? 'Connect your WhatsApp Business account and let your AI agents handle conversations and business tasks.'
           : connector.description}
@@ -1483,7 +1492,7 @@ function ConnectorCard({
         </div>
       )}
 
-      <div className="mt-auto border-t border-bronze-faint pt-2.5 mt-3">
+      <div className="mt-4 border-t border-bronze-faint pt-3">
         <button
           type="button"
           onClick={onToggle}
@@ -1508,7 +1517,7 @@ function ConnectorCard({
                 {connector.required_configuration.map((name) => (
                   <code
                     key={name}
-                    className="rounded border border-bronze-faint bg-canvas-deep px-1.5 py-0.5 text-[10px] text-peach-200"
+                    className="break-all rounded border border-bronze-faint bg-canvas-deep px-1.5 py-0.5 text-[11px] text-peach-800"
                   >
                     {name}
                   </code>
@@ -1549,7 +1558,7 @@ function ConnectorCard({
               href={connector.docs_url}
               target="_blank"
               rel="noreferrer noopener"
-              className="inline-flex items-center gap-1 text-[11px] text-peach-200 hover:text-peach-100 transition-colors"
+              className="inline-flex items-center gap-1 text-xs text-brand-800 underline decoration-brand-200 underline-offset-2 hover:decoration-brand-700"
             >
               Provider documentation
               <ExternalLink className="w-3 h-3" />
@@ -1765,11 +1774,13 @@ export default function ConnectorsView({
 
       <AnimatePresence>
         {configModalOpen && (
-          <WhatsAppConfigModal
-            onClose={() => setConfigModalOpen(false)}
-            onConnected={() => void refreshAll()}
-            envCredentialsAvailable={Boolean(waStatus?.env_credentials_available)}
-          />
+          <ModalSurface label="Connect your WhatsApp" onClose={() => setConfigModalOpen(false)}>
+            <WhatsAppConfigModal
+              onClose={() => setConfigModalOpen(false)}
+              onConnected={() => void refreshAll()}
+              envCredentialsAvailable={Boolean(waStatus?.env_credentials_available)}
+            />
+          </ModalSurface>
         )}
       </AnimatePresence>
     </motion.div>

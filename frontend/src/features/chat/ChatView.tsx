@@ -16,6 +16,7 @@ import ChatMessage from './ChatMessage';
 import ChatInput from './ChatInput';
 import PropertyCard from './PropertyCard';
 import TypingIndicator from './TypingIndicator';
+import ModalSurface from '../../shared/components/ModalSurface';
 import { api } from '../../services/api';
 import type {
   Message,
@@ -301,11 +302,11 @@ export default function ChatView({
 
   const HistorySidebarContent = (
     <div className="flex flex-col h-full">
-      <div className="p-3 border-b border-bronze-faint flex items-center justify-between gap-2 bg-canvas-soft/40">
+      <div className="flex min-h-14 items-center justify-between gap-2 border-b border-bronze px-3 py-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <History className="w-4 h-4 text-brand-500 shrink-0" />
-          <span className="text-xs font-bold uppercase tracking-wider text-ivory truncate">
-            Previous Chats
+          <span className="truncate text-sm font-semibold text-ivory">
+            Chat history
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -324,6 +325,7 @@ export default function ChatView({
             <button
               type="button"
               onClick={() => setMobileHistoryOpen(false)}
+              aria-label="Close history panel"
               className="md:hidden p-1 text-ivory-muted hover:text-ivory"
             >
               <X className="w-4 h-4" />
@@ -349,43 +351,32 @@ export default function ChatView({
                 layout="position"
                 whileHover={{ x: 2 }}
                 transition={{ duration: 0.14 }}
-                role="button"
-                tabIndex={0}
-                onClick={() => void loadPreviousChat(s.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') void loadPreviousChat(s.id);
-                }}
-                className={`group rounded-xl border p-2.5 cursor-pointer transition-colors ${
+                className={`group relative rounded-xl border transition-colors ${
                   active
                     ? 'border-brand-500/60 bg-brand-100/60 shadow-sm'
                     : 'border-transparent hover:border-bronze-faint hover:bg-canvas-soft/60'
                 }`}
               >
-                <div className="flex items-start justify-between gap-1.5">
+                <button type="button" onClick={() => void loadPreviousChat(s.id)} aria-current={active || undefined} className="block w-full rounded-xl p-3 pr-9 text-left">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ivory truncate">
                     <MessageSquare className="w-3 h-3 text-brand-500 shrink-0" />
                     <span className="truncate">{s.title}</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={(e) => void handleDeleteChat(e, s.id)}
-                    aria-label="Delete chat"
-                    className="opacity-0 group-hover:opacity-100 p-0.5 text-ivory-faint hover:text-danger-400 transition-opacity shrink-0"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-                {s.preview && (
-                  <p className="text-[10px] text-ivory-muted truncate mt-1">
-                    {s.preview}
-                  </p>
-                )}
-                <p className="text-[9px] text-ivory-faint mt-1">
-                  {s.message_count} msgs
-                  {s.updated_at
-                    ? ` · ${new Date(s.updated_at + (s.updated_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString()}`
-                    : ''}
-                </p>
+                  {s.preview && (
+                    <span className="mt-1 block truncate text-xs text-ivory-muted">
+                      {s.preview}
+                    </span>
+                  )}
+                  <span className="mt-1 block text-[11px] text-ivory-faint">
+                    {s.message_count} msgs
+                    {s.updated_at
+                      ? ` · ${new Date(s.updated_at + (s.updated_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString()}`
+                      : ''}
+                  </span>
+                </button>
+                <button type="button" onClick={(e) => void handleDeleteChat(e, s.id)} aria-label={`Delete chat: ${s.title}`} className="absolute right-1 top-1.5 grid h-8 w-8 place-items-center rounded-lg text-ivory-muted hover:bg-danger-100 hover:text-danger-700">
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </motion.div>
             );
           })
@@ -395,13 +386,13 @@ export default function ChatView({
   );
 
   return (
-    <div className="flex h-full gap-4">
+    <div className="flex h-full min-w-0 gap-3">
       {/* Desktop Previous Chats Sidebar */}
       <AnimatePresence initial={false}>
         {historyOpen && (
           <motion.aside
             initial={{ opacity: 0, width: 0 }}
-            animate={{ opacity: 1, width: 256 }}
+            animate={{ opacity: 1, width: 216 }}
             exit={{ opacity: 0, width: 0 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="hidden md:flex shrink-0 flex-col rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden"
@@ -414,36 +405,39 @@ export default function ChatView({
       {/* Mobile Previous Chats Overlay */}
       <AnimatePresence>
         {mobileHistoryOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-sm md:hidden flex"
-          >
+          <ModalSurface label="Chat history" onClose={() => setMobileHistoryOpen(false)} dismissAt="(min-width: 768px)">
             <motion.div
-              initial={{ x: -24 }}
-              animate={{ x: 0 }}
-              exit={{ x: -24 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="w-72 max-w-[85vw] h-full bg-canvas-overlay border-r border-bronze"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-sm md:hidden flex"
             >
-              {HistorySidebarContent}
+              <motion.div
+                initial={{ x: -24 }}
+                animate={{ x: 0 }}
+                exit={{ x: -24 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="w-72 max-w-[85vw] h-full bg-canvas-overlay border-r border-bronze"
+              >
+                {HistorySidebarContent}
+              </motion.div>
+              <button
+                type="button"
+                aria-label="Close chat history"
+                tabIndex={-1}
+                className="flex-1"
+                onClick={() => setMobileHistoryOpen(false)}
+              />
             </motion.div>
-            <button
-              type="button"
-              aria-label="Close chat history"
-              className="flex-1"
-              onClick={() => setMobileHistoryOpen(false)}
-            />
-          </motion.div>
+          </ModalSurface>
         )}
       </AnimatePresence>
 
       {/* Main Chat Column */}
-      <div className="flex-1 min-w-0 flex flex-col h-full">
+      <div className="flex h-full min-w-0 flex-1 flex-col rounded-2xl border border-bronze bg-canvas-soft shadow-card">
         {/* Header */}
-        <div className="flex items-center gap-3 px-1 py-4 border-b border-bronze-faint">
+        <div className="flex flex-wrap items-center gap-2 border-b border-bronze px-3 py-3 sm:px-4">
           <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F0C273] to-[#D9A24A] flex items-center justify-center shrink-0 shadow-sm">
             <Bot className="h-5 w-5 text-ink" />
           </div>
@@ -451,7 +445,7 @@ export default function ChatView({
             <h1 className="font-semibold text-ivory text-lg leading-tight">
               PONDO AI
             </h1>
-            <p className="text-ivory-faint text-xs">
+            <p className="hidden text-xs text-ivory-muted xl:block">
               Adaptive Operator &amp; Business Assistant
             </p>
           </div>
@@ -469,7 +463,7 @@ export default function ChatView({
             className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-overlay px-3 py-1 text-xs font-medium text-ivory hover:border-brand-500/60 transition-colors"
           >
             <History className="w-3.5 h-3.5 text-brand-500" />
-            <span>Previous Chats ({sessions.length})</span>
+            <span>History ({sessions.length})</span>
           </motion.button>
           <motion.button
             whileHover={{ scale: 1.02 }}
@@ -481,9 +475,9 @@ export default function ChatView({
             <MessageSquarePlus className="w-3.5 h-3.5 text-brand-500" />
             New Chat
           </motion.button>
-          <div className="flex items-center gap-1.5 bg-success-100 border border-success-200 rounded-full px-3 py-1">
+          <div title="Online" className="flex items-center gap-1.5 rounded-full border border-success-200 bg-success-100 px-2 py-1">
             <Wifi className="h-3 w-3 text-success-400" />
-            <span className="text-xs text-success-400 font-medium">Online</span>
+            <span className="sr-only text-xs font-medium text-success-700 xl:not-sr-only">Online</span>
           </div>
         </div>
 
@@ -516,10 +510,12 @@ export default function ChatView({
         {/* Messages */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-y-auto py-4 space-y-1"
+          role="log"
+          aria-label="Conversation messages"
+          className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-canvas/55 py-4"
         >
           {entries.map((entry) => (
-            <div key={entry.message.id}>
+            <div key={entry.message.id} className="mx-auto max-w-4xl">
               <ChatMessage message={entry.message}>
                 {entry.properties && entry.properties.length > 0 && (
                   <div className="grid grid-cols-1 gap-2.5 mt-1">
@@ -550,12 +546,12 @@ export default function ChatView({
         </div>
 
         {/* Input */}
-      <ChatInput
-        onSend={handleSend}
-        disabled={isTyping}
-        quickReplies={quickReplies}
-        onNavigate={onNavigate}
-      />
+        <ChatInput
+          onSend={handleSend}
+          disabled={isTyping}
+          quickReplies={quickReplies}
+          onNavigate={onNavigate}
+        />
       </div>
     </div>
   );

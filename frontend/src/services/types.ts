@@ -92,6 +92,7 @@ export interface AgentResponse {
 }
 
 export interface DashboardData {
+  metrics?: { pipeline_value_cr?: string };
   total_leads: number;
   hot_leads: number;
   warm_leads: number;

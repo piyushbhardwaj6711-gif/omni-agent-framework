@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Menu,
+  ChevronRight,
   Bell,
   ChevronDown,
   Route,
+  LogIn,
   LogOut,
+  UserPlus,
   Loader2,
   Search,
   CornerDownLeft,
@@ -26,6 +29,7 @@ import { useAuth } from '../../features/auth/AuthProvider';
 import type { View } from './Sidebar';
 
 interface TopBarProps {
+  activeView: View;
   onOpenMobileNav: () => void;
   onNavigate: (view: View) => void;
 }
@@ -42,6 +46,8 @@ interface SearchTarget {
  */
 const SEARCH_TARGETS: SearchTarget[] = [
   { view: 'home', label: 'Home', description: 'Composer and quick actions' },
+  { view: 'chat', label: 'PONDO Chat', description: 'Messages and conversation history' },
+  { view: 'whatsapp-inbox', label: 'WhatsApp Inbox', description: 'Customer conversations and deals' },
   { view: 'analytics', label: 'Analytics', description: 'Pipeline and performance' },
   { view: 'leads', label: 'Leads', description: 'Buyer pipeline' },
   { view: 'agents', label: 'AI Agents', description: 'Build and manage agents' },
@@ -52,7 +58,7 @@ const SEARCH_TARGETS: SearchTarget[] = [
   { view: 'vision', label: 'Product Roadmap', description: 'Architecture blueprint' },
 ];
 
-export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
+export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -64,7 +70,7 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
   const [killSummaryToast, setKillSummaryToast] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const { user, workspace, role, logout } = useAuth();
+  const { user, workspace, role, logout, openAuth } = useAuth();
 
   const displayName = user?.name ?? CURRENT_USER.name;
   const displayRole = user ? formatRole(role) : CURRENT_USER.role;
@@ -196,7 +202,7 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
   };
 
   return (
-    <div className="relative z-30 flex items-center gap-3 h-16 sm:h-20 px-4 sm:px-8 lg:px-10">
+    <header className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-bronze bg-canvas-soft px-4 sm:gap-4 sm:px-6 xl:px-10">
       {/* Mobile: hamburger */}
       <button
         onClick={onOpenMobileNav}
@@ -206,13 +212,16 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
         <Menu className="w-5 h-5" />
       </button>
 
-      {/* Left spacer keeps the search centred on desktop */}
-      <div className="hidden lg:block flex-1" />
+      <div className="mr-auto flex min-w-0 items-center gap-2 text-sm">
+        <span className="hidden max-w-40 truncate text-ivory-muted 2xl:inline">{workspaceName}</span>
+        <ChevronRight aria-hidden className="hidden h-3.5 w-3.5 shrink-0 text-ivory-faint 2xl:block" />
+        <span className="truncate font-semibold">{SEARCH_TARGETS.find((target) => target.view === activeView)?.label}</span>
+      </div>
 
       {/* Search */}
-      <div ref={searchRef} className="relative hidden md:block w-full max-w-[720px]">
+      <div ref={searchRef} className="relative hidden w-[clamp(10rem,21vw,22rem)] min-w-0 md:block">
         <div
-          className={`flex items-center gap-2.5 rounded-full border bg-canvas-overlay px-4 py-2.5 transition-colors ${
+          className={`flex items-center gap-2 rounded-xl border bg-canvas-soft px-3 py-2 transition-colors ${
             searchOpen
               ? 'border-brand-400 shadow-pill'
               : 'border-bronze hover:border-bronze-light'
@@ -221,7 +230,17 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
           <Search className="w-[18px] h-[18px] text-ivory-faint shrink-0" />
           <input
             ref={searchInputRef}
-            type="text"
+            type="search"
+            name="pondo_page_search"
+            inputMode="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={searchQuery}
             onChange={(event) => {
               setSearchQuery(event.target.value);
@@ -295,9 +314,9 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
       </div>
 
       {/* Right cluster */}
-      <div className="flex flex-1 items-center justify-end gap-2.5 sm:gap-3">
+      <div className="flex shrink-0 items-center justify-end gap-1.5 whitespace-nowrap sm:gap-2.5">
         {/* Global Emergency AI Kill Switch */}
-        <div className="relative">
+        <div className="sm:relative">
           {killSwitch?.active ? (
             <motion.button
               whileHover={{ scale: 1.02 }}
@@ -340,7 +359,7 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.97 }}
                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="absolute right-0 top-full mt-2 z-50 w-72 rounded-2xl border border-danger-500/40 bg-canvas-overlay p-4 shadow-card space-y-3"
+                  className="absolute right-3 top-full z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] space-y-3 whitespace-normal rounded-2xl border border-danger-500/40 bg-canvas-overlay p-4 shadow-card sm:right-0"
                 >
                   <div className="flex items-start gap-2.5">
                     <OctagonX className="w-5 h-5 text-danger-500 shrink-0 mt-0.5" />
@@ -387,12 +406,23 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
           disabled
           title="Notifications coming soon"
           aria-label="Notifications (unavailable)"
-          className="relative p-2.5 rounded-full bg-canvas-overlay border border-bronze text-ivory-muted opacity-60 cursor-not-allowed"
+          className="relative hidden cursor-not-allowed rounded-full border border-bronze bg-canvas-overlay p-2.5 text-ivory-muted opacity-60 sm:block"
         >
           <Bell className="w-[18px] h-[18px]" />
         </button>
 
         <span aria-hidden className="hidden sm:block h-8 w-px bg-bronze" />
+
+        {!user && (
+          <button
+            type="button"
+            onClick={() => openAuth('signin')}
+            className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/40 bg-brand-500/15 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-500/25 transition-colors shrink-0"
+          >
+            <LogIn className="w-3.5 h-3.5 shrink-0" />
+            <span className="sr-only min-[480px]:not-sr-only">Sign in</span>
+          </button>
+        )}
 
         {/* Account menu */}
         <div className="relative">
@@ -468,6 +498,32 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
                     <Route className="w-4 h-4 text-ivory-faint" />
                     Product Roadmap
                   </button>
+                  {!user && (
+                    <>
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          openAuth('signin');
+                        }}
+                        className="w-full flex items-center gap-2.5 px-4 py-3 text-sm font-medium text-brand-700 hover:text-ivory hover:bg-canvas-raised border-t border-bronze-faint transition-colors text-left"
+                      >
+                        <LogIn className="w-4 h-4 text-brand-600" />
+                        Sign in
+                      </button>
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          openAuth('signup');
+                        }}
+                        className="w-full flex items-center gap-2.5 px-4 py-3 text-sm font-medium text-ivory hover:bg-canvas-raised border-t border-bronze-faint transition-colors text-left"
+                      >
+                        <UserPlus className="w-4 h-4 text-brand-600" />
+                        Sign up
+                      </button>
+                    </>
+                  )}
                   {user && (
                     <button
                       role="menuitem"
@@ -509,6 +565,6 @@ export default function TopBar({ onOpenMobileNav, onNavigate }: TopBarProps) {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </header>
   );
 }

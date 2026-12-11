@@ -71,6 +71,19 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
   const isUser = message.role === 'user';
   const isSystem = message.role === 'system';
 
+  if (message.id === 'welcome' && !isUser && !isSystem) {
+    return (
+      <div className="mx-3 my-2 rounded-2xl border border-brand-200 bg-gradient-to-br from-canvas-soft to-brand-50 p-5 sm:mx-5">
+        <div className="mb-3 flex items-center gap-2 font-semibold text-brand-800">
+          <Bot aria-hidden className="h-5 w-5" /> Start a conversation
+        </div>
+        <div className="max-w-prose break-words text-sm leading-relaxed text-ivory-muted">
+          {renderContent(message.content)}
+        </div>
+      </div>
+    );
+  }
+
   if (isSystem) {
     return (
       <motion.div
@@ -101,11 +114,11 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
         </div>
       )}
 
-      <div className={`flex flex-col min-w-0 max-w-[85%] sm:max-w-[70%] ${isUser ? 'items-end' : 'items-start'}`}>
+      <div className={`flex min-w-0 max-w-[86%] flex-col sm:max-w-[80%] ${isUser ? 'items-end' : 'items-start'}`}>
         <div
-          className={`min-w-0 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+          className={`min-w-0 max-w-full px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${
             isUser
-              ? 'bg-brand-500 text-ink rounded-2xl rounded-br-sm shadow-pill'
+              ? 'border border-brand-200 bg-brand-100 text-ink rounded-2xl rounded-br-sm'
               : 'bg-canvas-overlay border border-bronze text-ivory rounded-2xl rounded-tl-sm shadow-pill'
           }`}
         >
@@ -114,7 +127,7 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
 
         {children && <div className="mt-2 w-full">{children}</div>}
 
-        <span className="text-[10px] text-ivory-faint mt-1 px-1">
+        <span className="mt-1 px-1 text-[11px] tabular-nums text-ivory-faint">
           {formatTimestamp(message.timestamp)}
         </span>
       </div>

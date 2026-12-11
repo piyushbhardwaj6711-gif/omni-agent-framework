@@ -51,8 +51,36 @@
   }
 
   :focus-visible {
-    outline: 2px solid rgba(184, 128, 31, 0.55);
+    outline: 2px solid theme('colors.brand.700');
     outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .nav-group-title {
+    @apply mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-ivory-muted;
+  }
+
+  .catalog-card {
+    @apply min-w-0 rounded-2xl border border-bronze bg-canvas-soft p-4 shadow-card sm:p-5;
+  }
+
+  .form-control {
+    @apply w-full min-w-0 rounded-xl border border-bronze-light bg-canvas-soft px-3.5 py-2.5 text-base text-ivory placeholder:text-ivory-faint transition-colors focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-60 sm:text-sm;
+  }
+
+  @screen sm {
+    .home-assistant {
+      background: linear-gradient(110deg, theme('colors.canvas.overlay') 24%, theme('colors.peach.100') 76%, theme('colors.brand.200'));
+    }
+
+    .home-assistant::before {
+      content: '';
+      @apply pointer-events-none absolute inset-x-0 top-0 h-44 rounded-t-3xl;
+      background: repeating-radial-gradient(ellipse 13rem 9rem at 90% 15%, transparent 0 48px, rgb(184 128 31 / 15%) 49px, transparent 50px 74px);
+      mask-image: linear-gradient(100deg, transparent 38%, black 85%), linear-gradient(black, transparent);
+      mask-composite: intersect;
+    }
   }
 }
 

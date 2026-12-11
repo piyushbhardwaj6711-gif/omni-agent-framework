@@ -75,7 +75,17 @@ export default function ConversationList({
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-ivory-faint absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            type="text"
+            type="search"
+            name="pondo_whatsapp_search"
+            inputMode="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search name, number, or message..."

@@ -65,6 +65,17 @@ export default function DashboardView() {
     );
   }
 
+  if (!data) {
+    return (
+      <Card className="p-6 text-center">
+        <p role="alert" className="text-sm text-ivory-muted">Sales intelligence could not be loaded.</p>
+        <button onClick={handleRefresh} disabled={refreshing} className="mt-3 rounded-xl border border-bronze px-4 py-2 text-sm font-medium hover:bg-canvas-raised disabled:opacity-50">
+          {refreshing ? 'Refreshing…' : 'Try again'}
+        </button>
+      </Card>
+    );
+  }
+
   const topLeads = data?.top_leads || [];
   const nextActions = data?.next_actions || [];
   const activities = data?.recent_activities || [];
@@ -113,14 +124,14 @@ export default function DashboardView() {
       )}
 
       {/* KPI Stats Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         <Card className="p-4 border-l-4 border-l-brand-500">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider">Total Leads</span>
             <Users className="w-4 h-4 text-brand-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-ivory">
-            <CountUp value={data?.total_leads || 4} />
+            <CountUp value={data.total_leads} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Active conversations</div>
         </Card>
@@ -131,7 +142,7 @@ export default function DashboardView() {
             <Flame className="w-4 h-4 text-danger-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-danger-400">
-            <CountUp value={data?.hot_leads || 2} />
+            <CountUp value={data.hot_leads} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Score &gt; 75 / 100</div>
         </Card>
@@ -142,7 +153,7 @@ export default function DashboardView() {
             <Sun className="w-4 h-4 text-warning-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-warning-400">
-            <CountUp value={data?.warm_leads || 1} />
+            <CountUp value={data.warm_leads} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Score 45 - 75</div>
         </Card>
@@ -153,18 +164,18 @@ export default function DashboardView() {
             <Snowflake className="w-4 h-4 text-brand-700" />
           </div>
           <div className="mt-2 text-2xl font-bold text-brand-700">
-            <CountUp value={data?.cold_leads || 1} />
+            <CountUp value={data.cold_leads} />
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Exploratory stage</div>
         </Card>
 
-        <Card className="p-4 border-l-4 border-l-success-500 col-span-2 lg:col-span-1">
+        <Card className="p-4 border-l-4 border-l-success-500 col-span-2 xl:col-span-1">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider text-success-400">Pipeline Est.</span>
             <TrendingUp className="w-4 h-4 text-success-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-success-400">
-            <CountUp value={6.8} decimals={1} prefix="₹" suffix=" Cr" />
+            {data.metrics?.pipeline_value_cr ?? '—'}
           </div>
           <div className="text-[11px] text-ivory-faint mt-0.5">Calibrated Value</div>
         </Card>

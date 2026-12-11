@@ -231,7 +231,7 @@ export default function MessageView({
             <button
               type="button"
               onClick={onOpenDetails}
-              className="lg:hidden inline-flex items-center gap-1.5 rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] font-medium text-ivory-muted hover:text-ivory hover:border-bronze-light transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-bronze px-2.5 py-1.5 text-xs font-medium text-ivory-muted transition-colors hover:border-bronze-light hover:text-ivory xl:hidden"
             >
               Details
             </button>
@@ -352,6 +352,15 @@ export default function MessageView({
           ) : (
             <input
               type="text"
+              name="pondo_whatsapp_template_name"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               placeholder="e.g. hello_world"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}

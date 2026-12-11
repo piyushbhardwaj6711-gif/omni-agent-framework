@@ -13,7 +13,7 @@ import { useAuth } from './AuthProvider';
 import AuthLayout from './AuthLayout';
 
 export default function SetupView() {
-  const { setup } = useAuth();
+  const { setup, openAuth } = useAuth();
   const [name, setName] = useState('');
   const [workspaceName, setWorkspaceName] = useState('Kohinoor Realtors');
   const [email, setEmail] = useState('');
@@ -226,6 +226,19 @@ export default function SetupView() {
             'Create workspace'
           )}
         </button>
+
+        <div className="pt-2 border-t border-bronze-faint text-center">
+          <p className="text-xs text-ivory-muted">
+            Already have an account or invite?{' '}
+            <button
+              type="button"
+              onClick={() => openAuth('signin')}
+              className="font-semibold text-brand-600 hover:text-brand-500 underline underline-offset-2"
+            >
+              Sign in / Sign up
+            </button>
+          </p>
+        </div>
       </form>
     </AuthLayout>
   );

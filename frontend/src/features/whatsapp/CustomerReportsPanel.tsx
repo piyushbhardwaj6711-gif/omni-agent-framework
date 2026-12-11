@@ -136,11 +136,21 @@ export default function CustomerReportsPanel({
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="w-3.5 h-3.5 text-ivory-faint absolute left-3 top-1/2 -translate-y-1/2" />
           <input
-            type="text"
+            type="search"
+            name="pondo_reports_search"
+            inputMode="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-bwignore="true"
+            data-form-type="other"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search number, customer, intent..."
-            className="w-full rounded-xl border border-bronze bg-canvas-overlay pl-8 pr-3 py-1.5 text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
+            className="w-full rounded-xl border border-bronze bg-canvas-overlay pl-8 pr-3 py-1.5 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
           />
         </div>
 

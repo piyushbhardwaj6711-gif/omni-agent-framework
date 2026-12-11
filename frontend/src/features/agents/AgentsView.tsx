@@ -274,15 +274,15 @@ export default function AgentsView() {
               key={agent.id}
               type="button"
               onClick={() => openAgent(agent)}
-              className="group text-left rounded-2xl border border-bronze bg-canvas-overlay p-4 hover:border-bronze-light transition-colors"
+              className="catalog-card group flex flex-col text-left transition-colors hover:border-brand-400"
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex w-full items-start justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-8 h-8 rounded-xl border border-bronze bg-canvas-raised flex items-center justify-center shrink-0">
                     <Bot className="w-4 h-4 text-brand-400" />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="text-sm font-semibold text-ivory truncate">
+                    <h2 className="text-base font-semibold leading-tight text-ivory break-words">
                       {agent.name}
                     </h2>
                     <p className="text-[10px] text-ivory-faint">
@@ -313,7 +313,7 @@ export default function AgentsView() {
                 )}
               </div>
 
-              <div className="mt-3 flex items-center justify-between border-t border-bronze-faint pt-2.5">
+              <div className="mt-auto flex w-full items-center justify-between gap-3 pt-4">
                 <span className="text-[10px] text-ivory-faint">
                   {agent.validation.valid
                     ? 'Ready to publish'

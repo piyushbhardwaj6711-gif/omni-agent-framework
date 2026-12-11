@@ -390,7 +390,7 @@ export default function AgentDetail({
       )}
 
       {/* Tabs */}
-      <div className="mt-6 flex items-center gap-1 border-b border-bronze-faint">
+      <div className="mt-6 flex flex-wrap items-center gap-1 border-b border-bronze">
         {(
           [
             { id: 'overview', label: 'Overview', icon: Bot },
@@ -404,9 +404,10 @@ export default function AgentDetail({
               key={entry.id}
               type="button"
               onClick={() => setTab(entry.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs border-b-2 -mb-px transition-colors ${
+              aria-pressed={tab === entry.id}
+              className={`-mb-px inline-flex min-h-10 items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
                 tab === entry.id
-                  ? 'border-brand-500 text-brand-700'
+                  ? 'border-brand-600 bg-brand-100 text-brand-800'
                   : 'border-transparent text-ivory-muted hover:text-ivory'
               }`}
             >
@@ -507,6 +508,17 @@ export default function AgentDetail({
             </div>
             <div className="mt-3 flex flex-col sm:flex-row gap-2">
               <input
+                type="text"
+                name="pondo_agent_test_message"
+                autoComplete="off"
+                autoCorrect="on"
+                autoCapitalize="sentences"
+                spellCheck={true}
+                enterKeyHint="send"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
                 value={testMessage}
                 onChange={(e) => setTestMessage(e.target.value)}
                 onKeyDown={(e) => {
@@ -518,7 +530,7 @@ export default function AgentDetail({
                 maxLength={1000}
                 placeholder="Ask the agent something…"
                 aria-label="Test message"
-                className="flex-1 rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
+                className="flex-1 rounded-xl border border-bronze bg-canvas-raised px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-transparent"
               />
               <button
                 type="button"
@@ -638,7 +650,7 @@ export default function AgentDetail({
               return (
                 <div
                   key={version.id}
-                  className="rounded-2xl border border-bronze bg-canvas-overlay p-4"
+                  className="catalog-card"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -649,7 +661,7 @@ export default function AgentDetail({
                         {String(snapshot.name ?? agent.name)}
                       </span>
                     </div>
-                    <span className="text-[10px] text-ivory-faint">
+                    <span className="text-xs tabular-nums text-ivory-muted">
                       {formatDate(version.created_at)}
                     </span>
                   </div>

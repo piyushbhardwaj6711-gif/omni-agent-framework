@@ -32,6 +32,8 @@ import {
 } from '../../services/auth';
 import { AUTH_EXPIRED_EVENT } from '../../services/events';
 
+export type RequestedAuthMode = 'signin' | 'signup';
+
 interface AuthContextValue {
   /** True while the initial status/refresh handshake is running. */
   booting: boolean;
@@ -40,6 +42,9 @@ interface AuthContextValue {
   authRequired: boolean;
   setupRequired: boolean;
   isAuthenticated: boolean;
+  requestedAuthMode: RequestedAuthMode | null;
+  openAuth: (mode?: RequestedAuthMode) => void;
+  closeAuth: () => void;
   user: AuthUser | null;
   workspace: AuthWorkspace | null;
   role: string | null;
@@ -68,6 +73,14 @@ interface SessionState {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function clearAuthQueryParam() {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('auth')) return;
+  url.searchParams.delete('auth');
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -75,6 +88,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authRequired, setAuthRequired] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [session, setSession] = useState<SessionState | null>(null);
+  const [requestedAuthMode, setRequestedAuthMode] =
+    useState<RequestedAuthMode | null>(() => {
+      if (typeof window === 'undefined') return null;
+      const param = new URLSearchParams(window.location.search).get('auth');
+      return param === 'signin' || param === 'signup' ? param : null;
+    });
 
   const applySession = useCallback((next: AuthSession) => {
     setSession({
@@ -84,6 +103,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role: next.role,
       permissions: next.permissions,
     });
+    setRequestedAuthMode(null);
+    clearAuthQueryParam();
+  }, []);
+
+  const openAuth = useCallback((mode: RequestedAuthMode = 'signin') => {
+    setRequestedAuthMode(mode);
+  }, []);
+
+  const closeAuth = useCallback(() => {
+    setRequestedAuthMode(null);
+    clearAuthQueryParam();
   }, []);
 
   useEffect(() => {
@@ -217,6 +247,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authRequired,
       setupRequired,
       isAuthenticated: session !== null,
+      requestedAuthMode,
+      openAuth,
+      closeAuth,
       user: session?.user ?? null,
       workspace: session?.workspace ?? null,
       role: session?.role ?? null,
@@ -238,6 +271,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authRequired,
       setupRequired,
       session,
+      requestedAuthMode,
+      openAuth,
+      closeAuth,
       login,
       setup,
       signup,

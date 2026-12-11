@@ -160,12 +160,12 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
         <div>
           <div className="flex items-center gap-2">
             <Zap className="w-5 h-5 text-brand-500" />
-            <h1 className="text-xl font-bold text-ivory">
-              Automations, Schedules &amp; Customer Reports
+            <h1 className="text-2xl font-bold tracking-tight text-ivory">
+              Automations
             </h1>
           </div>
-          <p className="text-xs text-ivory-muted mt-0.5">
-            Schedule time-specific WhatsApp negotiations (like 11:00 AM), recurring self-reminders, and inspect live per-customer AI reports.
+          <p className="mt-1 max-w-prose text-sm leading-relaxed text-ivory-muted">
+            Schedule WhatsApp follow-ups, manage recurring reminders, and review customer reports.
           </p>
         </div>
 
@@ -193,7 +193,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3 tabular-nums md:grid-cols-4">
         <div className="rounded-2xl border border-bronze bg-canvas-overlay p-4">
           <div className="flex items-center justify-between text-xs text-ivory-muted">
             <span>Scheduled Tasks</span>
@@ -225,7 +225,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
       </div>
 
       {/* Tab Switcher */}
-      <div className="inline-flex rounded-xl border border-bronze bg-canvas-overlay p-1 text-xs">
+      <div className="inline-flex max-w-full rounded-xl border border-bronze bg-canvas-soft p-1 text-xs">
         <button
           type="button"
           onClick={() => setActiveTab('schedules')}
@@ -300,12 +300,17 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
                 Client WhatsApp Number *
               </label>
               <input
-                type="text"
+                type="tel"
+                name="pondo_client_phone"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+919822001122"
-                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               />
             </div>
             <div>
@@ -314,10 +319,15 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
               </label>
               <input
                 type="text"
+                name="pondo_client_name"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Rahul"
-                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               />
             </div>
             <div>
@@ -343,11 +353,16 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
               </label>
               <input
                 type="text"
+                name="pondo_task_title"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Negotiate Skyline 3BHK / Confirm site visit"
-                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               />
             </div>
             <div>
@@ -356,10 +371,15 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
               </label>
               <input
                 type="text"
+                name="pondo_task_schedule"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={scheduleText}
                 onChange={(e) => setScheduleText(e.target.value)}
                 placeholder="e.g. Tomorrow at 11:00 AM, or Every day at 10 AM, or Every 2 hours"
-                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               />
               <div className="flex flex-wrap gap-1.5 mt-1.5">
                 {TIME_PRESETS.map((preset) => (

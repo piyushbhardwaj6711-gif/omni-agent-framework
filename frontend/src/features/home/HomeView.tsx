@@ -35,6 +35,7 @@ interface FeatureCard {
   title: string;
   description: string;
   icon: LucideIcon;
+  iconStyle: string;
 }
 
 const FEATURE_CARDS: FeatureCard[] = [
@@ -43,24 +44,28 @@ const FEATURE_CARDS: FeatureCard[] = [
     title: 'View Analytics',
     description: 'Track your growth.',
     icon: BarChart3,
+    iconStyle: 'bg-brand-100 text-brand-800',
   },
   {
     view: 'agents',
     title: 'Build AI Agents',
     description: 'Automate your work.',
     icon: Bot,
+    iconStyle: 'bg-peach-100 text-peach-800',
   },
   {
     view: 'leads',
     title: 'Manage Leads',
     description: 'Nurture every buyer.',
     icon: Users,
+    iconStyle: 'bg-success-100 text-success-700',
   },
   {
     view: 'connectors',
     title: 'Connect Tools',
     description: 'WhatsApp, email & more.',
     icon: Plug,
+    iconStyle: 'bg-canvas-raised text-ink-muted',
   },
 ];
 
@@ -101,52 +106,31 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
   };
 
   return (
-    <section className="relative max-w-[1200px] mx-auto w-full h-full sm:h-auto flex flex-col sm:block">
-      {/* Soft concentric halo behind the hero, matching the reference */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 -top-16 h-[620px] overflow-hidden"
-      >
-        <div className="absolute left-1/2 top-0 h-[520px] w-[520px] -translate-x-1/2 rounded-full border border-brand-500/10" />
-        <div className="absolute left-1/2 top-[58px] h-[420px] w-[680px] -translate-x-1/2 rounded-full border border-brand-500/10" />
-        <div className="absolute left-1/2 top-[132px] h-[280px] w-[900px] -translate-x-1/2 rounded-full border border-brand-500/10" />
-        <div className="absolute left-1/2 top-[110px] h-[300px] w-[1000px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse,rgba(217,162,74,0.22),rgba(247,242,233,0)_68%)] blur-2xl" />
-        <div className="absolute -left-32 top-24 h-64 w-64 rounded-full bg-[radial-gradient(circle,rgba(234,190,140,0.35),transparent_70%)] blur-3xl" />
-        <div className="absolute -right-24 top-40 h-72 w-72 rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.18),transparent_70%)] blur-3xl" />
-      </div>
-
-      <div className="relative flex-1 min-h-0 flex flex-col justify-between sm:block pt-2 pb-1 sm:pt-12 sm:pb-16 lg:pt-14">
-        {/* Center canvas on phone (ChatGPT / Claude style), top hero on desktop */}
-        <div className="flex-1 min-h-0 overflow-y-auto sm:overflow-visible flex flex-col justify-center sm:block py-2 sm:py-0">
+    <section className="mx-auto flex h-full w-full max-w-6xl flex-col sm:block sm:h-auto sm:pb-10">
+      <div className="home-assistant relative flex min-h-0 flex-1 flex-col sm:block sm:rounded-3xl sm:border sm:border-bronze sm:p-7 xl:p-10">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-2 sm:block sm:overflow-visible sm:py-0">
           {/* Hero */}
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, ease: 'easeOut' }}
-            className="flex flex-col items-center text-center"
+            className="mt-auto flex shrink-0 flex-col items-center text-center sm:mt-0 sm:flex-row-reverse sm:justify-between sm:gap-6 sm:text-left"
           >
-            <div className="relative scale-[0.68] sm:scale-100 origin-bottom -my-3 sm:my-0">
-              <div
-                aria-hidden
-                className="absolute inset-0 scale-[1.55] rounded-full bg-brand-400/15 blur-2xl"
-              />
-              <PondoMark size="2xl" variant="cream" />
+            <div aria-hidden className="sm:mr-5 xl:mr-8">
+              <PondoMark size="xl" variant="cream" />
             </div>
-
-            <h1 className="mt-2 sm:mt-9 text-[1.6rem] sm:text-5xl lg:text-[3.6rem] font-bold text-ivory tracking-[-0.04em] leading-[1.1] sm:leading-[1.06]">
-              Welcome back,{' '}
-              <span className="bg-gradient-to-r from-brand-500 via-brand-600 to-brand-700 bg-clip-text text-transparent">
-                {greetingName}!
-              </span>
-            </h1>
-            <p className="mt-1.5 sm:mt-4 max-w-xl text-sm sm:text-lg text-ivory-muted">
-              Ask anything, get insights, or take action with PONDO AI.
-            </p>
-            <div className="mt-3 sm:mt-6 h-px w-32 sm:w-44 bg-gradient-to-r from-transparent via-brand-500/70 to-transparent" />
+            <div className="min-w-0">
+              <h1 className="mt-5 break-words text-[1.85rem] font-semibold leading-tight tracking-[-0.045em] text-ivory sm:mt-0 sm:text-4xl xl:text-5xl">
+                Welcome back, <span className="text-brand-700">{greetingName}!</span>
+              </h1>
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-ivory-muted sm:text-base">
+                Ask anything, get insights, or take action with PONDO AI.
+              </p>
+            </div>
           </motion.div>
 
           {/* Mobile quick prompts + compact workspace chips (balanced medium density) */}
-          <div className="mt-5 sm:hidden space-y-2.5 px-0.5">
+          <div className="mb-auto mt-6 shrink-0 space-y-2.5 px-0.5 sm:hidden">
             {(() => {
               const topItem = workspaceCtx?.suggestions?.[0];
               return (
@@ -169,21 +153,21 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
             })()}
 
             <div className="grid grid-cols-2 gap-2">
-              {FEATURE_CARDS.map(({ view, title, description, icon: Icon }) => (
+              {FEATURE_CARDS.map(({ view, title, description, icon: Icon, iconStyle }) => (
                 <button
                   key={view}
                   type="button"
                   onClick={() => onNavigate(view)}
                   className="flex items-center gap-2.5 rounded-2xl border border-bronze bg-canvas-overlay/85 p-3 text-left hover:border-brand-300 transition-colors"
                 >
-                  <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-brand-50 to-brand-100 border border-brand-200/70 flex items-center justify-center text-brand-600 shrink-0">
+                  <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${iconStyle}`}>
                     <Icon className="w-4 h-4" />
                   </span>
                   <span className="min-w-0">
                     <span className="block text-xs font-semibold text-ivory truncate">
                       {title}
                     </span>
-                    <span className="block text-[11px] text-ivory-faint truncate">
+                    <span className="mt-0.5 block text-[11px] leading-snug text-ivory-muted">
                       {description}
                     </span>
                   </span>
@@ -194,26 +178,50 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
         </div>
 
         {/* Prompt composer — pinned cleanly to thumb reach on phone, centered card on desktop */}
-        <motion.form
+        <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.12, ease: 'easeOut' }}
-          onSubmit={handleSubmit}
-          className="shrink-0 mt-2 sm:mt-12 rounded-[22px] sm:rounded-[30px] border border-bronze bg-canvas-overlay/95 backdrop-blur px-2.5 py-2 sm:px-6 sm:py-5 shadow-[0_2px_4px_rgba(82,61,34,0.04),0_24px_60px_-30px_rgba(82,61,34,0.28)] focus-within:border-brand-400/70 transition-colors"
+          role="region"
+          aria-label="Prompt PONDO AI"
+          className="relative z-10 mt-3 shrink-0 rounded-2xl border border-bronze-light bg-canvas-soft px-2.5 py-2 shadow-card transition-shadow focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-200 sm:mt-8 sm:rounded-[20px] sm:px-5 sm:py-5"
         >
           {/* Phone single-bar layout (ChatGPT / Claude style) */}
           <div className="flex sm:hidden items-center gap-1.5">
             <ComposerActions onNavigate={onNavigate} variant="icon" />
-            <input
-              type="text"
+            <textarea
+              id="pondo-home-prompt-mobile"
+              name="pondo_prompt_mobile"
+              rows={1}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (canSend) {
+                    const trimmed = prompt.trim();
+                    setPrompt('');
+                    onAsk(trimmed);
+                  }
+                }
+              }}
+              inputMode="text"
+              enterKeyHint="send"
+              autoComplete="off"
+              autoCorrect="on"
+              autoCapitalize="sentences"
+              spellCheck={true}
+              data-lpignore="true"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
               placeholder="Message PONDO AI..."
               aria-label="Ask PONDO AI"
-              className="flex-1 min-w-0 bg-transparent px-1 py-2 text-base text-ivory placeholder-ivory-faint focus:outline-none"
+              className="flex-1 min-w-0 max-h-28 resize-none overflow-y-auto bg-transparent px-1 py-2 text-base leading-snug text-ivory placeholder-ivory-faint focus:outline-none"
             />
             <button
-              type="submit"
+              type="button"
+              onClick={() => handleSubmit({ preventDefault: () => {} } as React.FormEvent)}
               disabled={!canSend}
               aria-label="Send prompt"
               className="shrink-0 w-11 h-11 rounded-full bg-gradient-to-br from-[#E8B45C] to-[#C98A2E] text-white flex items-center justify-center shadow-[0_8px_18px_-8px_rgba(151,99,22,0.75)] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
@@ -222,21 +230,43 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
             </button>
           </div>
 
-          {/* Desktop / sm+ composer layout (unchanged) */}
+          {/* Desktop composer */}
           <div className="hidden sm:block">
             <div className="flex items-center gap-3 px-1">
               <Sparkles className="w-5 h-5 text-brand-500 shrink-0" />
-              <input
-                type="text"
+              <textarea
+                id="pondo-home-prompt-desktop"
+                name="pondo_prompt"
+                rows={1}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="Ask anything to your AI agent..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (canSend) {
+                      const trimmed = prompt.trim();
+                      setPrompt('');
+                      onAsk(trimmed);
+                    }
+                  }
+                }}
+                inputMode="text"
+                enterKeyHint="send"
+                autoComplete="off"
+                autoCorrect="on"
+                autoCapitalize="sentences"
+                spellCheck={true}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                placeholder="Ask PONDO AI a question…"
                 aria-label="Ask PONDO AI"
-                className="flex-1 min-w-0 bg-transparent text-base text-ivory placeholder-ivory-faint focus:outline-none"
+                className="flex-1 min-w-0 max-h-32 resize-none overflow-y-auto bg-transparent text-base leading-snug text-ivory placeholder-ivory-faint focus:outline-none"
               />
             </div>
 
-            <div className="mt-5 flex items-center justify-between gap-3">
+            <div className="mt-5 flex items-center justify-between gap-3 border-t border-bronze-faint pt-3">
               <div className="flex flex-wrap items-center gap-2">
                 <ComposerActions onNavigate={onNavigate} variant="pill" />
                 <button
@@ -250,7 +280,8 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
               </div>
 
               <button
-                type="submit"
+                type="button"
+                onClick={() => handleSubmit({ preventDefault: () => {} } as React.FormEvent)}
                 disabled={!canSend}
                 aria-label="Send prompt"
                 className="shrink-0 w-12 h-12 rounded-full bg-gradient-to-br from-[#E8B45C] to-[#C98A2E] text-white flex items-center justify-center shadow-[0_10px_22px_-10px_rgba(151,99,22,0.75)] hover:brightness-[1.04] active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition-all"
@@ -259,10 +290,10 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
               </button>
             </div>
           </div>
-        </motion.form>
+        </motion.div>
 
         {/* Previous-Task Contextual Suggestions & Quick Shortcut */}
-        <div className="hidden sm:block mt-5 space-y-2.5">
+        <div className="mt-5 hidden space-y-2.5 sm:block">
           {workspaceCtx?.kill_switch_active && (
             <motion.div
               initial={{ opacity: 0, y: -4 }}
@@ -285,10 +316,10 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
 
           {workspaceCtx && workspaceCtx.suggestions.length > 0 ? (
             <div className="space-y-2">
-              <p className="text-center text-xs text-ivory-muted">
+              <p className="text-xs leading-relaxed text-ivory-muted">
                 {workspaceCtx.greeting_context}
               </p>
-              <div className="flex flex-wrap justify-center gap-2">
+              <div className="flex flex-wrap gap-2">
                 {workspaceCtx.suggestions.slice(0, 4).map((item, idx) => (
                   <motion.button
                     key={item.id}
@@ -325,9 +356,12 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
           )}
         </div>
 
-        {/* Desktop quick destinations */}
-        <div className="hidden sm:grid mt-10 grid-cols-2 xl:grid-cols-4 gap-5">
-          {FEATURE_CARDS.map(({ view, title, description, icon: Icon }, index) => (
+      </div>
+
+      <div className="mt-8 hidden sm:block">
+        <h2 className="text-lg font-semibold tracking-tight text-ivory">Workspace shortcuts</h2>
+        <div className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {FEATURE_CARDS.map(({ view, title, description, icon: Icon, iconStyle }, index) => (
             <motion.button
               key={view}
               type="button"
@@ -335,13 +369,13 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.4, delay: 0.2 + index * 0.05, ease: 'easeOut' }}
               onClick={() => onNavigate(view)}
-              className="group text-left rounded-[22px] border border-bronze bg-canvas-overlay p-5 shadow-card hover:-translate-y-0.5 hover:border-brand-200 transition-all duration-200"
+              className="group relative flex h-full flex-col rounded-2xl border border-bronze bg-canvas-soft p-5 text-left shadow-card transition-colors hover:border-brand-400"
             >
-              <span className="w-11 h-11 rounded-xl bg-gradient-to-br from-brand-50 to-brand-100 border border-brand-200/70 flex items-center justify-center text-brand-600">
+              <span className={`grid h-11 w-11 place-items-center rounded-xl ${iconStyle}`}>
                 <Icon className="w-5 h-5" />
               </span>
 
-              <div className="mt-5 flex items-end justify-between gap-3">
+              <div className="mt-4">
                 <span className="min-w-0">
                   <span className="block text-[15px] font-semibold text-ivory">
                     {title}
@@ -350,7 +384,7 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate }: HomeViewProp
                     {description}
                   </span>
                 </span>
-                <span className="shrink-0 w-8 h-8 rounded-full border border-brand-200/70 bg-brand-50 flex items-center justify-center text-brand-600 group-hover:bg-brand-500 group-hover:border-brand-500 group-hover:text-white transition-colors">
+                <span className="absolute right-4 top-5 text-ivory-faint transition-colors group-hover:text-brand-700">
                   <ArrowRight className="w-4 h-4" />
                 </span>
               </div>

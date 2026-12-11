@@ -12,7 +12,7 @@ export default {
         // peach = soft warm accent, bronze = hairlines and borders, ink = text on gold.
         canvas: {
           DEFAULT: '#F7F2E9', // warm cream — primary background
-          deep: '#e3e0dbff',    // recessed areas (inputs, code wells)
+          deep: '#F1EADF',    // recessed areas (inputs, code wells)
           soft: '#FFFDF9',    // near-white — sidebar / panels
           raised: '#F5EEE2',  // elevated hovers, pills
           overlay: '#FFFCF7', // cards and elevated surfaces
@@ -25,7 +25,7 @@ export default {
         ivory: {
           DEFAULT: '#28221C', // primary ink text
           muted: '#6D6358',   // secondary text
-          faint: '#9B8F81',   // tertiary text / timestamps
+          faint: '#71665A',   // tertiary text / timestamps on cream surfaces
         },
         ink: {
           DEFAULT: '#241F19', // readable text on gold surfaces

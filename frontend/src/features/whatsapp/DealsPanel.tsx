@@ -329,6 +329,11 @@ export default function DealsPanel({
             ) : (
               <input
                 type="text"
+                name="pondo_deal_template"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder="hello_world"
@@ -367,6 +372,11 @@ export default function DealsPanel({
               </label>
               <input
                 type="text"
+                name="pondo_deal_title"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 required
                 placeholder="e.g. 3BHK VTP Blue Waters Baner"
                 value={title}
@@ -399,6 +409,11 @@ export default function DealsPanel({
               </label>
               <input
                 type="text"
+                name="pondo_deal_customer_name"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 placeholder="e.g. Rohan Deshmukh"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
@@ -412,6 +427,11 @@ export default function DealsPanel({
               </label>
               <input
                 type="tel"
+                name="pondo_deal_customer_phone"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 required
                 placeholder="+919822001122"
                 value={customerPhone}
@@ -473,6 +493,11 @@ export default function DealsPanel({
               </label>
               <input
                 type="text"
+                name="pondo_deal_terms"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
                 placeholder="e.g. Max discount only with 20% booking token this week"
                 value={terms}
                 onChange={(e) => setTerms(e.target.value)}
