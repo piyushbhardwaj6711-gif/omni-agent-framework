@@ -106,10 +106,11 @@ export default function CustomerContext({
 
         <div className="space-y-2.5">
           <div>
-            <label className="block text-[10px] text-ivory-faint mb-0.5">
+            <label htmlFor="customer-name" className="block text-[10px] text-ivory-faint mb-0.5">
               Name
             </label>
             <input
+              id="customer-name"
               type="text"
               name="pondo_customer_name"
               autoComplete="off"
@@ -132,10 +133,11 @@ export default function CustomerContext({
           </div>
 
           <div>
-            <label className="block text-[10px] text-ivory-faint mb-0.5">
+            <label htmlFor="customer-email" className="block text-[10px] text-ivory-faint mb-0.5">
               Email
             </label>
             <input
+              id="customer-email"
               type="email"
               name="pondo_customer_email"
               autoComplete="off"
@@ -150,10 +152,11 @@ export default function CustomerContext({
           </div>
 
           <div>
-            <label className="block text-[10px] text-ivory-faint mb-0.5">
+            <label htmlFor="customer-notes" className="block text-[10px] text-ivory-faint mb-0.5">
               Internal Notes
             </label>
             <textarea
+              id="customer-notes"
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -345,6 +348,7 @@ export default function CustomerContext({
         </div>
 
         <select
+          aria-label="Assigned agent"
           value={conversation.agent_id || ''}
           onChange={(e) =>
             void onAssignAgent(e.target.value ? e.target.value : null)

@@ -73,6 +73,11 @@ interface SessionState {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function readAuthMode(): RequestedAuthMode | null {
+  const param = new URLSearchParams(window.location.search).get('auth');
+  return param === 'signin' || param === 'signup' ? param : null;
+}
+
 function clearAuthQueryParam() {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
@@ -89,11 +94,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [setupRequired, setSetupRequired] = useState(false);
   const [session, setSession] = useState<SessionState | null>(null);
   const [requestedAuthMode, setRequestedAuthMode] =
-    useState<RequestedAuthMode | null>(() => {
-      if (typeof window === 'undefined') return null;
-      const param = new URLSearchParams(window.location.search).get('auth');
-      return param === 'signin' || param === 'signup' ? param : null;
-    });
+    useState<RequestedAuthMode | null>(readAuthMode);
+
+  useEffect(() => {
+    const syncLocation = () => setRequestedAuthMode(readAuthMode());
+    window.addEventListener('popstate', syncLocation);
+    return () => window.removeEventListener('popstate', syncLocation);
+  }, []);
 
   const applySession = useCallback((next: AuthSession) => {
     setSession({
@@ -108,6 +115,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const openAuth = useCallback((mode: RequestedAuthMode = 'signin') => {
+    if (readAuthMode() !== mode) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('auth', mode);
+      window.history.pushState(window.history.state, '', url);
+    }
     setRequestedAuthMode(mode);
   }, []);
 

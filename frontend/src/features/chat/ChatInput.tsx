@@ -52,7 +52,7 @@ export default function ChatInput({
                 if (!disabled) onSend(reply);
               }}
               disabled={disabled}
-              className="min-h-10 max-w-[min(80vw,26rem)] shrink-0 rounded-xl border border-bronze bg-brand-50 px-3 py-1.5 text-left text-xs leading-snug text-brand-800 transition-colors hover:border-brand-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 max-w-[min(80vw,26rem)] shrink-0 rounded-xl border border-bronze bg-brand-50 px-3 py-1.5 text-left text-xs leading-snug text-brand-800 transition-colors hover:border-brand-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {reply}
             </button>

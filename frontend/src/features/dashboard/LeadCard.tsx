@@ -51,8 +51,7 @@ export default function LeadCard({
       : '₹75L - 95L';
 
   return (
-    <motion.div
-      layout
+    <div
       className={`bg-canvas-overlay rounded-xl shadow-card border border-bronze border-l-4 ${borderColor} p-5 hover:border-bronze-light transition-colors ${
         isNew ? 'lead-flash' : ''
       }`}
@@ -103,11 +102,11 @@ export default function LeadCard({
 
           {/* Quick Requirements Bar */}
           <div className="mt-3 flex items-center gap-2 flex-wrap text-xs font-medium">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-brand-500/10 text-brand-300 border border-brand-500/20">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-brand-500/10 text-brand-800 border border-brand-500/20">
               <Home className="w-3.5 h-3.5" />
               {lead.bhk_preference ? `${lead.bhk_preference} BHK` : '3 BHK'}
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-success-100 text-success-400 border border-success-200">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-success-100 text-success-700 border border-success-200">
               <MapPin className="w-3.5 h-3.5" />
               {locations}
             </span>
@@ -115,7 +114,7 @@ export default function LeadCard({
               Budget: {budgetText}
             </span>
             {lead.financing_needed && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-peach-500/10 text-brand-700 border border-peach-500/20">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-peach-500/10 text-brand-800 border border-peach-500/20">
                 <CreditCard className="w-3.5 h-3.5" />
                 Loan Required (80%)
               </span>
@@ -124,25 +123,25 @@ export default function LeadCard({
         </div>
 
         {/* Right: Score Gauge & Conversion Prob */}
-        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0 self-end sm:self-center border-t sm:border-t-0 border-bronze-faint pt-3 sm:pt-0 w-full sm:w-auto justify-between sm:justify-end">
-          <div className="text-right">
+        <div className="flex items-center gap-1 sm:gap-4 shrink-0 self-end sm:self-center border-t sm:border-t-0 border-bronze-faint pt-3 sm:pt-0 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="min-w-0 text-right">
             <div className="text-xs text-ivory-faint uppercase tracking-wider font-semibold">
               Conv. Probability
             </div>
             <div className="text-xl font-bold text-ivory">
-              {Math.round((lead.conversion_probability || 0.8) * 100)}%
+              {Math.round((lead.conversion_probability ?? 0.8) * 100)}%
             </div>
             <div className="text-[10px] text-ivory-faint">Calibrated ML score</div>
           </div>
 
           <div className="relative">
-            <ScoreGauge score={lead.score || 85} size={64} />
+            <ScoreGauge score={lead.score ?? 85} size={64} />
           </div>
 
           <button
             onClick={() => setExpanded(!expanded)}
-            className="p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
-            title="Expand Details"
+            className="grid shrink-0 place-items-center rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
+            aria-label={`${expanded ? 'Hide' : 'Show'} details for ${lead.customer_name}`}
             aria-expanded={expanded}
           >
             <ChevronDown
@@ -155,12 +154,11 @@ export default function LeadCard({
       </div>
 
       {/* Expanded Intelligence Panel */}
-      <AnimatePresence>
-        {expanded && (
+      {expanded && (
           <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             className="mt-4 pt-4 border-t border-bronze-faint space-y-3"
           >
             {/* Next Best Action Suggestion */}
@@ -168,7 +166,7 @@ export default function LeadCard({
               <div className="flex min-w-0 flex-1 items-start gap-2">
                 <Sparkles className="w-4 h-4 text-brand-400 shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-brand-300">
+                  <div className="text-xs font-bold text-brand-800">
                     Recommended Next-Best-Action:
                   </div>
                   <div className="text-xs text-ivory-muted mt-0.5">
@@ -208,8 +206,7 @@ export default function LeadCard({
               </div>
             )}
           </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.div>
+      )}
+    </div>
   );
 }

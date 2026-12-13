@@ -229,7 +229,7 @@ export default function VisionView() {
                     {item.step}
                   </span>
                   {item.current && (
-                    <span className="text-[10px] font-bold text-brand-300 uppercase tracking-wider">
+                    <span className="text-[10px] font-bold text-brand-800 uppercase tracking-wider">
                       Current
                     </span>
                   )}
@@ -301,7 +301,7 @@ export default function VisionView() {
 
                 <div className="mt-5 pt-3 border-t border-bronze-faint flex flex-wrap items-center justify-between gap-2 text-xs text-ivory-faint">
                   <span>{cap.category}</span>
-                  <span className="text-brand-300 font-medium flex items-center gap-1">
+                  <span className="text-brand-800 font-medium flex items-center gap-1">
                     Spec Ready <ArrowRight className="w-3 h-3" />
                   </span>
                 </div>

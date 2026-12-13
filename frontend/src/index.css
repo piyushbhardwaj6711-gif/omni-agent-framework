@@ -11,6 +11,23 @@
     @apply bg-canvas text-ivory font-sans;
   }
 
+  button, summary, select, textarea, input:not([type="checkbox"], [type="radio"], [type="hidden"]) {
+    min-height: 44px;
+  }
+
+  button, summary {
+    min-width: 44px;
+  }
+
+  button > svg:only-child {
+    display: inline-block;
+    vertical-align: middle;
+  }
+
+  input::placeholder, textarea::placeholder {
+    @apply text-ivory-faint;
+  }
+
   ::selection {
     @apply bg-brand-200 text-ink;
   }
@@ -49,11 +66,29 @@
     -webkit-box-shadow: 0 0 0 1000px #fffcf7 inset;
     transition: background-color 9999s ease-in-out 0s;
   }
+}
 
-  :focus-visible {
-    outline: 2px solid theme('colors.brand.700');
-    outline-offset: 2px;
-  }
+/* Keep keyboard focus visible even on controls with a custom pointer focus style. */
+#root :focus-visible {
+  outline: 2px solid theme('colors.brand.800');
+  outline-offset: 2px;
+}
+
+#root .page-search:focus-within {
+  outline: 2px solid theme('colors.brand.800');
+  outline-offset: 2px;
+}
+
+#root .page-search input:focus-visible {
+  outline: none;
+}
+
+#root [role="menuitem"]:focus-visible {
+  outline-offset: -3px;
+}
+
+#root [aria-invalid="true"] {
+  border-color: theme('colors.danger.700');
 }
 
 @layer components {

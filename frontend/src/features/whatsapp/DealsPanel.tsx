@@ -42,7 +42,7 @@ const STATUS_BADGES: Record<string, string> = {
   negotiating: 'border-brand-500/40 bg-brand-100/50 text-brand-700',
   agreed: 'border-success-600/40 bg-success-100/50 text-success-400',
   escalated: 'border-warning-600/40 bg-warning-100/50 text-warning-400',
-  closed_won: 'border-success-600/50 bg-success-100 text-success-400',
+  closed_won: 'border-success-600/50 bg-success-100 text-success-700',
   closed_lost: 'border-danger-600/40 bg-danger-100/40 text-danger-400',
 };
 
@@ -258,11 +258,12 @@ export default function DealsPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            aria-expanded={showForm}
             onClick={() => {
               setShowForm((v) => !v);
               setShowBulk(false);
             }}
-            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ivory hover:bg-brand-600"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ivory hover:bg-brand-600"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Deal
@@ -270,11 +271,12 @@ export default function DealsPanel({
 
           <button
             type="button"
+            aria-expanded={showBulk}
             onClick={() => {
               setShowBulk((v) => !v);
               setShowForm(false);
             }}
-            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 rounded-xl border border-bronze px-3 py-2 text-xs text-ivory-muted hover:text-ivory"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-bronze px-3 py-2 text-xs text-ivory-muted hover:text-ivory"
           >
             <Upload className="w-3.5 h-3.5" />
             Bulk Import
@@ -285,7 +287,7 @@ export default function DealsPanel({
               type="button"
               disabled={busyId === 'ALL'}
               onClick={() => void handleStartAll()}
-              className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 rounded-xl border border-success-600/40 bg-success-100/30 px-3 py-2 text-xs font-semibold text-success-400 hover:bg-success-100/50 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-success-600/40 bg-success-100/30 px-3 py-2 text-xs font-semibold text-success-400 hover:bg-success-100/50 disabled:opacity-40"
             >
               {busyId === 'ALL' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -316,6 +318,7 @@ export default function DealsPanel({
           <div className="flex items-center gap-2">
             {templates.length > 0 ? (
               <select
+                aria-label="Approved template"
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 className="rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1 text-base sm:text-xs text-ivory"
@@ -329,6 +332,7 @@ export default function DealsPanel({
             ) : (
               <input
                 type="text"
+                aria-label="Approved template name"
                 name="pondo_deal_template"
                 autoComplete="off"
                 data-lpignore="true"
@@ -367,10 +371,11 @@ export default function DealsPanel({
           <h3 className="text-xs font-semibold text-ivory">New Deal for AI Negotiation</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-title" className="block text-[11px] text-ivory-muted mb-1">
                 Deal / Property Title *
               </label>
               <input
+                id="deal-title"
                 type="text"
                 name="pondo_deal_title"
                 autoComplete="off"
@@ -386,10 +391,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-agent" className="block text-[11px] text-ivory-muted mb-1">
                 Assign AI Agent
               </label>
               <select
+                id="deal-agent"
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
                 className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
@@ -404,10 +410,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-customer" className="block text-[11px] text-ivory-muted mb-1">
                 Customer Name
               </label>
               <input
+                id="deal-customer"
                 type="text"
                 name="pondo_deal_customer_name"
                 autoComplete="off"
@@ -422,10 +429,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-phone" className="block text-[11px] text-ivory-muted mb-1">
                 Customer WhatsApp Number (with country code) *
               </label>
               <input
+                id="deal-phone"
                 type="tel"
                 name="pondo_deal_customer_phone"
                 autoComplete="off"
@@ -441,10 +449,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-asking" className="block text-[11px] text-ivory-muted mb-1">
                 Asking Price (INR) *
               </label>
               <input
+                id="deal-asking"
                 type="number"
                 required
                 min={1}
@@ -456,10 +465,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-target" className="block text-[11px] text-ivory-muted mb-1">
                 Target Price (INR)
               </label>
               <input
+                id="deal-target"
                 type="number"
                 min={1}
                 placeholder="8900000"
@@ -470,10 +480,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-floor" className="block text-[11px] text-ivory-muted mb-1">
                 Confidential Floor / Min Price (INR) *
               </label>
               <input
+                id="deal-floor"
                 type="number"
                 required
                 min={1}
@@ -488,10 +499,11 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-terms" className="block text-[11px] text-ivory-muted mb-1">
                 Negotiation Terms / Playbook
               </label>
               <input
+                id="deal-terms"
                 type="text"
                 name="pondo_deal_terms"
                 autoComplete="off"
@@ -532,13 +544,15 @@ export default function DealsPanel({
           <h3 className="text-xs font-semibold text-ivory">
             Bulk Import Deals (CSV lines)
           </h3>
-          <p className="text-[11px] text-ivory-faint">
+          <p id="deal-import-format" className="text-xs text-ivory-muted">
             Format per line:{' '}
-            <code className="text-peach-200">
+            <code className="text-brand-800">
               Name, +91Phone, Deal Title, Asking, Floor, Target, Terms
             </code>
           </p>
           <textarea
+            aria-label="Deals to import, one per line"
+            aria-describedby="deal-import-format"
             rows={4}
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}

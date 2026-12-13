@@ -116,7 +116,7 @@ export default function Sidebar({
           />
           <span className="truncate">{label}</span>
           {badge && (
-            <span className="ml-auto rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-700">
+            <span className="ml-auto rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
               {badge}
             </span>
           )}
@@ -129,10 +129,15 @@ export default function Sidebar({
     <div className="flex h-full w-64 max-w-[90vw] shrink-0 flex-col border-r border-bronze bg-canvas-soft">
       {/* Brand */}
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-bronze px-5">
-        <PondoMark size="sm" />
-        <span className="text-[22px] font-extrabold tracking-[-0.02em] text-ivory">
+        <button
+          type="button"
+          onClick={() => onNavigate('home')}
+          aria-label="PONDO home"
+          className="flex items-center gap-3 rounded-lg text-[22px] font-extrabold tracking-[-0.02em] text-ivory"
+        >
+          <PondoMark size="sm" />
           PONDO
-        </span>
+        </button>
         {mobile && (
           <button
             onClick={onClose}
@@ -144,34 +149,32 @@ export default function Sidebar({
         )}
       </div>
 
-      {/* Navigation */}
-      <nav
-        className="flex-1 min-h-0 overflow-y-auto px-3 py-5"
-        aria-label="Primary"
-      >
-        <p id={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="nav-group-title">Workspace</p>
-        <ul aria-labelledby={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="space-y-0.5">{WORKSPACE_NAV.map(renderNavItem)}</ul>
-        <p id={mobile ? 'mobile-builder' : 'desktop-builder'} className="nav-group-title mt-5">Builder</p>
-        <ul aria-labelledby={mobile ? 'mobile-builder' : 'desktop-builder'} className="space-y-0.5">{BUILDER_NAV.map(renderNavItem)}</ul>
-        <ul className="mt-3 border-t border-bronze-faint pt-3">{SECONDARY_NAV.map(renderNavItem)}</ul>
-      </nav>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <nav className="px-3 py-4" aria-label="Primary">
+          <p id={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="nav-group-title">Workspace</p>
+          <ul aria-labelledby={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="space-y-0.5">{WORKSPACE_NAV.map(renderNavItem)}</ul>
+          <p id={mobile ? 'mobile-builder' : 'desktop-builder'} className="nav-group-title mt-5">Builder</p>
+          <ul aria-labelledby={mobile ? 'mobile-builder' : 'desktop-builder'} className="space-y-0.5">{BUILDER_NAV.map(renderNavItem)}</ul>
+          <ul className="mt-2 border-t border-bronze-faint pt-2">{SECONDARY_NAV.map(renderNavItem)}</ul>
+        </nav>
 
-      {/* Upgrade card */}
-      <div className="px-3">
-        <div className="rounded-xl border border-brand-200 bg-gradient-to-br from-brand-50 to-peach-100 px-3.5 py-3">
-          <p className="flex items-center gap-2 text-sm font-semibold text-ivory"><Crown className="h-4 w-4 text-brand-700" />Upgrade to Pro</p>
-          <button
-            type="button"
-            disabled
-            title="Billing isn't connected yet"
-            aria-label="Upgrade to Pro (billing not available yet)"
-            className="mt-2 rounded-lg border border-bronze bg-canvas-soft px-2.5 py-1 text-xs font-medium text-ivory-muted disabled:cursor-not-allowed"
-          >
-            Upgrade Now
-          </button>
-          <p className="mt-1.5 text-[11px] text-ivory-muted">
-            Billing isn&apos;t connected yet
-          </p>
+        {/* Upgrade card */}
+        <div className="mt-auto px-3">
+          <div className="rounded-xl border border-brand-200 bg-gradient-to-br from-brand-50 to-peach-100 px-3.5 py-3">
+            <p className="flex items-center gap-2 text-sm font-semibold text-ivory"><Crown className="h-4 w-4 text-brand-700" />Upgrade to Pro</p>
+            <button
+              type="button"
+              disabled
+              title="Billing isn't connected yet"
+              aria-label="Upgrade to Pro (billing not available yet)"
+              className="mt-2 rounded-lg border border-bronze bg-canvas-soft px-2.5 py-1 text-xs font-medium text-ivory-muted disabled:cursor-not-allowed [@media(max-height:930px)]:hidden"
+            >
+              Upgrade Now
+            </button>
+            <p className="mt-1.5 text-[11px] text-ivory-muted">
+              Billing isn&apos;t connected yet
+            </p>
+          </div>
         </div>
       </div>
 

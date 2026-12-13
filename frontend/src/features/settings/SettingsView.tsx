@@ -1,3 +1,4 @@
+import { passwordProblem, useFieldErrors } from '../auth/useFieldErrors';
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -136,34 +137,24 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
+  const passwordFields = useFieldErrors({
+    'security-current': currentPassword ? null : 'Enter your current password.',
+    'security-new': passwordProblem(newPassword),
+    'security-confirm': confirmPassword && newPassword === confirmPassword ? null : 'Repeat the same password.',
+  });
+
   const handlePasswordSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (passwordBusy) return;
     setPasswordError(null);
     setPasswordSuccess(null);
 
-    if (!currentPassword || !newPassword) {
-      setPasswordError('Enter your current and new password.');
-      return;
-    }
-    if (newPassword.length < 10) {
-      setPasswordError('New password must be at least 10 characters.');
-      return;
-    }
-    if (!/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
-      setPasswordError(
-        'New password must contain at least one letter and one number.',
-      );
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('New passwords do not match.');
-      return;
-    }
+    if (!passwordFields.validate()) return;
 
     setPasswordBusy(true);
     try {
       const result = await changePassword(currentPassword, newPassword);
+      passwordFields.reset();
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -235,14 +226,14 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               <span className="text-base font-semibold text-ivory">
                 {displayName}
               </span>
-              <span className="inline-flex rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+              <span className="inline-flex rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-800">
                 {displayRole}
               </span>
               {user && (
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                     user.email_verified
-                      ? 'bg-success-100 text-success-400'
+                      ? 'bg-success-100 text-success-700'
                       : 'bg-warning-100 text-warning-400'
                   }`}
                 >
@@ -354,41 +345,53 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               </div>
             )}
             {passwordSuccess && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs text-success-400">
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs text-success-700">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{passwordSuccess}</span>
               </div>
             )}
 
-            <form onSubmit={handlePasswordSubmit} className="mt-3 space-y-3">
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={currentPassword}
-                onChange={(event) => setCurrentPassword(event.target.value)}
-                placeholder="Current password"
-                aria-label="Current password"
-                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
-              />
+            <form onSubmit={handlePasswordSubmit} onBlur={passwordFields.onBlur} className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="security-current" className="mb-1.5 block text-xs font-medium text-ivory">Current password</label>
+                <input
+                  {...passwordFields.attributes('security-current')}
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  placeholder="Current password"
+                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                />
+                {passwordFields.message('security-current')}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                  placeholder="New password (10+ characters)"
-                  aria-label="New password"
-                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
-                />
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  placeholder="Confirm new password"
-                  aria-label="Confirm new password"
-                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
-                />
+                <div>
+                  <label htmlFor="security-new" className="mb-1.5 block text-xs font-medium text-ivory">New password</label>
+                  <input
+                    {...passwordFields.attributes('security-new')}
+                    type="password"
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    placeholder="New password (10+ characters)"
+                    className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                  />
+                  {passwordFields.message('security-new')}
+                </div>
+                <div>
+                  <label htmlFor="security-confirm" className="mb-1.5 block text-xs font-medium text-ivory">Confirm new password</label>
+                  <input
+                    {...passwordFields.attributes('security-confirm')}
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    placeholder="Confirm new password"
+                    className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                  />
+                  {passwordFields.message('security-confirm')}
+                </div>
               </div>
               <button
                 type="submit"
@@ -411,7 +414,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               <button
                 onClick={loadSessions}
                 disabled={sessionsLoading}
-                className="text-[11px] font-medium text-brand-400 hover:text-brand-300 disabled:opacity-50 transition-colors"
+                className="text-[11px] font-medium text-brand-800 hover:text-brand-900 disabled:opacity-50 transition-colors"
               >
                 Refresh
               </button>

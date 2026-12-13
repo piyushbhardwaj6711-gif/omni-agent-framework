@@ -1,6 +1,3 @@
-import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-
 interface ScoreGaugeProps {
   score: number;
   size?: number;
@@ -24,7 +21,6 @@ export default function ScoreGauge({
   size = 80,
   label,
 }: ScoreGaugeProps) {
-  const [mounted, setMounted] = useState(false);
   const strokeWidth = 6;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -33,14 +29,11 @@ export default function ScoreGauge({
   const color = getScoreColor(score);
   const trackColor = getScoreTrackColor(score);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
   return (
     <div className="flex flex-col items-center gap-1">
       <div className="relative" style={{ width: size, height: size }}>
         <svg
+          aria-hidden="true"
           width={size}
           height={size}
           className="-rotate-90"
@@ -54,7 +47,7 @@ export default function ScoreGauge({
             stroke={trackColor}
             strokeWidth={strokeWidth}
           />
-          <motion.circle
+          <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
@@ -63,23 +56,15 @@ export default function ScoreGauge({
             strokeWidth={strokeWidth}
             strokeLinecap="round"
             strokeDasharray={circumference}
-            initial={{ strokeDashoffset: circumference }}
-            animate={{
-              strokeDashoffset: mounted ? offset : circumference,
-            }}
-            transition={{ duration: 1, ease: 'easeOut', delay: 0.2 }}
+            strokeDashoffset={offset}
           />
         </svg>
         <div className="absolute inset-0 flex items-center justify-center">
-          <motion.span
-            className="text-lg font-bold"
-            style={{ color }}
-            initial={{ opacity: 0, scale: 0.5 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.5, delay: 0.5 }}
-          >
+          <span className="text-lg font-bold tabular-nums" style={{ color }}>
+            <span className="sr-only">Lead score </span>
             {score}
-          </motion.span>
+            <span className="sr-only"> out of 100</span>
+          </span>
         </div>
       </div>
       {label && (

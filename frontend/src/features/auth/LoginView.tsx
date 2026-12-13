@@ -15,7 +15,9 @@ import {
 import { AuthError } from '../../services/auth';
 import { useAuth } from './AuthProvider';
 import { authErrorMessage } from './authErrorMessage';
+import { emailProblem, passwordProblem, useFieldErrors } from './useFieldErrors';
 import AuthLayout from './AuthLayout';
+import AuthModeSwitch from './AuthModeSwitch';
 
 type Mode = 'signin' | 'signup' | 'verify' | 'invite';
 
@@ -45,6 +47,7 @@ interface FieldProps {
   maxLength?: number;
   autoFocus?: boolean;
   hint?: string;
+  validation?: ReturnType<typeof useFieldErrors>;
   trailing?: ReactNode;
 }
 
@@ -61,6 +64,7 @@ function Field({
   maxLength,
   autoFocus,
   hint,
+  validation,
   trailing,
 }: FieldProps) {
   return (
@@ -76,7 +80,7 @@ function Field({
           {icon}
         </span>
         <input
-          id={id}
+          {...(validation?.attributes(id, hint ? id + '-hint' : undefined) ?? { id })}
           name={id}
           type={type}
           value={value}
@@ -86,17 +90,17 @@ function Field({
           inputMode={inputMode}
           maxLength={maxLength}
           autoFocus={autoFocus}
-          aria-describedby={hint ? `${id}-hint` : undefined}
           className={`form-control py-3 pl-10 ${
             trailing ? 'pr-11' : 'pr-3.5'
           }`}
         />
         {trailing && (
-          <div className="absolute right-2 top-1/2 -translate-y-1/2">
+          <div className="absolute right-0.5 top-1/2 -translate-y-1/2">
             {trailing}
           </div>
         )}
       </div>
+      {validation?.message(id)}
       {hint && (
         <p id={`${id}-hint`} className="mt-1.5 text-xs leading-relaxed text-ivory-muted">
           {hint}
@@ -118,7 +122,7 @@ function PasswordToggle({
       type="button"
       onClick={onToggle}
       aria-label={visible ? 'Hide password' : 'Show password'}
-      className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
+      className="flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
     >
       {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
     </button>
@@ -159,7 +163,7 @@ function SubmitButton({
     <button
       type="submit"
       disabled={busy}
-      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-[background-color,transform] inline-flex items-center justify-center gap-2"
+      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-transform inline-flex items-center justify-center gap-2"
     >
       {busy ? (
         <>
@@ -177,16 +181,6 @@ function isEmailUnverified(error: unknown): boolean {
   return error instanceof AuthError && error.code === 'email_not_verified';
 }
 
-function validateNewPassword(password: string): string | null {
-  if (password.length < 10) {
-    return 'Password must be at least 10 characters.';
-  }
-  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-    return 'Password must contain at least one letter and one number.';
-  }
-  return null;
-}
-
 interface LoginViewProps {
   initialMode?: Mode;
   canDismiss?: boolean;
@@ -198,7 +192,7 @@ export default function LoginView({
   canDismiss = false,
   onDismiss,
 }: LoginViewProps) {
-  const { login, signup, verifyEmail, resendVerification, acceptInvitation } =
+  const { login, signup, verifyEmail, resendVerification, acceptInvitation, openAuth } =
     useAuth();
 
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -229,15 +223,33 @@ export default function LoginView({
   const [invitePassword, setInvitePassword] = useState('');
   const [inviteConfirm, setInviteConfirm] = useState('');
 
+  const signupFields = useFieldErrors({
+    'signup-name': name.trim() ? null : 'Enter your name.',
+    'signup-workspace': workspaceName.trim() ? null : 'Enter a workspace name.',
+    'signup-email': emailProblem(signupEmail),
+    'signup-password': passwordProblem(signupPassword),
+    'signup-confirm': confirmPassword && signupPassword === confirmPassword ? null : 'Repeat the same password.',
+  });
+  const inviteFields = useFieldErrors({
+    'invite-email': emailProblem(inviteEmail),
+    'invite-code': inviteCode.length === 6 ? null : 'Enter all 6 digits from your invitation.',
+    'invite-password': invitePassword || inviteConfirm ? passwordProblem(invitePassword) : null,
+    'invite-confirm': invitePassword === inviteConfirm ? null : 'Repeat the same password.',
+  });
+
   const [showPassword, setShowPassword] = useState(false);
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [showInvitePassword, setShowInvitePassword] = useState(false);
 
+  const resetSignup = signupFields.reset;
+  const resetInvite = inviteFields.reset;
   useEffect(() => {
     setMode(initialMode);
+    resetSignup();
+    resetInvite();
     setError(null);
     setNotice(null);
-  }, [initialMode]);
+  }, [initialMode, resetSignup, resetInvite]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -249,10 +261,12 @@ export default function LoginView({
   }, [resendCooldown]);
 
   const goTo = (next: Mode) => {
+    if (busy) return;
+    if (next === 'signin' || next === 'signup') openAuth(next);
+    if (mode === 'invite' || next === 'invite') resetInvite();
     setMode(next);
     setError(null);
     setNotice(null);
-    setBusy(false);
   };
 
   const startVerification = (address: string, message: string) => {
@@ -298,19 +312,7 @@ export default function LoginView({
     setError(null);
     setNotice(null);
 
-    if (!name.trim() || !signupEmail.trim() || !workspaceName.trim()) {
-      setError('Enter your name, work email, and workspace name.');
-      return;
-    }
-    const passwordProblem = validateNewPassword(signupPassword);
-    if (passwordProblem) {
-      setError(passwordProblem);
-      return;
-    }
-    if (signupPassword !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
+    if (!signupFields.validate()) return;
 
     setBusy(true);
     try {
@@ -375,21 +377,7 @@ export default function LoginView({
     setError(null);
     setNotice(null);
 
-    if (!inviteEmail.trim() || !/^\d{6}$/.test(inviteCode)) {
-      setError('Enter your email and the 6-digit code from the invitation.');
-      return;
-    }
-    if (invitePassword || inviteConfirm) {
-      const passwordProblem = validateNewPassword(invitePassword);
-      if (passwordProblem) {
-        setError(passwordProblem);
-        return;
-      }
-      if (invitePassword !== inviteConfirm) {
-        setError('Passwords do not match.');
-        return;
-      }
-    }
+    if (!inviteFields.validate()) return;
 
     setBusy(true);
     try {
@@ -425,7 +413,7 @@ export default function LoginView({
 
   return (
     <AuthLayout footerNote={FOOTER_NOTES[mode]}>
-      <div className="relative flex items-center justify-center min-h-[28px]">
+      <div className="relative flex items-center justify-center min-h-11">
         {canDismiss && onDismiss && (
           <button
             type="button"
@@ -439,38 +427,10 @@ export default function LoginView({
         <ShieldCheck className="w-5 h-5 text-brand-500" />
       </div>
 
-      <div
-        role="tablist"
-        aria-label="Account access"
-        className="mt-4 grid grid-cols-2 gap-1 rounded-xl border border-bronze bg-canvas-deep/60 p-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'signin' || mode === 'invite'}
-          onClick={() => goTo('signin')}
-          className={`min-h-[44px] sm:min-h-0 sm:h-9 rounded-lg text-sm font-semibold transition-colors ${
-            mode === 'signin' || mode === 'invite'
-              ? 'bg-brand-500 text-ink'
-              : 'text-ivory-muted hover:text-ivory'
-          }`}
-        >
-          Sign in
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'signup' || mode === 'verify'}
-          onClick={() => goTo('signup')}
-          className={`min-h-[44px] sm:min-h-0 sm:h-9 rounded-lg text-sm font-semibold transition-colors ${
-            mode === 'signup' || mode === 'verify'
-              ? 'bg-brand-500 text-ink'
-              : 'text-ivory-muted hover:text-ivory'
-          }`}
-        >
-          Sign up
-        </button>
+      <div className="mt-4">
+        <AuthModeSwitch active={mode === 'signup' || mode === 'verify' ? 'signup' : 'signin'} onChoose={goTo} disabled={busy} />
       </div>
+      <section role="tabpanel" id="auth-panel" aria-labelledby={`auth-tab-${mode === 'signup' || mode === 'verify' ? 'signup' : 'signin'}`}>
 
       <div className="mt-6">
         {mode === 'signin' && (
@@ -563,7 +523,7 @@ export default function LoginView({
           <button
             type="button"
             onClick={() => goTo('invite')}
-            className="w-full text-center text-[11px] font-medium text-brand-400 hover:text-brand-300 transition-colors"
+            className="w-full text-center text-xs font-medium text-brand-800 hover:text-brand-900 transition-colors"
           >
             Have an invitation code? Join a workspace
           </button>
@@ -571,10 +531,11 @@ export default function LoginView({
       )}
 
       {mode === 'signup' && (
-        <form onSubmit={handleSignUp} className="mt-6 space-y-4" noValidate>
+        <form onSubmit={handleSignUp} onBlur={signupFields.onBlur} className="mt-6 space-y-4" noValidate>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field
               id="signup-name"
+              validation={signupFields}
               label="Your name"
               value={name}
               onChange={setName}
@@ -584,6 +545,7 @@ export default function LoginView({
             />
             <Field
               id="signup-workspace"
+              validation={signupFields}
               label="Workspace"
               value={workspaceName}
               onChange={setWorkspaceName}
@@ -594,6 +556,7 @@ export default function LoginView({
           </div>
           <Field
             id="signup-email"
+            validation={signupFields}
             label="Work email"
             value={signupEmail}
             onChange={setSignupEmail}
@@ -607,6 +570,7 @@ export default function LoginView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Field
               id="signup-password"
+              validation={signupFields}
               label="Password"
               value={signupPassword}
               onChange={setSignupPassword}
@@ -625,6 +589,7 @@ export default function LoginView({
             />
             <Field
               id="signup-confirm"
+              validation={signupFields}
               label="Confirm"
               value={confirmPassword}
               onChange={setConfirmPassword}
@@ -666,7 +631,7 @@ export default function LoginView({
               type="button"
               onClick={handleResend}
               disabled={busy || resendCooldown > 0}
-              className="text-[11px] font-medium text-brand-400 hover:text-brand-300 disabled:text-ivory-faint disabled:cursor-not-allowed transition-colors"
+              className="text-xs font-medium text-brand-800 hover:text-brand-900 disabled:text-ivory-faint disabled:cursor-not-allowed transition-colors"
             >
               {resendCooldown > 0
                 ? `Resend code in ${resendCooldown}s`
@@ -679,11 +644,13 @@ export default function LoginView({
       {mode === 'invite' && (
         <form
           onSubmit={handleAcceptInvitation}
+          onBlur={inviteFields.onBlur}
           className="mt-6 space-y-4"
           noValidate
         >
           <Field
             id="invite-email"
+            validation={inviteFields}
             label="Email"
             value={inviteEmail}
             onChange={setInviteEmail}
@@ -696,6 +663,7 @@ export default function LoginView({
           />
           <Field
             id="invite-code"
+            validation={inviteFields}
             label="Invitation code"
             value={inviteCode}
             onChange={(value) =>
@@ -715,6 +683,7 @@ export default function LoginView({
             </p>
             <Field
               id="invite-name"
+              validation={inviteFields}
               label="Your name (optional)"
               value={inviteName}
               onChange={setInviteName}
@@ -725,6 +694,7 @@ export default function LoginView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field
                 id="invite-password"
+                validation={inviteFields}
                 label="Password (optional)"
                 value={invitePassword}
                 onChange={setInvitePassword}
@@ -743,6 +713,7 @@ export default function LoginView({
               />
               <Field
                 id="invite-confirm"
+                validation={inviteFields}
                 label="Confirm"
                 value={inviteConfirm}
                 onChange={setInviteConfirm}
@@ -772,6 +743,7 @@ export default function LoginView({
         PONDO never stores your password in the browser. Workspace access is
         scoped and enforced by the server.
       </p>
+      </section>
     </AuthLayout>
   );
 }

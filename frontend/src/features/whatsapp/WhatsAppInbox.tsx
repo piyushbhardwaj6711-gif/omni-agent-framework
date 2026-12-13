@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import { Briefcase, FileBarChart2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
 import {
   assignWhatsAppConversationAgent,
@@ -62,6 +63,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [loadingList, setLoadingList] = useState(true);
+  const [listError, setListError] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [sending, setSending] = useState(false);
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
@@ -90,6 +92,9 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
       setWaStatus(statusRes);
       setDeals(Array.isArray(dealsRes) ? dealsRes : []);
       setReports(Array.isArray(repsRes) ? repsRes : []);
+      setListError(false);
+    } catch {
+      setListError(true);
     } finally {
       setLoadingList(false);
     }
@@ -193,8 +198,16 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
     }
   };
 
+  if (loadingList && !waStatus) return <ViewSkeleton view="whatsapp-inbox" />;
+
   return (
     <div className="flex flex-col h-full rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden">
+      {listError && (
+        <div role="alert" className="flex items-center justify-between gap-3 border-b border-danger-200 bg-danger-100 px-4 py-3 text-sm text-danger-700">
+          Couldn’t load the inbox.
+          <button onClick={() => void loadConversations()} className="font-semibold underline">Try again</button>
+        </div>
+      )}
       {/* Top Stats Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bronze bg-canvas-soft px-3 py-3 sm:px-4">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -205,9 +218,10 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
               {waStatus.display_phone_number}
             </span>
           )}
-          <div className="inline-flex rounded-lg border border-bronze bg-canvas-overlay p-0.5 text-[11px]">
+          <div role="group" aria-label="WhatsApp views" className="inline-flex max-w-full flex-wrap rounded-xl border border-bronze bg-canvas-overlay p-0.5 text-xs">
             <button
               type="button"
+              aria-pressed={activeTab === 'inbox'}
               onClick={() => setActiveTab('inbox')}
               className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                 activeTab === 'inbox'
@@ -219,6 +233,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'deals'}
               onClick={() => setActiveTab('deals')}
               className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
                 activeTab === 'deals'
@@ -236,6 +251,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
             </button>
             <button
               type="button"
+              aria-pressed={activeTab === 'reports'}
               onClick={() => setActiveTab('reports')}
               className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
                 activeTab === 'reports'
@@ -254,7 +270,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4 text-[11px] text-ivory-muted">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-4 text-[11px] text-ivory-muted">
           {stats && (
             <>
               <span>
@@ -264,14 +280,14 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
                 Human Handoff: <strong className="text-warning-400">{stats.human_handling}</strong>
               </span>
               <span>
-                Unread: <strong className="text-brand-500">{stats.total_unread}</strong>
+                Unread: <strong className="text-brand-800">{stats.total_unread}</strong>
               </span>
             </>
           )}
           <button
             type="button"
             onClick={() => void loadConversations()}
-            className="p-1.5 rounded-lg border border-bronze text-ivory-muted hover:text-ivory transition-colors"
+            className="grid place-items-center rounded-lg border border-bronze text-ivory-muted hover:text-ivory transition-colors"
             title="Refresh inbox"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
@@ -310,9 +326,9 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           />
         </div>
       ) : waStatus && !waStatus.connected && conversations.length === 0 ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto p-5">
-          <div className="my-auto max-w-md space-y-4 text-center">
-            <span className="w-14 h-14 mx-auto rounded-2xl border border-bronze bg-canvas-soft flex items-center justify-center">
+        <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto p-4 sm:p-5">
+          <div className="my-auto max-w-md space-y-3 text-center sm:space-y-4">
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-bronze bg-canvas-soft [@media(max-height:650px)]:hidden">
               <MessageCircle className="w-7 h-7 text-brand-500" />
             </span>
             <h2 className="text-lg font-bold text-ivory">Connect Your WhatsApp Number</h2>

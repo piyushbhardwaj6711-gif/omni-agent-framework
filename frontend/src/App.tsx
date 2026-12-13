@@ -1,20 +1,23 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
-import { Zap, LayoutGrid } from 'lucide-react';
+import { LayoutGrid } from 'lucide-react';
 import Sidebar, { type View } from './shared/components/Sidebar';
 import TopBar from './shared/components/TopBar';
 import ModalSurface from './shared/components/ModalSurface';
+import ViewBoundary from './shared/components/ViewBoundary';
+import ViewSkeleton from './shared/components/ViewSkeleton';
 import HomeView from './features/home/HomeView';
-import ChatView from './features/chat/ChatView';
-import DashboardView from './features/dashboard/DashboardView';
-import LeadsView from './features/leads/LeadsView';
-import SettingsView from './features/settings/SettingsView';
 import ComingSoonView from './features/placeholder/ComingSoonView';
-import VisionView from './features/vision/VisionView';
-import AgentsView from './features/agents/AgentsView';
-import ConnectorsView from './features/connectors/ConnectorsView';
-import WhatsAppInbox from './features/whatsapp/WhatsAppInbox';
-import AutomationsView from './features/automations/AutomationsView';
+
+const ChatView = lazy(() => import('./features/chat/ChatView'));
+const DashboardView = lazy(() => import('./features/dashboard/DashboardView'));
+const LeadsView = lazy(() => import('./features/leads/LeadsView'));
+const SettingsView = lazy(() => import('./features/settings/SettingsView'));
+const VisionView = lazy(() => import('./features/vision/VisionView'));
+const AgentsView = lazy(() => import('./features/agents/AgentsView'));
+const ConnectorsView = lazy(() => import('./features/connectors/ConnectorsView'));
+const WhatsAppInbox = lazy(() => import('./features/whatsapp/WhatsAppInbox'));
+const AutomationsView = lazy(() => import('./features/automations/AutomationsView'));
 
 export default function App() {
   const [activeView, setActiveView] = useState<View>('home');
@@ -100,12 +103,10 @@ export default function App() {
           />
 
           <main className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 sm:px-6 sm:pt-6 xl:px-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <AnimatePresence mode="wait">
               <motion.div
                 key={activeView === 'chat' ? `chat-${chatKey}` : activeView}
-                initial={{ opacity: 0, y: 8 }}
+                initial={{ y: 3 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.18 }}
                 className={'mx-auto w-full max-w-[1440px] ' + (
                   activeView === 'chat' || activeView === 'whatsapp-inbox'
@@ -115,6 +116,8 @@ export default function App() {
                       : ''
                 )}
               >
+                <ViewBoundary>
+                <Suspense fallback={<ViewSkeleton view={activeView} />}>
                 {activeView === 'home' && (
                   <HomeView
                     onAsk={askPondo}
@@ -164,8 +167,9 @@ export default function App() {
                 {activeView === 'settings' && <SettingsView onNavigate={navigate} />}
 
                 {activeView === 'vision' && <VisionView />}
+                </Suspense>
+                </ViewBoundary>
               </motion.div>
-            </AnimatePresence>
           </main>
         </div>
       </div>

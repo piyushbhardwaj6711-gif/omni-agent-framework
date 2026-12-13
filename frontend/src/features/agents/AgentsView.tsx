@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   Bot,
   ChevronRight,
-  Loader2,
   Plus,
   RefreshCw,
   Sparkles,
@@ -13,8 +12,10 @@ import { getAgentCatalog, listAgents } from '../../services/agents';
 import type { Agent, AgentCatalog } from '../../services/agentTypes';
 import { ApiError } from '../../services/api';
 import { useAuth } from '../auth/AuthProvider';
-import AgentWizard from './AgentWizard';
-import AgentDetail from './AgentDetail';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
+
+const AgentWizard = lazy(() => import('./AgentWizard'));
+const AgentDetail = lazy(() => import('./AgentDetail'));
 
 type Mode = 'list' | 'create' | 'detail' | 'edit';
 
@@ -168,6 +169,8 @@ export default function AgentsView() {
     );
   }
 
+  if (loading && !catalog) return <ViewSkeleton view="agents" />;
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -214,13 +217,6 @@ export default function AgentsView() {
         </p>
       </div>
 
-      {loading && !catalog && (
-        <div className="mt-10 flex flex-col items-center gap-3 text-ivory-muted">
-          <Loader2 className="w-6 h-6 animate-spin text-brand-500" />
-          <p className="text-sm">Loading your agents…</p>
-        </div>
-      )}
-
       {error && !loading && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-3 text-xs text-danger-400">
           <span className="flex items-start gap-2">
@@ -249,17 +245,7 @@ export default function AgentsView() {
             Start with a buyer-qualification agent: it can search live
             inventory, calculate EMI and offer site visits in PONDO chat.
           </p>
-          {canWrite ? (
-            <button
-              type="button"
-              onClick={() => setMode('create')}
-              disabled={!catalog}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-ink hover:bg-brand-400 disabled:opacity-40 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Build your first agent
-            </button>
-          ) : (
+          {!canWrite && (
             <p className="mt-3 text-xs text-ivory-faint">
               Ask a workspace owner or admin to create agents.
             </p>

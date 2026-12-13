@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bot,
@@ -9,6 +9,7 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react';
+import { useActionMenu } from '../hooks/useActionMenu';
 import type { View } from './Sidebar';
 import { listAgents } from '../../services/agents';
 
@@ -41,11 +42,10 @@ export default function ComposerActions({
   disabled = false,
   variant = 'icon',
 }: ComposerActionsProps) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, trigger, toggle, container, onKeyDown } = useActionMenu();
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentCount, setAgentCount] = useState<number | null>(null);
   const [agentsError, setAgentsError] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
 
   // Load the real agent count the first time the menu opens. Re-running the
   // effect (e.g. React StrictMode) starts a fresh request instead of bailing
@@ -68,24 +68,6 @@ export default function ComposerActions({
       active = false;
     };
   }, [open, agentCount]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
 
   const close = () => setOpen(false);
 
@@ -143,12 +125,13 @@ export default function ComposerActions({
   ];
 
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <div ref={container} onKeyDown={onKeyDown} className="relative shrink-0">
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
+        ref={trigger}
+        onClick={toggle}
         disabled={disabled}
-        aria-label={variant === 'pill' ? 'Composer tools' : 'Composer actions'}
+        aria-label={open ? 'Close composer menu' : variant === 'pill' ? 'Composer tools' : 'Composer actions'}
         aria-haspopup="menu"
         aria-expanded={open}
         className={
@@ -190,22 +173,23 @@ export default function ComposerActions({
             initial={{ opacity: 0, y: 6, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.98 }}
-            transition={{ duration: 0.13, ease: 'easeOut' }}
-            className={`absolute left-0 w-[300px] max-w-[calc(100vw-2rem)] rounded-2xl border border-bronze bg-canvas-soft shadow-card overflow-hidden z-40 ${
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className={`absolute left-0 w-[300px] max-w-[calc(100vw-3.5rem)] max-h-[min(65dvh,24rem)] rounded-2xl border border-bronze bg-canvas-soft shadow-card overflow-y-auto z-40 ${
               variant === 'pill' ? 'top-full mt-2' : 'bottom-full mb-2'
             }`}
           >
             <div className="px-3 pt-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ivory-faint">
               Add to this conversation
             </div>
-            <ul className="pb-1.5">
+            <ul role="none" className="pb-1.5">
               {entries.map((entry) => {
                 const Icon = entry.icon;
                 return (
-                  <li key={entry.key}>
+                  <li key={entry.key} role="none">
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
                       disabled={!entry.available}
                       title={entry.available ? undefined : entry.description}
                       onClick={entry.onSelect}

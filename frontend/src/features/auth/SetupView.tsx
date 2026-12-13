@@ -10,7 +10,9 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from './AuthProvider';
+import { emailProblem, passwordProblem, useFieldErrors } from './useFieldErrors';
 import AuthLayout from './AuthLayout';
+import AuthModeSwitch from './AuthModeSwitch';
 
 export default function SetupView() {
   const { setup, openAuth } = useAuth();
@@ -23,27 +25,19 @@ export default function SetupView() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const fields = useFieldErrors({
+    'setup-name': name.trim() ? null : 'Enter your name.',
+    'setup-email': emailProblem(email),
+    'setup-password': passwordProblem(password),
+    'setup-confirm': confirmPassword && password === confirmPassword ? null : 'Repeat the same password.',
+  });
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (submitting) return;
     setError(null);
 
-    if (!name.trim() || !email.trim() || !password) {
-      setError('Fill in your name, email, and password.');
-      return;
-    }
-    if (password.length < 10) {
-      setError('Password must be at least 10 characters.');
-      return;
-    }
-    if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
-      setError('Password must contain at least one letter and one number.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
+    if (!fields.validate()) return;
 
     setSubmitting(true);
     try {
@@ -63,9 +57,10 @@ export default function SetupView() {
   };
 
   return (
-    <AuthLayout footerNote="This creates the first owner account. Sign up is available afterwards for new workspaces, and owners and admins can invite teammates from Settings.">
-      <div>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+    <AuthLayout footerNote="This creates the first owner account. Owners and admins can invite teammates from Settings.">
+      <AuthModeSwitch onChoose={openAuth} disabled={submitting} />
+      <div className="mt-6">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-brand-800">
           First-run setup
         </span>
         <h1 className="mt-3 text-2xl font-bold text-ivory tracking-tight">
@@ -77,7 +72,7 @@ export default function SetupView() {
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+      <form onSubmit={handleSubmit} onBlur={fields.onBlur} className="mt-6 space-y-4" noValidate>
         {error && (
           <div
             role="alert"
@@ -98,7 +93,7 @@ export default function SetupView() {
           <div className="relative">
             <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ivory-faint pointer-events-none" />
             <input
-              id="setup-name"
+              {...fields.attributes('setup-name')}
               type="text"
               autoComplete="name"
               value={name}
@@ -107,6 +102,7 @@ export default function SetupView() {
               className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
             />
           </div>
+          {fields.message('setup-name')}
         </div>
 
         <div>
@@ -140,7 +136,7 @@ export default function SetupView() {
           <div className="relative">
             <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ivory-faint pointer-events-none" />
             <input
-              id="setup-email"
+              {...fields.attributes('setup-email')}
               type="email"
               autoComplete="email"
               value={email}
@@ -149,6 +145,7 @@ export default function SetupView() {
               className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
             />
           </div>
+          {fields.message('setup-email')}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -162,19 +159,19 @@ export default function SetupView() {
             <div className="relative">
               <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ivory-faint pointer-events-none" />
               <input
-                id="setup-password"
+                {...fields.attributes('setup-password')}
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="new-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="At least 10 characters"
-                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-10 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-12 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((visible) => !visible)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-1 sm:right-2 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
+                className="absolute right-0.5 top-1/2 -translate-y-1/2 flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
               >
                 {showPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -183,6 +180,7 @@ export default function SetupView() {
                 )}
               </button>
             </div>
+            {fields.message('setup-password')}
           </div>
 
           <div>
@@ -195,7 +193,7 @@ export default function SetupView() {
             <div className="relative">
               <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-ivory-faint pointer-events-none" />
               <input
-                id="setup-confirm"
+                {...fields.attributes('setup-confirm')}
                 type={showPassword ? 'text' : 'password'}
                 autoComplete="new-password"
                 value={confirmPassword}
@@ -204,6 +202,7 @@ export default function SetupView() {
                 className="w-full rounded-xl border border-bronze bg-canvas-deep/70 pl-10 pr-3.5 py-3 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
               />
             </div>
+            {fields.message('setup-confirm')}
           </div>
         </div>
 
@@ -215,7 +214,7 @@ export default function SetupView() {
         <button
           type="submit"
           disabled={submitting}
-          className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-[background-color,transform] inline-flex items-center justify-center gap-2"
+          className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-transform inline-flex items-center justify-center gap-2"
         >
           {submitting ? (
             <>
@@ -227,18 +226,6 @@ export default function SetupView() {
           )}
         </button>
 
-        <div className="pt-2 border-t border-bronze-faint text-center">
-          <p className="text-xs text-ivory-muted">
-            Already have an account or invite?{' '}
-            <button
-              type="button"
-              onClick={() => openAuth('signin')}
-              className="font-semibold text-brand-600 hover:text-brand-500 underline underline-offset-2"
-            >
-              Sign in / Sign up
-            </button>
-          </p>
-        </div>
       </form>
     </AuthLayout>
   );

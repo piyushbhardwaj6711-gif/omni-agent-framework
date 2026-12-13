@@ -74,7 +74,8 @@ export default function MessageView({
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    bottomRef.current?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth' });
   }, [messages.length, conversation?.id]);
 
   if (!conversation) {
@@ -338,6 +339,7 @@ export default function MessageView({
           </span>
           {templates.length > 0 ? (
             <select
+              aria-label="Approved template"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
               className="min-w-0 max-w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
@@ -362,6 +364,7 @@ export default function MessageView({
               data-bwignore="true"
               data-form-type="other"
               placeholder="e.g. hello_world"
+              aria-label="Approved template"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
               className="min-w-0 max-w-full flex-1 rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
@@ -384,8 +387,9 @@ export default function MessageView({
           <button
             type="button"
             title="Send approved WhatsApp template"
+            aria-expanded={showTemplates}
             onClick={() => setShowTemplates((v) => !v)}
-            className={`shrink-0 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 rounded-xl border transition-colors ${
+            className={`shrink-0 flex items-center justify-center p-2 rounded-xl border transition-colors ${
               showTemplates
                 ? 'border-brand-500 bg-brand-500/15 text-ivory'
                 : 'border-bronze text-ivory-muted hover:text-ivory'
@@ -396,6 +400,7 @@ export default function MessageView({
 
           <textarea
             rows={1}
+            aria-label="Reply to conversation"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -409,7 +414,7 @@ export default function MessageView({
                 ? 'Reply as human operator…'
                 : 'Write a manual reply…'
             }
-            className="min-w-0 min-h-[44px] sm:min-h-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 sm:py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+            className="min-w-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 sm:py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
           />
 
           <button
@@ -417,7 +422,7 @@ export default function MessageView({
             disabled={!draft.trim() || sending}
             onClick={() => void handleSend()}
             aria-label="Send message"
-            className="shrink-0 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 sm:px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 sm:px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             {sending ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />

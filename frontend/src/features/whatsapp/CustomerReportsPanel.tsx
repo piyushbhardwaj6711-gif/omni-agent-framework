@@ -32,9 +32,9 @@ const INTEREST_BADGES: Record<string, string> = {
 };
 
 const SENTIMENT_BADGES: Record<string, string> = {
-  positive: 'text-success-500',
+  positive: 'text-success-700',
   neutral: 'text-ivory-muted',
-  hesitant: 'text-warning-500',
+  hesitant: 'text-warning-700',
   frustrated: 'text-danger-400',
 };
 
@@ -101,18 +101,18 @@ export default function CustomerReportsPanel({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-xl border border-bronze bg-canvas-soft px-3 py-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-bronze bg-canvas-soft px-3 py-1.5 text-[11px]">
             <span className="text-ivory-muted">Total:</span>
             <strong className="text-ivory">{counts.total}</strong>
             <span className="text-ivory-faint">·</span>
-            <span className="text-success-500 font-semibold">Hot: {counts.hot}</span>
+            <span className="text-success-700 font-semibold">Hot: {counts.hot}</span>
             <span className="text-ivory-faint">·</span>
-            <span className="text-brand-600 font-semibold">Warm: {counts.warm}</span>
+            <span className="text-brand-800 font-semibold">Warm: {counts.warm}</span>
             {counts.paused > 0 && (
               <>
                 <span className="text-ivory-faint">·</span>
-                <span className="text-warning-500 font-semibold">Paused: {counts.paused}</span>
+                <span className="text-warning-700 font-semibold">Paused: {counts.paused}</span>
               </>
             )}
           </div>
@@ -138,6 +138,7 @@ export default function CustomerReportsPanel({
           <input
             type="search"
             name="pondo_reports_search"
+            aria-label="Search customer reports"
             inputMode="search"
             autoComplete="off"
             autoCorrect="off"
@@ -154,11 +155,12 @@ export default function CustomerReportsPanel({
           />
         </div>
 
-        <div className="inline-flex rounded-xl border border-bronze bg-canvas-overlay p-0.5 text-[11px]">
+        <div role="group" aria-label="Filter by interest" className="inline-flex max-w-full flex-wrap rounded-xl border border-bronze bg-canvas-overlay p-0.5 text-[11px]">
           {['all', 'hot', 'warm', 'cold', 'paused'].map((lvl) => (
             <button
               key={lvl}
               type="button"
+              aria-pressed={interestFilter === lvl}
               onClick={() => setInterestFilter(lvl)}
               className={`rounded-lg px-2.5 py-1 capitalize font-medium transition-colors ${
                 interestFilter === lvl

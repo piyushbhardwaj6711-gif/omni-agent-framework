@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import PondoMark from '../../shared/components/PondoMark';
 import { useAuth } from './AuthProvider';
 import LoginView from './LoginView';
@@ -8,12 +9,10 @@ import SetupView from './SetupView';
 function FullScreenStatus({
   title,
   message,
-  spinning = false,
   action,
 }: {
   title: string;
   message: string;
-  spinning?: boolean;
   action?: ReactNode;
 }) {
   return (
@@ -30,9 +29,6 @@ function FullScreenStatus({
         </span>
         <h1 className="mt-7 text-lg font-semibold text-ivory">{title}</h1>
         <p className="mt-2 text-sm text-ivory-muted leading-relaxed">{message}</p>
-        {spinning && (
-          <Loader2 className="mt-6 w-5 h-5 animate-spin text-brand-500" />
-        )}
         {action && <div className="mt-6">{action}</div>}
       </div>
     </div>
@@ -59,11 +55,14 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (booting) {
     return (
-      <FullScreenStatus
-        title="Opening your workspace"
-        message="Checking the session and restoring your workspace."
-        spinning
-      />
+      <div className="flex min-h-screen flex-col bg-canvas">
+        <div className="flex h-16 items-center gap-3 border-b border-bronze bg-canvas-soft px-5">
+          <PondoMark size="sm" /><span className="text-xl font-bold">PONDO</span>
+        </div>
+        <main className={requestedAuthMode ? 'my-auto px-4 py-10' : 'p-4 sm:p-8'}>
+          <ViewSkeleton view={requestedAuthMode ? 'auth' : 'home'} />
+        </main>
+      </div>
     );
   }
 

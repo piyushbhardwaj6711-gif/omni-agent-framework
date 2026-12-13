@@ -22,7 +22,9 @@ function formatTimestamp(ts: string): string {
 
 function renderContent(content: string): React.ReactNode {
   const lines = content.split('\n');
-  return lines.map((line, i) => {
+  return lines.map((rawLine, i) => {
+    const bullet = /^\s*[-•] /.test(rawLine);
+    const line = bullet ? rawLine.trimStart().slice(2) : rawLine;
     // Bold: **text**
     let processed: React.ReactNode[] = [];
     const boldRegex = /\*\*(.*?)\*\*/g;
@@ -48,12 +50,11 @@ function renderContent(content: string): React.ReactNode {
     }
 
     // Bullet points
-    const trimmed = line.trim();
-    if (trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
+    if (bullet) {
       return (
         <div key={i} className="flex gap-2 ml-2">
-          <span className="text-brand-400">•</span>
-          <span>{processed.slice(0)}</span>
+          <span aria-hidden="true" className="text-brand-800">•</span>
+          <span>{processed}</span>
         </div>
       );
     }

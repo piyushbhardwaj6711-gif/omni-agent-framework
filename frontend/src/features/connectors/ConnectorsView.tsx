@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import ModalSurface from '../../shared/components/ModalSurface';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import {
   AlertTriangle,
   Bot,
@@ -414,7 +415,7 @@ function WhatsAppConfigModal({
               <MessageCircle className="w-4 h-4 text-success-400" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-base font-semibold text-ivory truncate">
+              <h2 className="text-base font-semibold leading-tight text-ivory">
                 Connect your WhatsApp
               </h2>
               <p className="text-[11px] text-ivory-faint">
@@ -437,8 +438,9 @@ function WhatsAppConfigModal({
         </div>
 
         {/* Always-accessible mode switcher (never trapped in .env or Meta step) */}
-        <div className="mb-4 grid grid-cols-2 sm:flex gap-1.5 rounded-xl border border-bronze bg-canvas-soft p-1 text-[11px]">
+        <div role="group" aria-label="Connection method" className="mb-4 grid grid-cols-2 sm:flex gap-1.5 rounded-xl border border-bronze bg-canvas-soft p-1 text-[11px]">
           <button
+            aria-pressed={step === 'phone' || step === 'bridge'}
             type="button"
             onClick={() => {
               setError(null);
@@ -455,6 +457,7 @@ function WhatsAppConfigModal({
           </button>
           {envCredentialsAvailable && (
             <button
+              aria-pressed={step === 'env'}
               type="button"
               onClick={() => {
                 setError(null);
@@ -471,6 +474,7 @@ function WhatsAppConfigModal({
             </button>
           )}
           <button
+            aria-pressed={step === 'advanced' || step === 'oauth'}
             type="button"
             onClick={() => {
               setError(null);
@@ -1169,11 +1173,12 @@ function WhatsAppConnectedPanel({
       {/* Agent Assignment & Automation Controls */}
       <div className="rounded-xl border border-bronze-faint bg-canvas-soft/40 p-3 space-y-2.5">
         <div>
-          <label className="flex items-center gap-1.5 text-[11px] font-medium text-ivory-muted mb-1">
+          <label htmlFor="wa-default-agent" className="flex items-center gap-1.5 text-[11px] font-medium text-ivory-muted mb-1">
             <Bot className="w-3.5 h-3.5 text-brand-500" />
             Assigned Default AI Agent
           </label>
           <select
+            id="wa-default-agent"
             disabled={savingSettings}
             value={waStatus.agent_id || ''}
             onChange={(e) =>
@@ -1293,6 +1298,7 @@ function WhatsAppConnectedPanel({
           <input
             type="text"
             placeholder="+91XXXXXXXXXX"
+            aria-label="Test recipient phone number"
             value={testPhone}
             onChange={(e) => setTestPhone(e.target.value)}
             className="min-w-0 flex-1 rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-base sm:text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
@@ -1314,6 +1320,7 @@ function WhatsAppConnectedPanel({
         <input
           type="text"
           placeholder="Custom message (optional)"
+          aria-label="Custom test message (optional)"
           value={testMessage}
           onChange={(e) => setTestMessage(e.target.value)}
           className="w-full rounded-lg border border-bronze bg-canvas-deep px-2.5 py-1.5 text-base sm:text-[11px] text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500"
@@ -1655,6 +1662,8 @@ export default function ConnectorsView({
     return 'No integration is connected yet.';
   }, [connected, available]);
 
+  if (loading && connectors === null) return <ViewSkeleton view="connectors" />;
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -1693,13 +1702,6 @@ export default function ConnectorsView({
         </p>
       )}
 
-      {loading && connectors === null && (
-        <div className="mt-10 flex flex-col items-center gap-3 text-ivory-muted">
-          <Loader2 className="w-6 h-6 animate-spin text-brand-500" />
-          <p className="text-sm">Loading provider catalogue…</p>
-        </div>
-      )}
-
       {error && !loading && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-3 text-xs text-danger-400">
           <span className="flex items-start gap-2">
@@ -1720,7 +1722,7 @@ export default function ConnectorsView({
         <div
           role="group"
           aria-label="Filter connectors by category"
-          className="mt-4 flex flex-wrap gap-1.5"
+          className="mt-4 flex flex-wrap gap-2"
         >
           {categoryFilters.map((category) => {
             const active = category === activeCategory;
@@ -1730,7 +1732,7 @@ export default function ConnectorsView({
                 type="button"
                 onClick={() => setActiveCategory(category)}
                 aria-pressed={active}
-                className={`rounded-full border px-3 py-1 text-[11px] transition-colors ${
+                className={`rounded-full border px-3 text-xs font-medium transition-colors ${
                   active
                     ? 'border-brand-500/60 bg-brand-500/15 text-ivory'
                     : 'border-bronze text-ivory-muted hover:border-bronze-light hover:text-ivory'
@@ -1746,7 +1748,7 @@ export default function ConnectorsView({
       {connectors !== null && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {visibleConnectors.map((connector, index) => (
-            <Reveal key={connector.id} delay={Math.min(index, 6) * 55}>
+            <Reveal key={connector.id} delay={Math.min(index, 3) * 40}>
               <ConnectorCard
                 connector={connector}
                 expanded={expandedId === connector.id}

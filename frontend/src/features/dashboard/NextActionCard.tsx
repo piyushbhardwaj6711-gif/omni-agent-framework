@@ -45,7 +45,7 @@ export default function NextActionCard({ actionItem, onExecute }: NextActionCard
         </h4>
 
         {actionItem.customer_name && (
-          <div className="text-xs font-semibold text-brand-300 mt-1">
+          <div className="text-xs font-semibold text-brand-800 mt-1">
             Lead: {actionItem.customer_name}
           </div>
         )}
@@ -56,10 +56,10 @@ export default function NextActionCard({ actionItem, onExecute }: NextActionCard
         </div>
       </div>
 
-      <div className="mt-4 pt-3 border-t border-bronze-faint flex items-center justify-end">
+      <div className="mt-2 flex items-center justify-end">
         <button
           onClick={() => onExecute && onExecute(actionItem.action)}
-          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-300 hover:text-brand-200 transition-colors"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-brand-800 hover:text-brand-900 transition-colors"
         >
           Take Action
           <ArrowRight className="w-3.5 h-3.5" />

@@ -17,6 +17,7 @@ import ChatInput from './ChatInput';
 import PropertyCard from './PropertyCard';
 import TypingIndicator from './TypingIndicator';
 import ModalSurface from '../../shared/components/ModalSurface';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import { api } from '../../services/api';
 import type {
   Message,
@@ -62,6 +63,7 @@ export default function ChatView({
   onNavigate,
 }: ChatViewProps) {
   const [entries, setEntries] = useState<ChatEntry[]>([]);
+  const [restoring, setRestoring] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(activeChatId);
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
@@ -77,7 +79,7 @@ export default function ChatView({
     setTimeout(() => {
       scrollRef.current?.scrollTo({
         top: scrollRef.current.scrollHeight,
-        behavior: 'smooth',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
       });
     }, 100);
   }, []);
@@ -209,7 +211,7 @@ export default function ChatView({
       } else {
         startDraftCanvas();
       }
-    })();
+    })().finally(() => setRestoring(false));
   }, [activeChatId, loadPreviousChat, onConsumePrompt, onSelectChatId, refreshSessions, startDraftCanvas]);
 
   useEffect(() => {
@@ -300,6 +302,8 @@ export default function ChatView({
     handleSend(`Book a site visit for ${property.name} this Saturday`);
   };
 
+  if (restoring && entries.length === 0) return <ViewSkeleton view="chat" />;
+
   const HistorySidebarContent = (
     <div className="flex flex-col h-full">
       <div className="flex min-h-14 items-center justify-between gap-2 border-b border-bronze px-3 py-2">
@@ -350,14 +354,14 @@ export default function ChatView({
                 key={s.id}
                 layout="position"
                 whileHover={{ x: 2 }}
-                transition={{ duration: 0.14 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
                 className={`group relative rounded-xl border transition-colors ${
                   active
                     ? 'border-brand-500/60 bg-brand-100/60 shadow-sm'
                     : 'border-transparent hover:border-bronze-faint hover:bg-canvas-soft/60'
                 }`}
               >
-                <button type="button" onClick={() => void loadPreviousChat(s.id)} aria-current={active || undefined} className="block w-full rounded-xl p-3 pr-9 text-left">
+                <button type="button" onClick={() => void loadPreviousChat(s.id)} aria-current={active || undefined} className="block w-full rounded-xl p-3 pr-12 text-left">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ivory truncate">
                     <MessageSquare className="w-3 h-3 text-brand-500 shrink-0" />
                     <span className="truncate">{s.title}</span>
@@ -374,7 +378,7 @@ export default function ChatView({
                       : ''}
                   </span>
                 </button>
-                <button type="button" onClick={(e) => void handleDeleteChat(e, s.id)} aria-label={`Delete chat: ${s.title}`} className="absolute right-1 top-1.5 grid h-8 w-8 place-items-center rounded-lg text-ivory-muted hover:bg-danger-100 hover:text-danger-700">
+                <button type="button" onClick={(e) => void handleDeleteChat(e, s.id)} aria-label={`Delete chat: ${s.title}`} className="absolute right-1 top-1 grid place-items-center rounded-lg text-ivory-muted hover:bg-danger-100 hover:text-danger-700">
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </motion.div>
@@ -388,19 +392,11 @@ export default function ChatView({
   return (
     <div className="flex h-full min-w-0 gap-3">
       {/* Desktop Previous Chats Sidebar */}
-      <AnimatePresence initial={false}>
-        {historyOpen && (
-          <motion.aside
-            initial={{ opacity: 0, width: 0 }}
-            animate={{ opacity: 1, width: 216 }}
-            exit={{ opacity: 0, width: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="hidden md:flex shrink-0 flex-col rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden"
-          >
-            {HistorySidebarContent}
-          </motion.aside>
-        )}
-      </AnimatePresence>
+      {historyOpen && (
+        <aside className="hidden w-[216px] shrink-0 flex-col overflow-hidden rounded-2xl border border-bronze bg-canvas-overlay md:flex">
+          {HistorySidebarContent}
+        </aside>
+      )}
 
       {/* Mobile Previous Chats Overlay */}
       <AnimatePresence>

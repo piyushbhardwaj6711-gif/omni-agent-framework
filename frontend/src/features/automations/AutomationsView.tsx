@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bot,
@@ -54,7 +55,9 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
   const [activeTab, setActiveTab] = useState<'schedules' | 'reports'>('schedules');
   const [schedules, setSchedules] = useState<WhatsAppScheduledTask[]>([]);
   const [reports, setReports] = useState<CustomerIntelligenceReport[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadState, setLoadState] = useState<'initial' | 'refreshing' | 'ready'>('initial');
+  const [unavailable, setUnavailable] = useState({ schedules: false, reports: false });
+  const loading = loadState !== 'ready';
   const [showCreator, setShowCreator] = useState(false);
 
   // Schedule form state
@@ -72,17 +75,15 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
   const [banner, setBanner] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [scheds, reps] = await Promise.all([
-        listWhatsAppSchedules().catch(() => [] as WhatsAppScheduledTask[]),
-        listWhatsAppCustomerReports().catch(() => [] as CustomerIntelligenceReport[]),
-      ]);
-      setSchedules(scheds);
-      setReports(reps);
-    } finally {
-      setLoading(false);
-    }
+    setLoadState((current) => current === 'initial' ? current : 'refreshing');
+    const [tasks, customerReports] = await Promise.allSettled([
+      listWhatsAppSchedules(),
+      listWhatsAppCustomerReports(),
+    ]);
+    if (tasks.status === 'fulfilled') setSchedules(tasks.value);
+    if (customerReports.status === 'fulfilled') setReports(customerReports.value);
+    setUnavailable({ schedules: tasks.status === 'rejected', reports: customerReports.status === 'rejected' });
+    setLoadState('ready');
   }, []);
 
   useEffect(() => {
@@ -149,6 +150,8 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
     }
   };
 
+  if (loadState === 'initial') return <ViewSkeleton view="automations" />;
+
   const activeCount = schedules.filter((s) => s.status === 'scheduled').length;
   const selfRemindersCount = schedules.filter((s) => s.created_by === 'ai_self_reminder').length;
   const recurringCount = schedules.filter((s) => s.schedule_mode !== 'once' && s.status === 'scheduled').length;
@@ -169,7 +172,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void loadAll()}
@@ -180,6 +183,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
           </button>
           <button
             type="button"
+            aria-expanded={showCreator && activeTab === 'schedules'}
             onClick={() => {
               setActiveTab('schedules');
               setShowCreator((prev) => !prev);
@@ -187,7 +191,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
             className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            Schedule Task / Follow-up
+            <span>Schedule Task<span className="min-[360px]:inline max-[359px]:sr-only"> / Follow-up</span></span>
           </button>
         </div>
       </div>
@@ -199,35 +203,36 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
             <span>Scheduled Tasks</span>
             <CalendarClock className="w-4 h-4 text-brand-500" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold text-ivory">{activeCount}</p>
+          <p className="mt-1.5 text-2xl font-bold text-ivory">{unavailable.schedules ? '—' : activeCount}</p>
         </div>
         <div className="rounded-2xl border border-bronze bg-canvas-overlay p-4">
           <div className="flex items-center justify-between text-xs text-ivory-muted">
             <span>AI Self-Reminders</span>
             <Bot className="w-4 h-4 text-success-500" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold text-success-500">{selfRemindersCount}</p>
+          <p className="mt-1.5 text-2xl font-bold text-success-700">{unavailable.schedules ? '—' : selfRemindersCount}</p>
         </div>
         <div className="rounded-2xl border border-bronze bg-canvas-overlay p-4">
           <div className="flex items-center justify-between text-xs text-ivory-muted">
             <span>Recurring Loops</span>
             <Repeat className="w-4 h-4 text-brand-600" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold text-brand-600">{recurringCount}</p>
+          <p className="mt-1.5 text-2xl font-bold text-brand-600">{unavailable.schedules ? '—' : recurringCount}</p>
         </div>
         <div className="rounded-2xl border border-bronze bg-canvas-overlay p-4">
           <div className="flex items-center justify-between text-xs text-ivory-muted">
             <span>Customer Reports</span>
             <FileBarChart2 className="w-4 h-4 text-brand-500" />
           </div>
-          <p className="mt-1.5 text-2xl font-bold text-ivory">{reports.length}</p>
+          <p className="mt-1.5 text-2xl font-bold text-ivory">{unavailable.reports ? '—' : reports.length}</p>
         </div>
       </div>
 
       {/* Tab Switcher */}
-      <div className="inline-flex max-w-full rounded-xl border border-bronze bg-canvas-soft p-1 text-xs">
+      <div role="group" aria-label="Automation views" className="inline-flex max-w-full rounded-xl border border-bronze bg-canvas-soft p-1 text-xs">
         <button
           type="button"
+          aria-pressed={activeTab === 'schedules'}
           onClick={() => setActiveTab('schedules')}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition-colors ${
             activeTab === 'schedules'
@@ -236,10 +241,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
           }`}
         >
           <CalendarClock className="w-3.5 h-3.5" />
-          Scheduled Tasks ({schedules.length})
+          Scheduled Tasks{!unavailable.schedules && ` (${schedules.length})`}
         </button>
         <button
           type="button"
+          aria-pressed={activeTab === 'reports'}
           onClick={() => setActiveTab('reports')}
           className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold transition-colors ${
             activeTab === 'reports'
@@ -248,7 +254,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
           }`}
         >
           <FileBarChart2 className="w-3.5 h-3.5" />
-          Customer Reports ({reports.length})
+          Customer Reports{!unavailable.reports && ` (${reports.length})`}
         </button>
       </div>
 
@@ -261,7 +267,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             className="rounded-xl border border-brand-500/40 bg-brand-100/50 px-4 py-2.5 text-xs font-medium text-ivory flex items-center justify-between"
           >
-            <span>{banner}</span>
+            <span role="status">{banner}</span>
             <button
               type="button"
               onClick={() => setBanner(null)}
@@ -284,7 +290,7 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
             onSubmit={handleCreate}
             className="rounded-2xl border border-bronze bg-canvas-overlay p-4 sm:p-5 space-y-3 shadow-sm"
           >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-ivory flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-brand-500" />
               Schedule Autonomous WhatsApp Action
@@ -296,10 +302,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="schedule-phone" className="block text-[11px] text-ivory-muted mb-1">
                 Client WhatsApp Number *
               </label>
               <input
+                id="schedule-phone"
                 type="tel"
                 name="pondo_client_phone"
                 autoComplete="off"
@@ -314,10 +321,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
               />
             </div>
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="schedule-name" className="block text-[11px] text-ivory-muted mb-1">
                 Client Name
               </label>
               <input
+                id="schedule-name"
                 type="text"
                 name="pondo_client_name"
                 autoComplete="off"
@@ -331,10 +339,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
               />
             </div>
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="schedule-mode" className="block text-[11px] text-ivory-muted mb-1">
                 Task Mode
               </label>
               <select
+                id="schedule-mode"
                 value={taskType}
                 onChange={(e) => setTaskType(e.target.value as any)}
                 className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-xs text-ivory outline-none focus:border-brand-500"
@@ -348,10 +357,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="schedule-title" className="block text-[11px] text-ivory-muted mb-1">
                 Task Title / Deal Name *
               </label>
               <input
+                id="schedule-title"
                 type="text"
                 name="pondo_task_title"
                 autoComplete="off"
@@ -366,10 +376,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
               />
             </div>
             <div>
-              <label className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="schedule-time" className="block text-[11px] text-ivory-muted mb-1">
                 When &amp; Repeat Schedule
               </label>
               <input
+                id="schedule-time"
                 type="text"
                 name="pondo_task_schedule"
                 autoComplete="off"
@@ -381,13 +392,14 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
                 placeholder="e.g. Tomorrow at 11:00 AM, or Every day at 10 AM, or Every 2 hours"
                 className="w-full rounded-xl border border-bronze bg-canvas-soft px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
               />
-              <div className="flex flex-wrap gap-1.5 mt-1.5">
+              <div className="mt-2 flex flex-wrap gap-2">
                 {TIME_PRESETS.map((preset) => (
                   <button
                     key={preset}
                     type="button"
                     onClick={() => setScheduleText(preset)}
-                    className="rounded-lg border border-bronze-faint bg-canvas-soft px-2 py-0.5 text-[10px] text-ivory-muted hover:text-ivory hover:border-brand-400"
+                    aria-pressed={scheduleText === preset}
+                    className="rounded-lg border border-bronze bg-canvas-soft px-2 text-xs aria-pressed:border-brand-600 aria-pressed:bg-brand-100 text-ivory-muted hover:text-ivory hover:border-brand-400"
                   >
                     {preset}
                   </button>
@@ -399,10 +411,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
           {taskType === 'NEGOTIATE_DEAL' && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-bronze-faint bg-canvas-soft/60 p-3">
               <div>
-                <label className="block text-[10px] text-ivory-muted mb-1">
+                <label htmlFor="schedule-asking" className="block text-[10px] text-ivory-muted mb-1">
                   Asking Price (INR)
                 </label>
                 <input
+                  id="schedule-asking"
                   type="number"
                   value={askingPrice}
                   onChange={(e) => setAskingPrice(e.target.value)}
@@ -410,10 +423,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
                 />
               </div>
               <div>
-                <label className="block text-[10px] text-ivory-muted mb-1">
+                <label htmlFor="schedule-target" className="block text-[10px] text-ivory-muted mb-1">
                   Target Price (INR)
                 </label>
                 <input
+                  id="schedule-target"
                   type="number"
                   value={targetPrice}
                   onChange={(e) => setTargetPrice(e.target.value)}
@@ -421,10 +435,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
                 />
               </div>
               <div>
-                <label className="block text-[10px] text-ivory-muted mb-1">
+                <label htmlFor="schedule-floor" className="block text-[10px] text-ivory-muted mb-1">
                   Confidential Floor (INR)
                 </label>
                 <input
+                  id="schedule-floor"
                   type="number"
                   value={floorPrice}
                   onChange={(e) => setFloorPrice(e.target.value)}
@@ -435,10 +450,11 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
           )}
 
           <div>
-            <label className="block text-[11px] text-ivory-muted mb-1">
+            <label htmlFor="schedule-instructions" className="block text-[11px] text-ivory-muted mb-1">
               Instructions / Goal for AI
             </label>
             <textarea
+              id="schedule-instructions"
               rows={2}
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
@@ -468,7 +484,12 @@ export default function AutomationsView({ onNavigate }: AutomationsViewProps) {
       </AnimatePresence>
 
       {/* Content */}
-      {activeTab === 'reports' ? (
+      {unavailable[activeTab] ? (
+        <div role="alert" className="rounded-2xl border border-bronze bg-canvas-soft p-6 text-sm text-ivory-muted">
+          Couldn’t load {activeTab === 'reports' ? 'customer reports' : 'scheduled tasks'}.
+          <button onClick={() => void loadAll()} className="ml-2 font-semibold text-brand-800 underline">Try again</button>
+        </div>
+      ) : activeTab === 'reports' ? (
         <div className="rounded-2xl border border-bronze bg-canvas-overlay overflow-hidden flex min-h-[420px]">
           <CustomerReportsPanel
             reports={reports}

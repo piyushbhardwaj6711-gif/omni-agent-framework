@@ -39,7 +39,7 @@ export default function ActivityTimeline({ activities }: ActivityTimelineProps) 
             key={act.id || index}
             initial={{ opacity: 0, x: -10 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: index * 0.05 }}
+            transition={{ duration: 0.2, ease: 'easeOut', delay: Math.min(index, 3) * 0.04 }}
             className="relative flex items-start gap-3"
           >
             {/* Timeline node */}
@@ -53,7 +53,7 @@ export default function ActivityTimeline({ activities }: ActivityTimelineProps) 
                 <span className="text-[10px] text-ivory-faint">{timeStr}</span>
               </div>
               <div className="text-ivory-muted mt-0.5 flex items-center gap-1.5">
-                <span className="font-medium text-brand-300">{act.actor}:</span>
+                <span className="font-medium text-brand-800">{act.actor}:</span>
                 <span className="truncate">
                   {typeof act.details === 'string'
                     ? act.details

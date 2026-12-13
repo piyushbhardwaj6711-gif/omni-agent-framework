@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
 import { Flame, Sun, Snowflake, Users, RefreshCw } from 'lucide-react';
 import LeadCard from '../dashboard/LeadCard';
-import LoadingSpinner from '../../shared/components/LoadingSpinner';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import CountUp from '../../shared/components/CountUp';
 import Card from '../../shared/components/Card';
 import { useNewIds } from '../../shared/hooks/useNewIds';
@@ -48,11 +47,7 @@ export default function LeadsView() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <LoadingSpinner message="Loading leads..." />
-      </div>
-    );
+    return <ViewSkeleton view="leads" />;
   }
 
   if (error) {
@@ -125,19 +120,8 @@ export default function LeadsView() {
 
       {/* Lead list */}
       <div className="space-y-3">
-        {leads.map((lead, index) => (
-          <motion.div
-            key={lead.id}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{
-              duration: 0.3,
-              delay: Math.min(index, 8) * 0.05,
-              ease: [0.22, 1, 0.36, 1],
-            }}
-          >
-            <LeadCard lead={lead} isNew={newIds.has(lead.id)} />
-          </motion.div>
+        {leads.map((lead) => (
+          <LeadCard key={lead.id} lead={lead} isNew={newIds.has(lead.id)} />
         ))}
         {leads.length === 0 && (
           <Card className="p-10 text-center">

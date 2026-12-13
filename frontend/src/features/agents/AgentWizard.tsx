@@ -127,6 +127,7 @@ export default function AgentWizard({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nameTouched, setNameTouched] = useState(false);
   const [showAllCaps, setShowAllCaps] = useState(false);
 
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
@@ -138,6 +139,7 @@ export default function AgentWizard({
   }, [step]);
   const issues = useMemo(() => localIssues(draft), [draft]);
   const canName = draft.name.trim().length >= 2;
+  const showNameError = nameTouched && !canName;
 
   const update = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -204,7 +206,7 @@ export default function AgentWizard({
   const visibleCapabilities = showAllCaps
     ? catalog.capabilities
     : catalog.capabilities.filter((entry) => entry.available);
-  const hiddenCount = catalog.capabilities.length - visibleCapabilities.length;
+  const unavailableCount = catalog.capabilities.filter((entry) => !entry.available).length;
 
   return (
     <motion.div
@@ -305,14 +307,21 @@ export default function AgentWizard({
                 data-lpignore="true"
                 data-1p-ignore="true"
                 data-form-type="other"
+                aria-describedby="agent-name-help"
+                aria-invalid={showNameError || undefined}
+                onBlur={() => setNameTouched(true)}
                 value={draft.name}
                 onChange={(e) => update('name', e.target.value)}
                 maxLength={120}
                 placeholder="e.g. Ananya — Buyer Qualification Agent"
                 className="form-control mt-2"
               />
-              <p className="mt-1 text-[11px] text-ivory-faint">
-                Unique within your workspace. Letters, numbers and spaces.
+              <p
+                id="agent-name-help"
+                aria-live="polite"
+                className={showNameError ? 'mt-1 text-xs text-danger-700' : 'mt-1 text-xs text-ivory-muted'}
+              >
+                {showNameError ? 'Enter at least 2 characters to save this draft.' : 'Use a unique name with at least 2 characters.'}
               </p>
             </div>
             <div>
@@ -454,15 +463,16 @@ export default function AgentWizard({
                 );
               })}
             </div>
-            {hiddenCount > 0 && (
+            {unavailableCount > 0 && (
               <button
                 type="button"
+                aria-expanded={showAllCaps}
                 onClick={() => setShowAllCaps((value) => !value)}
                 className="text-[11px] text-brand-700 hover:text-brand-800 transition-colors"
               >
                 {showAllCaps
-                  ? `Hide ${hiddenCount} unavailable capabilities`
-                  : `Show ${hiddenCount} unavailable capabilities`}
+                  ? `Hide ${unavailableCount} unavailable capabilities`
+                  : `Show ${unavailableCount} unavailable capabilities`}
               </button>
             )}
           </div>
@@ -624,7 +634,7 @@ export default function AgentWizard({
         )}
 
         {error && (
-          <div className="mt-5 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-2.5 text-xs text-danger-400">
+          <div role="alert" className="mt-5 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-2.5 text-xs text-danger-400">
             {error}
           </div>
         )}
@@ -644,7 +654,11 @@ export default function AgentWizard({
               type="button"
               onClick={submit}
               disabled={!canName || saving}
-              className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3.5 py-2 text-xs text-ivory hover:border-brand-500/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+                step === 'review'
+                  ? 'border-brand-500 bg-brand-500 text-ink'
+                  : 'border-bronze text-ivory hover:border-brand-500/50'
+              }`}
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
               {editing ? 'Save changes' : 'Save draft'}

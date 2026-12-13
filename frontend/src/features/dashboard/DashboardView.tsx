@@ -15,7 +15,7 @@ import LeadCard from './LeadCard';
 import NextActionCard from './NextActionCard';
 import ActivityTimeline from './ActivityTimeline';
 import Card from '../../shared/components/Card';
-import LoadingSpinner from '../../shared/components/LoadingSpinner';
+import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import CountUp from '../../shared/components/CountUp';
 import { api } from '../../services/api';
 import type { DashboardData } from '../../services/types';
@@ -58,11 +58,7 @@ export default function DashboardView() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <LoadingSpinner message="Loading Sales Intelligence..." />
-      </div>
-    );
+    return <ViewSkeleton view="analytics" />;
   }
 
   if (!data) {
@@ -194,7 +190,7 @@ export default function DashboardView() {
                 Ranked by conversion probability and expected deal value
               </p>
             </div>
-            <span className="text-xs text-brand-300 font-semibold bg-brand-500/10 border border-brand-500/20 px-2.5 py-1 rounded-md">
+            <span className="text-xs text-brand-800 font-semibold bg-brand-500/10 border border-brand-500/20 px-2.5 py-1 rounded-md">
               Live Sync
             </span>
           </div>

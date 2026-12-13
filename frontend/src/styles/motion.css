@@ -7,8 +7,8 @@
 :root {
   --motion-fast: 160ms;
   --motion-base: 260ms;
-  --motion-slow: 420ms;
-  --motion-milestone: 700ms;
+  --motion-slow: 400ms;
+  --motion-milestone: 380ms;
   --motion-stagger: 60ms;
   --motion-rise: 10px;
   --motion-scale: 0.98;
@@ -19,7 +19,7 @@
 
 @media (max-width: 639px) {
   :root {
-    --motion-fast: 140ms;
+    --motion-fast: 150ms;
     --motion-base: 220ms;
     --motion-slow: 360ms;
     --motion-stagger: 45ms;
@@ -80,18 +80,6 @@
   animation: pondo-success-pop var(--motion-slow) var(--ease-out) both;
 }
 
-@keyframes pondo-draw-check {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-.draw-check path {
-  stroke-dasharray: 24;
-  stroke-dashoffset: 24;
-  animation: pondo-draw-check var(--motion-slow) var(--ease-out) 80ms forwards;
-}
-
 @keyframes pondo-ring-pulse {
   0% {
     opacity: 0.55;
@@ -125,52 +113,8 @@
 
 /* Data feedback ----------------------------------------------------------- */
 
-@keyframes pondo-lead-flash {
-  0% {
-    background-color: rgba(var(--motion-accent), 0.16);
-  }
-  60% {
-    background-color: rgba(var(--motion-accent), 0.06);
-  }
-  100% {
-    background-color: #fffcf7;
-  }
-}
-
 .lead-flash {
-  animation: pondo-lead-flash 1.2s var(--ease-out) both;
-}
-
-@keyframes pondo-dot-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.25);
-  }
-}
-
-.status-dot-live {
-  animation: pondo-dot-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes pondo-breathe {
-  0%,
-  100% {
-    opacity: 0.6;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.015);
-  }
-}
-
-.soft-pulse {
-  animation: pondo-breathe 1.8s ease-in-out infinite;
+  animation: pondo-fade-up var(--motion-base) var(--ease-out) both;
 }
 
 @keyframes pondo-shimmer {
@@ -196,10 +140,22 @@
     rgba(255, 253, 249, 0.65) 50%,
     rgba(255, 253, 249, 0) 100%
   );
-  animation: pondo-shimmer 1.4s var(--ease-out) infinite;
+  animation: pondo-shimmer var(--motion-slow) var(--ease-out) both;
 }
 
 /* Interaction ------------------------------------------------------------- */
+
+/* Keep color and shadow changes instant, including on Framer Motion controls. */
+.transition-colors,
+.transition-shadow {
+  transition-property: none;
+}
+
+.transition-all,
+.transition-transform {
+  transition-property: opacity, transform;
+  transition-timing-function: var(--ease-out);
+}
 
 .pressable {
   transition: transform var(--motion-fast) var(--ease-out);
@@ -211,9 +167,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .hover-lift {
-    transition:
-      transform var(--motion-fast) var(--ease-out),
-      box-shadow var(--motion-fast) var(--ease-out);
+    transition: transform var(--motion-fast) var(--ease-out);
   }
 
   .hover-lift:hover {
@@ -236,15 +190,8 @@
 
   .success-pop,
   .stagger-item,
-  .lead-flash,
-  .status-dot-live,
-  .soft-pulse {
+  .lead-flash {
     animation: none;
-  }
-
-  .draw-check path {
-    animation: none;
-    stroke-dashoffset: 0;
   }
 
   .ring-pulse::after,
@@ -262,7 +209,7 @@
   *::before,
   *::after {
     transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
+    transition-delay: 0s !important;
   }
 }

@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { motion } from 'framer-motion';
 import PondoMark from '../../shared/components/PondoMark';
 
 interface AuthLayoutProps {
@@ -32,10 +31,7 @@ export default function AuthLayout({ children, footerNote }: AuthLayoutProps) {
       </header>
 
       <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-10 sm:py-14">
-        <motion.div
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: 'easeOut' }}
+        <div
           className="w-full max-w-[430px]"
         >
           <div className="rounded-3xl border border-bronze bg-canvas-overlay/95 backdrop-blur shadow-card p-6 sm:p-8">
@@ -46,7 +42,7 @@ export default function AuthLayout({ children, footerNote }: AuthLayoutProps) {
               {footerNote}
             </p>
           )}
-        </motion.div>
+        </div>
       </main>
 
       <footer className="relative z-10 px-6 pb-6 text-center text-[11px] text-ivory-faint">

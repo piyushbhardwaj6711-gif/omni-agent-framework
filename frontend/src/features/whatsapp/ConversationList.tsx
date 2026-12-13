@@ -77,6 +77,7 @@ export default function ConversationList({
           <input
             type="search"
             name="pondo_whatsapp_search"
+            aria-label="Search WhatsApp conversations"
             inputMode="search"
             autoComplete="off"
             autoCorrect="off"
@@ -100,6 +101,7 @@ export default function ConversationList({
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onFilterChange(item.id)}
                 className={`rounded-full border px-2.5 py-1 text-[10px] font-medium transition-colors ${
                   active

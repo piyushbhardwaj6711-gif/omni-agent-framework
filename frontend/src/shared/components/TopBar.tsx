@@ -16,7 +16,9 @@ import {
   ShieldCheck,
   OctagonX,
 } from 'lucide-react';
+import { useActionMenu } from '../hooks/useActionMenu';
 import SimulatedBanner from './SimulatedBanner';
+import AuthModeSwitch from '../../features/auth/AuthModeSwitch';
 import { api } from '../../services/api';
 import type { KillSwitchStatus } from '../../services/types';
 import {
@@ -59,7 +61,9 @@ const SEARCH_TARGETS: SearchTarget[] = [
 ];
 
 export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopBarProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const account = useActionMenu();
+  const { open: menuOpen, setOpen: setMenuOpen } = account;
+  const killTrigger = useRef<HTMLButtonElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -68,7 +72,6 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
   const [confirmKillOpen, setConfirmKillOpen] = useState(false);
   const [killBusy, setKillBusy] = useState(false);
   const [killSummaryToast, setKillSummaryToast] = useState<string | null>(null);
-  const searchRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { user, workspace, role, logout, openAuth } = useAuth();
 
@@ -143,6 +146,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!searchInputRef.current?.offsetWidth || document.querySelector('dialog[open]')) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         searchInputRef.current?.focus();
@@ -156,28 +160,23 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
 
   useEffect(() => {
     if (!searchOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!searchRef.current?.contains(event.target as Node)) {
-        setSearchOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => document.removeEventListener('mousedown', onPointerDown);
-  }, [searchOpen]);
+    document.getElementById('page-option-' + activeIndex)?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, searchOpen, query]);
 
   const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setSearchOpen(true);
-      setActiveIndex((index) => Math.min(index + 1, results.length - 1));
+      setActiveIndex((index) => searchOpen && results.length ? Math.min(index + 1, results.length - 1) : 0);
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
+      setSearchOpen(true);
       setActiveIndex((index) => Math.max(index - 1, 0));
       return;
     }
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && searchOpen) {
       const target = results[activeIndex] ?? results[0];
       if (!target) return;
       event.preventDefault();
@@ -185,8 +184,8 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
       return;
     }
     if (event.key === 'Escape') {
-      setSearchOpen(false);
-      searchInputRef.current?.blur();
+      event.preventDefault();
+      closeSearch();
     }
   };
 
@@ -202,7 +201,9 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
   };
 
   return (
-    <header className="relative z-30 flex h-16 shrink-0 items-center gap-2 border-b border-bronze bg-canvas-soft px-4 sm:gap-4 sm:px-6 xl:px-10">
+    <header className={`relative z-30 flex h-16 shrink-0 items-center gap-1 border-b border-bronze bg-canvas-soft px-3 min-[400px]:gap-2 min-[400px]:px-4 sm:gap-4 sm:px-6 xl:px-10 ${
+      user ? '' : 'max-[359px]:grid max-[359px]:h-auto max-[359px]:grid-cols-[auto_1fr] max-[359px]:gap-y-0 max-[359px]:py-1'
+    }`}>
       {/* Mobile: hamburger */}
       <button
         onClick={onOpenMobileNav}
@@ -212,16 +213,16 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
         <Menu className="w-5 h-5" />
       </button>
 
-      <div className="mr-auto flex min-w-0 items-center gap-2 text-sm">
+      <div className={`mr-auto flex min-w-0 items-center gap-2 text-sm ${user ? '' : 'max-[359px]:col-span-full max-[359px]:row-start-2 max-[359px]:pb-1'}`}>
         <span className="hidden max-w-40 truncate text-ivory-muted 2xl:inline">{workspaceName}</span>
         <ChevronRight aria-hidden className="hidden h-3.5 w-3.5 shrink-0 text-ivory-faint 2xl:block" />
-        <span className="truncate font-semibold">{SEARCH_TARGETS.find((target) => target.view === activeView)?.label}</span>
+        <span className="truncate font-semibold max-[439px]:whitespace-normal max-[439px]:text-xs">{SEARCH_TARGETS.find((target) => target.view === activeView)?.label}</span>
       </div>
 
       {/* Search */}
-      <div ref={searchRef} className="relative hidden w-[clamp(10rem,21vw,22rem)] min-w-0 md:block">
+      <div className="relative hidden w-[clamp(11rem,21vw,22rem)] min-w-[10.5rem] md:block">
         <div
-          className={`flex items-center gap-2 rounded-xl border bg-canvas-soft px-3 py-2 transition-colors ${
+          className={`page-search flex items-center gap-2 rounded-xl border bg-canvas-soft px-3 transition-colors ${
             searchOpen
               ? 'border-brand-400 shadow-pill'
               : 'border-bronze hover:border-bronze-light'
@@ -231,6 +232,11 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
           <input
             ref={searchInputRef}
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-activedescendant={searchOpen && results.length ? 'page-option-' + activeIndex : undefined}
+            onBlur={closeSearch}
+            onClick={() => setSearchOpen(true)}
             name="pondo_page_search"
             inputMode="search"
             autoComplete="off"
@@ -252,10 +258,10 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
             placeholder="Search pages..."
             aria-label="Search pages"
             aria-expanded={searchOpen}
-            aria-controls="topbar-search-results"
-            className="flex-1 min-w-0 bg-transparent text-sm text-ivory placeholder-ivory-faint focus:outline-none"
+            aria-controls={searchOpen ? 'topbar-search-results' : undefined}
+            className="flex-1 min-w-0 rounded-lg bg-transparent text-sm text-ivory placeholder-ivory-faint focus:outline-none"
           />
-          <kbd className="hidden sm:inline-flex items-center rounded-lg border border-bronze bg-canvas-raised px-2 py-1 text-[10px] font-semibold text-ivory-faint">
+          <kbd className="hidden xl:inline-flex items-center rounded-lg border border-bronze bg-canvas-raised px-2 py-1 text-[10px] font-semibold text-ivory-faint">
             Ctrl + K
           </kbd>
         </div>
@@ -263,50 +269,55 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
         <AnimatePresence>
           {searchOpen && (
             <motion.div
-              id="topbar-search-results"
               initial={{ opacity: 0, y: -4, scale: 0.99 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -4, scale: 0.99 }}
-              transition={{ duration: 0.13, ease: 'easeOut' }}
-              className="absolute left-0 right-0 top-full mt-2 z-50 overflow-hidden rounded-2xl border border-bronze bg-canvas-overlay shadow-card"
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="absolute right-0 top-full mt-2 z-50 w-full min-w-64 overflow-hidden rounded-2xl border border-bronze bg-canvas-overlay shadow-card"
             >
               <div className="px-4 pt-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ivory-faint">
                 {query ? 'Matching pages' : 'Jump to'}
               </div>
-              {results.length === 0 ? (
-                <p className="px-4 py-6 text-center text-sm text-ivory-muted">
+              <ul
+                id="topbar-search-results"
+                role="listbox"
+                aria-label="Pages"
+                onMouseDown={(event) => event.preventDefault()}
+                className="max-h-[calc(100dvh-8rem)] overflow-y-auto pb-1.5"
+              >
+                {results.map((target, index) => (
+                  <li
+                    key={target.view}
+                    role="option"
+                    id={'page-option-' + index}
+                    aria-selected={index === activeIndex}
+                    onMouseMove={() => setActiveIndex(index)}
+                    onClick={() => goTo(target.view)}
+                    className={`flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2.5 text-left ${
+                      index === activeIndex ? 'bg-canvas-raised' : ''
+                    }`}
+                  >
+                    <span className="w-8 h-8 rounded-lg bg-brand-100/70 border border-brand-200/60 flex items-center justify-center shrink-0">
+                      <Route className="w-3.5 h-3.5 text-brand-600" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-ivory">
+                        {target.label}
+                      </span>
+                      <span className="block text-[11px] text-ivory-faint truncate">
+                        {target.description}
+                      </span>
+                    </span>
+                    {index === activeIndex && (
+                      <CornerDownLeft className="w-3.5 h-3.5 text-ivory-faint shrink-0" />
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {results.length === 0 && (
+                <p role="status" className="px-4 py-5 text-center text-sm text-ivory-muted">
                   No pages match &ldquo;{searchQuery.trim()}&rdquo;
                 </p>
-              ) : (
-                <ul className="pb-1.5">
-                  {results.map((target, index) => (
-                    <li key={target.view}>
-                      <button
-                        type="button"
-                        onMouseEnter={() => setActiveIndex(index)}
-                        onClick={() => goTo(target.view)}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors ${
-                          index === activeIndex ? 'bg-canvas-raised' : ''
-                        }`}
-                      >
-                        <span className="w-8 h-8 rounded-lg bg-brand-100/70 border border-brand-200/60 flex items-center justify-center shrink-0">
-                          <Route className="w-3.5 h-3.5 text-brand-600" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium text-ivory">
-                            {target.label}
-                          </span>
-                          <span className="block text-[11px] text-ivory-faint truncate">
-                            {target.description}
-                          </span>
-                        </span>
-                        {index === activeIndex && (
-                          <CornerDownLeft className="w-3.5 h-3.5 text-ivory-faint shrink-0" />
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
               )}
             </motion.div>
           )}
@@ -314,9 +325,20 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
       </div>
 
       {/* Right cluster */}
-      <div className="flex shrink-0 items-center justify-end gap-1.5 whitespace-nowrap sm:gap-2.5">
+      <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1 whitespace-nowrap min-[400px]:gap-1.5 sm:gap-2.5">
         {/* Global Emergency AI Kill Switch */}
-        <div className="sm:relative">
+        <div
+          className="sm:relative"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setConfirmKillOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && confirmKillOpen) {
+              setConfirmKillOpen(false);
+              killTrigger.current?.focus();
+            }
+          }}
+        >
           {killSwitch?.active ? (
             <motion.button
               whileHover={{ scale: 1.02 }}
@@ -325,7 +347,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
               disabled={killBusy}
               onClick={() => void handleDeactivateKillSwitch()}
               title="AI Kill Switch is ACTIVE (all AI agents & tasks stopped). Click to deactivate."
-              className="inline-flex items-center gap-1.5 rounded-full border border-danger-500/60 bg-danger-100/90 px-3 py-1.5 text-xs font-bold text-danger-500 shadow-sm hover:bg-danger-100 transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full border border-danger-500/60 bg-danger-100/90 px-3 py-1.5 text-xs font-bold text-danger-700 shadow-sm hover:bg-danger-100 transition-colors"
             >
               <ShieldAlert className="w-3.5 h-3.5 shrink-0 animate-pulse" />
               <span className="hidden sm:inline">Kill Switch ON</span>
@@ -336,9 +358,13 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.97 }}
               type="button"
+              ref={killTrigger}
+              aria-expanded={confirmKillOpen}
+              aria-haspopup="dialog"
+              aria-label="Emergency AI Kill Switch"
               onClick={() => setConfirmKillOpen((o) => !o)}
               title="Emergency AI Kill Switch — stop EVERY AI agent & task immediately"
-              className="inline-flex items-center gap-1.5 rounded-full border border-danger-500/35 bg-canvas-overlay px-3 py-1.5 text-xs font-semibold text-danger-500 hover:bg-danger-100/40 hover:border-danger-500/60 transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full border border-danger-500/35 bg-canvas-overlay px-3 py-1.5 text-xs font-semibold text-danger-700 hover:bg-danger-100/40 hover:border-danger-500/60 transition-colors"
             >
               <OctagonX className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Kill AI</span>
@@ -351,6 +377,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                 <button
                   type="button"
                   aria-label="Cancel kill switch confirmation"
+                  tabIndex={-1}
                   className="fixed inset-0 z-40 cursor-default"
                   onClick={() => setConfirmKillOpen(false)}
                 />
@@ -359,15 +386,18 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.97 }}
                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="absolute right-3 top-full z-50 mt-2 w-72 max-w-[calc(100vw-1.5rem)] space-y-3 whitespace-normal rounded-2xl border border-danger-500/40 bg-canvas-overlay p-4 shadow-card sm:right-0"
+                  role="dialog"
+                  aria-labelledby="stop-ai-title"
+                  aria-describedby="stop-ai-description"
+                  className="absolute right-3 top-full z-50 mt-2 max-h-[calc(100dvh-6rem)] w-72 overflow-y-auto max-w-[calc(100vw-1.5rem)] space-y-3 whitespace-normal rounded-2xl border border-danger-500/40 bg-canvas-overlay p-4 shadow-card sm:right-0"
                 >
                   <div className="flex items-start gap-2.5">
                     <OctagonX className="w-5 h-5 text-danger-500 shrink-0 mt-0.5" />
                     <div>
-                      <h3 className="text-xs font-bold text-ivory">
+                      <h3 id="stop-ai-title" className="text-xs font-bold text-ivory">
                         Activate Emergency AI Kill Switch?
                       </h3>
-                      <p className="text-[11px] text-ivory-muted mt-1 leading-relaxed">
+                      <p id="stop-ai-description" className="text-[11px] text-ivory-muted mt-1 leading-relaxed">
                         Stops every AI agent, cancels all scheduled follow-ups &amp; self-reminders, pauses active deals, and blocks all auto-replies across every condition.
                       </p>
                     </div>
@@ -375,7 +405,11 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => setConfirmKillOpen(false)}
+                      autoFocus
+                      onClick={() => {
+                        setConfirmKillOpen(false);
+                        killTrigger.current?.focus();
+                      }}
                       className="rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] text-ivory-muted hover:text-ivory"
                     >
                       Cancel
@@ -384,7 +418,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                       type="button"
                       disabled={killBusy}
                       onClick={() => void handleActivateKillSwitch()}
-                      className="rounded-lg bg-danger-500 px-3 py-1.5 text-[11px] font-bold text-white hover:opacity-90 disabled:opacity-50"
+                      className="rounded-lg bg-danger-700 px-3 py-1.5 text-[11px] font-bold text-white hover:opacity-90 disabled:opacity-50"
                     >
                       {killBusy ? 'Stopping All…' : 'Kill All AI & Tasks'}
                     </button>
@@ -414,20 +448,14 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
         <span aria-hidden className="hidden sm:block h-8 w-px bg-bronze" />
 
         {!user && (
-          <button
-            type="button"
-            onClick={() => openAuth('signin')}
-            className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/40 bg-brand-500/15 px-3 py-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-500/25 transition-colors shrink-0"
-          >
-            <LogIn className="w-3.5 h-3.5 shrink-0" />
-            <span className="sr-only min-[480px]:not-sr-only">Sign in</span>
-          </button>
+          <AuthModeSwitch compact onChoose={openAuth} />
         )}
 
         {/* Account menu */}
-        <div className="relative">
+        <div ref={account.container} onKeyDown={account.onKeyDown} className="relative">
           <button
-            onClick={() => setMenuOpen((open) => !open)}
+            ref={account.trigger}
+            onClick={account.toggle}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             aria-label={`Account menu for ${displayName}`}
@@ -438,7 +466,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
               {initials}
             </span>
             <ChevronDown
-              className={`w-4 h-4 text-ivory-faint transition-transform ${
+              className={`hidden h-4 w-4 text-ivory-faint transition-transform min-[400px]:block ${
                 menuOpen ? 'rotate-180' : ''
               }`}
             />
@@ -446,20 +474,14 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
 
           <AnimatePresence>
             {menuOpen && (
-              <>
-                {/* Click-away layer */}
-                <button
-                  aria-label="Close menu"
-                  className="fixed inset-0 z-40 cursor-default"
-                  onClick={() => setMenuOpen(false)}
-                />
                 <motion.div
                   initial={{ opacity: 0, y: -6, scale: 0.98 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={{ duration: 0.15 }}
+                  transition={{ duration: 0.15, ease: 'easeOut' }}
                   role="menu"
-                  className="absolute right-0 top-full mt-2 z-50 w-64 bg-canvas-overlay border border-bronze rounded-2xl shadow-card overflow-hidden"
+                  aria-label="Account"
+                  className="absolute right-0 top-full mt-2 z-50 max-h-[calc(100dvh-5rem)] w-64 overflow-y-auto rounded-2xl border border-bronze bg-canvas-overlay shadow-card"
                 >
                   <div className="px-4 py-3.5 border-b border-bronze-faint">
                     <div className="text-sm font-semibold text-ivory">
@@ -468,7 +490,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                     <div className="text-xs text-ivory-faint mt-0.5 truncate">
                       {user?.email ?? 'Demo workspace'}
                     </div>
-                    <span className="inline-flex mt-2 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-700">
+                    <span className="inline-flex mt-2 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-800">
                       {displayRole}
                     </span>
                   </div>
@@ -489,6 +511,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                   </div>
                   <button
                     role="menuitem"
+                    tabIndex={-1}
                     onClick={() => {
                       setMenuOpen(false);
                       onNavigate('vision');
@@ -502,6 +525,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                     <>
                       <button
                         role="menuitem"
+                        tabIndex={-1}
                         onClick={() => {
                           setMenuOpen(false);
                           openAuth('signin');
@@ -513,6 +537,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                       </button>
                       <button
                         role="menuitem"
+                        tabIndex={-1}
                         onClick={() => {
                           setMenuOpen(false);
                           openAuth('signup');
@@ -527,6 +552,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                   {user && (
                     <button
                       role="menuitem"
+                      tabIndex={-1}
                       onClick={handleSignOut}
                       disabled={signingOut}
                       className="w-full flex items-center gap-2.5 px-4 py-3 text-sm text-danger-400 hover:text-danger-400 hover:bg-danger-100/60 border-t border-bronze-faint transition-colors text-left disabled:opacity-60"
@@ -540,7 +566,6 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                     </button>
                   )}
                 </motion.div>
-              </>
             )}
           </AnimatePresence>
         </div>
