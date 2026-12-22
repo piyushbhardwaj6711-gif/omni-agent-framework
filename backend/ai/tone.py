@@ -8,7 +8,7 @@ from typing import Any
 _HINGLISH_WORDS_RE = re.compile(
     r"\b(hai|hain|ho|hoga|hogi|kya|kaise|kaisa|karo|karna|karenge|bhejo|bhej|"
     r"bhai|yaar|ji|aap|main|mein|hum|nahi|haan|han|kal|aaj|abhi|baad|subah|"
-    r"shaam|raat|kitna|kitne|chahiye|dikhao|dekh|baat|thoda|zyada|kam|final|"
+    r"shaam|raat|kitna|kitne|chahiye|dikhao|dekh|baat|thoda|zyada|kam|namaste|mera|yaad|shukriya|zyada|abhi|koi|bhi|chahte|"
     r"ruko|band|mat|pareshan|paisa|ghar|batao|bataiye|samjho|chahie)\b",
     re.IGNORECASE,
 )
@@ -83,7 +83,7 @@ def detect_user_tone(text: str) -> dict[str, Any]:
         tone_hint = "Respond articulately, courteously, and respectfully like an attentive human advisor."
     else:
         tone = "warm_conversational"
-        tone_hint = "Talk like a normal, helpful human being — natural phrasing, zero robotic templates."
+        tone_hint = "Use simple, natural phrasing and stay transparent about being an AI assistant."
 
     brief = len(raw.split()) <= 8
     brevity_hint = (

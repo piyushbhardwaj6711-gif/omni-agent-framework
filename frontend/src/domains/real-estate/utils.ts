@@ -12,6 +12,28 @@ export function formatINR(amount: number): string {
 }
 
 /**
+ * Compact domain-native deal price formatter.
+ * e.g. 9200000 -> "₹92 L", 11200000 -> "₹1.12 Cr"
+ */
+export function formatDealPrice(val?: number | null, currency = 'INR'): string {
+  if (val == null || !Number.isFinite(val)) return '—';
+  if (currency.toUpperCase() === 'INR') {
+    if (val >= 10_000_000) {
+      const cr = val / 10_000_000;
+      const num = cr % 1 === 0 ? cr.toFixed(0) : Number(cr.toFixed(2)).toString();
+      return `₹${num} Cr`;
+    }
+    if (val >= 100_000) {
+      const lakhs = val / 100_000;
+      const num = lakhs % 1 === 0 ? lakhs.toFixed(0) : Number(lakhs.toFixed(2)).toString();
+      return `₹${num} L`;
+    }
+    return `₹${val.toLocaleString('en-IN')}`;
+  }
+  return `${currency} ${val.toLocaleString()}`;
+}
+
+/**
  * Format a price given in lakhs.
  * e.g. 90 -> "₹90 Lakhs", 120 -> "₹1.20 Cr"
  */
@@ -55,19 +77,19 @@ export function getStatusColor(status: string): string {
   const upper = status.toUpperCase();
   switch (upper) {
     case 'NEW':
-      return 'bg-peach-500/10 text-brand-700';
+      return 'bg-peach-100 text-brand-800';
     case 'CONTACTED':
-      return 'bg-brand-500/10 text-brand-300';
+      return 'bg-brand-100 text-brand-800';
     case 'QUALIFIED':
-      return 'bg-success-100 text-success-400';
+      return 'bg-success-100 text-success-700';
     case 'NEGOTIATING':
-      return 'bg-warning-100 text-warning-400';
+      return 'bg-warning-100 text-warning-700';
     case 'CONVERTED':
-      return 'bg-success-200 text-success-400';
+      return 'bg-success-200 text-success-700';
     case 'LOST':
-      return 'bg-canvas-raised text-ivory-faint';
+      return 'bg-canvas-raised text-ivory-muted';
     case 'SITE_VISIT_SCHEDULED':
-      return 'bg-peach-200 text-peach-700';
+      return 'bg-peach-200 text-peach-800';
     default:
       return 'bg-canvas-raised text-ivory-muted';
   }

@@ -24,10 +24,10 @@ def upgrade() -> None:
     op.create_table('agents',
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('workspace_id', sa.String(length=64), nullable=False),
-    sa.Column('name', sa.String(length=120), nullable=False),
-    sa.Column('description', sa.String(length=600), nullable=False),
-    sa.Column('purpose', sa.String(length=300), nullable=False),
-    sa.Column('instructions', sa.Text(), nullable=False),
+    sa.Column('name', sa.Unicode(length=120), nullable=False),
+    sa.Column('description', sa.Unicode(length=600), nullable=False),
+    sa.Column('purpose', sa.Unicode(length=300), nullable=False),
+    sa.Column('instructions', sa.UnicodeText(), nullable=False),
     sa.Column('capabilities', sa.JSON(), nullable=False),
     sa.Column('channel', sa.String(length=40), nullable=False),
     sa.Column('autonomy', sa.String(length=40), nullable=False),
@@ -54,7 +54,7 @@ def upgrade() -> None:
     sa.Column('created_by', sa.String(length=64), nullable=True),
     sa.Column('created_at', sa.DateTime(), nullable=False),
     sa.ForeignKeyConstraint(['agent_id'], ['agents.id'], ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['created_by'], ['users.id'], ondelete='SET NULL'),
+    sa.ForeignKeyConstraint(['created_by'], ['users.id']),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('agent_id', 'version', name='uq_agent_versions_agent_version')
     )

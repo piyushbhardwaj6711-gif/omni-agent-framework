@@ -24,7 +24,15 @@ from agent_builder.catalog import (
 from ai.gemini_provider import gemini_provider
 from ai.provider import ai_provider_registry
 from db.base import utcnow
-from db.models import Agent, AgentVersion, WhatsAppConnection
+from db.models import (
+    Agent,
+    AgentExecution,
+    AgentVersion,
+    WhatsAppConnection,
+    WhatsAppConversation,
+    WhatsAppDeal,
+    WhatsAppScheduledTask,
+)
 
 
 class AgentError(Exception):
@@ -302,9 +310,25 @@ def update_agent(
 
 
 def delete_agent(db: OrmSession, *, workspace_id: str, agent_id: str) -> None:
+    from sqlalchemy import update
+
     agent = _get_agent_or_404(db, workspace_id=workspace_id, agent_id=agent_id)
     if agent.status == "active":
         raise AgentConflict("Pause this agent before deleting it.")
+    # Detach optional foreign keys cleanly on databases (like SQL Server) where
+    # multiple ON DELETE SET NULL paths from workspaces/agents are disallowed.
+    for model in (
+        WhatsAppConnection,
+        WhatsAppConversation,
+        AgentExecution,
+        WhatsAppDeal,
+        WhatsAppScheduledTask,
+    ):
+        db.execute(
+            update(model)
+            .where(model.workspace_id == workspace_id, model.agent_id == agent.id)
+            .values(agent_id=None)
+        )
     db.delete(agent)
     db.commit()
 

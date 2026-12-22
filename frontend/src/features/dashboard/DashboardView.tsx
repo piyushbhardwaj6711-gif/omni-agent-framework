@@ -29,14 +29,18 @@ export default function DashboardView() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [bannerAlert, setBannerAlert] = useState<string | null>(null);
+  const [bannerAlert, setBannerAlert] = useState<{ error?: boolean; text: string } | null>(null);
 
   const fetchDashboard = async () => {
     try {
       const res = await api.getDashboard();
       setData(res);
     } catch (err) {
-      console.error('Failed to load dashboard:', err);
+      setBannerAlert({
+        error: true,
+        text: err instanceof Error ? err.message : 'Failed to refresh analytics.',
+      });
+      setTimeout(() => setBannerAlert(null), 4000);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -52,9 +56,32 @@ export default function DashboardView() {
     fetchDashboard();
   };
 
-  const handleExecuteAction = (action: string) => {
-    setBannerAlert(`Action dispatched: "${action}". Logged in audit trail.`);
-    setTimeout(() => setBannerAlert(null), 3500);
+  const handleExecuteLeadAction = async (leadId: string, action: string) => {
+    try {
+      const res = await api.executeLeadAction(leadId, action);
+      setBannerAlert({
+        text: res.message || `Action recorded: "${action}".`,
+      });
+      setTimeout(() => setBannerAlert(null), 4000);
+      await fetchDashboard();
+    } catch (err) {
+      setBannerAlert({
+        error: true,
+        text: err instanceof Error ? err.message : 'Failed to execute action.',
+      });
+      setTimeout(() => setBannerAlert(null), 4000);
+    }
+  };
+
+  const handleNextAction = async (action: string, leadId?: string) => {
+    if (leadId) {
+      await handleExecuteLeadAction(leadId, action);
+      return;
+    }
+    setBannerAlert({
+      text: `Action selected: "${action}". Open Conversations or Leads to complete follow-up.`,
+    });
+    setTimeout(() => setBannerAlert(null), 4000);
   };
 
   if (loading) {
@@ -75,6 +102,10 @@ export default function DashboardView() {
   const topLeads = data?.top_leads || [];
   const nextActions = data?.next_actions || [];
   const activities = data?.recent_activities || [];
+  const hasBackedPipeline =
+    data.total_leads > 0 &&
+    data.mode !== 'SIMULATED' &&
+    Boolean(data.metrics?.pipeline_value_cr);
 
   return (
     <div className="space-y-6 pb-12">
@@ -88,12 +119,12 @@ export default function DashboardView() {
           </div>
           <p className="text-xs text-ivory-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Signed in: <strong className="text-ivory">{displayName}</strong> ({displayRole})</span>
-            <span className="text-ivory-faint">•</span>
-            <span className="flex items-center gap-1 text-success-400 font-medium">
+            <span className="text-ivory-muted">•</span>
+            <span className="flex items-center gap-1 text-success-700 font-medium">
               <ShieldCheck className="w-3.5 h-3.5" /> Multi-Tenant Ready
             </span>
-            <span className="text-ivory-faint">•</span>
-            <span className="text-ivory-faint">Market: Pune, MH</span>
+            <span className="text-ivory-muted">•</span>
+            <span className="text-ivory-muted">Market: Pune, MH</span>
           </p>
         </div>
 
@@ -111,11 +142,16 @@ export default function DashboardView() {
 
       {bannerAlert && (
         <motion.div
+          role={bannerAlert.error ? 'alert' : 'status'}
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-success-100 border border-success-200 text-success-400 text-xs font-medium px-4 py-2.5 rounded-lg flex items-center justify-between"
+          className={`text-xs font-medium px-4 py-2.5 rounded-lg flex items-center justify-between border ${
+            bannerAlert.error
+              ? 'bg-danger-100 border-danger-600/45 text-danger-700'
+              : 'bg-success-100 border-success-200 text-success-700'
+          }`}
         >
-          <span>✅ {bannerAlert}</span>
+          <span>{bannerAlert.text}</span>
         </motion.div>
       )}
 
@@ -124,56 +160,64 @@ export default function DashboardView() {
         <Card className="p-4 border-l-4 border-l-brand-500">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider">Total Leads</span>
-            <Users className="w-4 h-4 text-brand-400" />
+            <Users className="w-4 h-4 text-brand-700" />
           </div>
           <div className="mt-2 text-2xl font-bold text-ivory">
             <CountUp value={data.total_leads} />
           </div>
-          <div className="text-[11px] text-ivory-faint mt-0.5">Active conversations</div>
+          <div className="text-xs text-ivory-muted mt-0.5">Active conversations</div>
         </Card>
 
         <Card className="p-4 border-l-4 border-l-danger-500">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-danger-400">Hot Leads</span>
-            <Flame className="w-4 h-4 text-danger-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-danger-700">Hot Leads</span>
+            <Flame className="w-4 h-4 text-danger-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-danger-400">
+          <div className="mt-2 text-2xl font-bold text-danger-700">
             <CountUp value={data.hot_leads} />
           </div>
-          <div className="text-[11px] text-ivory-faint mt-0.5">Score &gt; 75 / 100</div>
+          <div className="text-xs text-ivory-muted mt-0.5">Score &gt; 75 / 100</div>
         </Card>
 
         <Card className="p-4 border-l-4 border-l-warning-500">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-warning-400">Warm Leads</span>
-            <Sun className="w-4 h-4 text-warning-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-warning-700">Warm Leads</span>
+            <Sun className="w-4 h-4 text-warning-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-warning-400">
+          <div className="mt-2 text-2xl font-bold text-warning-700">
             <CountUp value={data.warm_leads} />
           </div>
-          <div className="text-[11px] text-ivory-faint mt-0.5">Score 45 - 75</div>
+          <div className="text-xs text-ivory-muted mt-0.5">Score 45 - 75</div>
         </Card>
 
         <Card className="p-4 border-l-4 border-l-peach-400">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-brand-700">Cold Leads</span>
-            <Snowflake className="w-4 h-4 text-brand-700" />
+            <span className="text-xs font-bold uppercase tracking-wider text-brand-800">Cold Leads</span>
+            <Snowflake className="w-4 h-4 text-brand-800" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-brand-700">
+          <div className="mt-2 text-2xl font-bold text-brand-800">
             <CountUp value={data.cold_leads} />
           </div>
-          <div className="text-[11px] text-ivory-faint mt-0.5">Exploratory stage</div>
+          <div className="text-xs text-ivory-muted mt-0.5">Exploratory stage</div>
         </Card>
 
-        <Card className="p-4 border-l-4 border-l-success-500 col-span-2 xl:col-span-1">
+        <Card className={`p-4 border-l-4 col-span-2 xl:col-span-1 ${hasBackedPipeline ? 'border-l-success-500' : 'border-l-bronze'}`}>
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-success-400">Pipeline Est.</span>
-            <TrendingUp className="w-4 h-4 text-success-500" />
+            <span className={`text-xs font-bold uppercase tracking-wider ${hasBackedPipeline ? 'text-success-700' : 'text-ivory-muted'}`}>
+              Pipeline Est.
+            </span>
+            <TrendingUp className={`w-4 h-4 ${hasBackedPipeline ? 'text-success-700' : 'text-ivory-muted'}`} />
           </div>
-          <div className="mt-2 text-2xl font-bold text-success-400">
-            {data.metrics?.pipeline_value_cr ?? '—'}
+          <div className={`mt-2 font-bold ${hasBackedPipeline ? 'text-2xl text-success-700' : 'text-xl text-ivory-muted'}`}>
+            {hasBackedPipeline ? data.metrics!.pipeline_value_cr : 'Unavailable'}
           </div>
-          <div className="text-[11px] text-ivory-faint mt-0.5">Calibrated Value</div>
+          <div className="text-xs text-ivory-muted mt-0.5">
+            {hasBackedPipeline
+              ? 'Calibrated Value'
+              : data.total_leads === 0
+                ? '— · Requires active leads with budgets'
+                : '— · Requires live deal valuation'}
+          </div>
         </Card>
       </div>
 
@@ -191,7 +235,7 @@ export default function DashboardView() {
               </p>
             </div>
             <span className="text-xs text-brand-800 font-semibold bg-brand-500/10 border border-brand-500/20 px-2.5 py-1 rounded-md">
-              Live Sync
+              {data.mode === 'SIMULATED' ? 'Simulated Snapshot' : 'Workspace Metrics'}
             </span>
           </div>
 
@@ -200,7 +244,7 @@ export default function DashboardView() {
               <LeadCard
                 key={lead.id}
                 lead={lead}
-                onExecuteAction={handleExecuteAction}
+                onExecuteAction={handleExecuteLeadAction}
               />
             ))}
             {topLeads.length === 0 && (
@@ -218,7 +262,7 @@ export default function DashboardView() {
           <div className="bg-canvas-overlay rounded-2xl p-5 border border-bronze shadow-card space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ivory flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-brand-400" />
+                <Sparkles className="w-4 h-4 text-brand-700" />
                 Recommended Next-Best-Actions
               </h3>
             </div>
@@ -228,11 +272,11 @@ export default function DashboardView() {
                 <NextActionCard
                   key={idx}
                   actionItem={act}
-                  onExecute={handleExecuteAction}
+                  onExecute={handleNextAction}
                 />
               ))}
               {nextActions.length === 0 && (
-                <p className="text-xs text-ivory-faint py-4 text-center">
+                <p className="text-xs text-ivory-muted py-4 text-center">
                   No recommended actions right now.
                 </p>
               )}
@@ -246,7 +290,7 @@ export default function DashboardView() {
                 <Building className="w-4 h-4 text-ivory-muted" />
                 Autonomous Activity Log
               </h3>
-              <span className="text-[10px] text-ivory-faint">Auditable</span>
+              <span className="text-xs font-medium text-ivory-muted">Auditable</span>
             </div>
 
             <ActivityTimeline activities={activities} />

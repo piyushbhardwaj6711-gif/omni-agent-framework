@@ -95,17 +95,29 @@ Boundaries:
 - Escalate to a human for legal questions, price exceptions or complaints.`;
 }
 
-function localIssues(draft: DraftState): string[] {
-  const issues: string[] = [];
-  if (draft.name.trim().length < 2) issues.push('Add an agent name (2+ characters).');
-  if (draft.description.trim().length < 10)
-    issues.push('Describe the agent in at least 10 characters.');
-  if (draft.purpose.trim().length < 10)
-    issues.push('State the agent’s job in at least 10 characters.');
-  if (draft.instructions.trim().length < 20)
-    issues.push('Add instructions covering tone, boundaries and escalation.');
-  if (draft.capabilities.length === 0)
-    issues.push('Enable at least one capability.');
+interface StructuredIssue {
+  step: StepId;
+  stepLabel: string;
+  message: string;
+}
+
+function localIssues(draft: DraftState): StructuredIssue[] {
+  const issues: StructuredIssue[] = [];
+  if (draft.name.trim().length < 2) {
+    issues.push({ step: 'identity', stepLabel: 'Identity', message: 'Add an agent name (2+ characters).' });
+  }
+  if (draft.purpose.trim().length < 10) {
+    issues.push({ step: 'identity', stepLabel: 'Identity', message: 'State the agent’s one-line purpose in at least 10 characters.' });
+  }
+  if (draft.description.trim().length < 10) {
+    issues.push({ step: 'identity', stepLabel: 'Identity', message: 'Describe the agent in at least 10 characters.' });
+  }
+  if (draft.instructions.trim().length < 20) {
+    issues.push({ step: 'instructions', stepLabel: 'Instructions', message: 'Add operating instructions covering tone, boundaries and escalation (20+ characters).' });
+  }
+  if (draft.capabilities.length === 0) {
+    issues.push({ step: 'capabilities', stepLabel: 'Capabilities', message: 'Enable at least one capability.' });
+  }
   return issues;
 }
 
@@ -127,8 +139,14 @@ export default function AgentWizard({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stepError, setStepError] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState(false);
+  const [purposeTouched, setPurposeTouched] = useState(false);
+  const [descTouched, setDescTouched] = useState(false);
   const [showAllCaps, setShowAllCaps] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const purposeInputRef = useRef<HTMLInputElement>(null);
+  const descInputRef = useRef<HTMLTextAreaElement>(null);
 
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
   const currentStepButton = useRef<HTMLButtonElement>(null);
@@ -139,13 +157,19 @@ export default function AgentWizard({
   }, [step]);
   const issues = useMemo(() => localIssues(draft), [draft]);
   const canName = draft.name.trim().length >= 2;
+  const canPurpose = draft.purpose.trim().length >= 10;
+  const canDesc = draft.description.trim().length >= 10;
   const showNameError = nameTouched && !canName;
+  const showPurposeError = purposeTouched && !canPurpose;
+  const showDescError = descTouched && !canDesc;
 
   const update = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
+    setStepError(null);
     setDraft((current) => ({ ...current, [key]: value }));
   };
 
   const toggleCapability = (id: string) => {
+    setStepError(null);
     setDraft((current) => ({
       ...current,
       capabilities: current.capabilities.includes(id)
@@ -155,6 +179,25 @@ export default function AgentWizard({
   };
 
   const goNext = () => {
+    setStepError(null);
+    if (step === 'identity') {
+      if (!canName || !canPurpose || !canDesc) {
+        setNameTouched(true);
+        setPurposeTouched(true);
+        setDescTouched(true);
+        setStepError('Complete agent name, purpose, and description before continuing (or click Save draft once you have a name).');
+        if (!canName) nameInputRef.current?.focus();
+        else if (!canPurpose) purposeInputRef.current?.focus();
+        else descInputRef.current?.focus();
+        return;
+      }
+    } else if (step === 'instructions' && draft.instructions.trim().length < 20) {
+      setStepError('Add operating instructions (20+ characters) or click Use starter template before continuing.');
+      return;
+    } else if (step === 'capabilities' && draft.capabilities.length === 0) {
+      setStepError('Select at least 1 capability before continuing.');
+      return;
+    }
     const next = STEPS[stepIndex + 1];
     if (next) {
       setDirection(1);
@@ -163,6 +206,8 @@ export default function AgentWizard({
   };
 
   const goBack = () => {
+    setStepError(null);
+    setError(null);
     if (stepIndex === 0) {
       onCancel();
       return;
@@ -232,7 +277,7 @@ export default function AgentWizard({
             Saved as a draft first. Publishing snapshots an immutable version.
           </p>
         </div>
-        <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-ivory-faint">
+        <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-ivory-muted">
           <Lock className="w-3.5 h-3.5" />
           Workspace-scoped
         </span>
@@ -249,6 +294,8 @@ export default function AgentWizard({
                 type="button"
                 onClick={() => {
                   if (index <= stepIndex) {
+                    setStepError(null);
+                    setError(null);
                     setDirection(index < stepIndex ? -1 : 1);
                     setStep(entry.id);
                   }
@@ -257,9 +304,9 @@ export default function AgentWizard({
                 ref={state === 'current' ? currentStepButton : undefined}
                 aria-current={state === 'current' ? 'step' : undefined}
                 aria-label={`Step ${index + 1} of ${STEPS.length}, ${entry.label}${state === 'done' ? ', completed' : ''}`}
-                className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-[11px] font-medium transition-colors sm:gap-2 sm:text-xs xl:flex-row ${
+                className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl px-1 py-2 text-xs font-medium transition-colors sm:gap-2 xl:flex-row ${
                   state === 'current'
-                    ? 'bg-brand-100 text-brand-800 ring-1 ring-inset ring-brand-200'
+                    ? 'bg-brand-100 text-brand-800 ring-1 ring-inset ring-brand-200 font-semibold'
                     : state === 'done'
                       ? 'text-ivory hover:bg-canvas-raised'
                       : 'text-ivory-muted cursor-default'
@@ -271,12 +318,12 @@ export default function AgentWizard({
                       ? 'bg-success-100 text-success-700'
                       : state === 'current'
                         ? 'bg-brand-500 text-ink'
-                        : 'bg-canvas-raised text-ivory-faint'
+                        : 'bg-canvas-raised text-ivory-muted'
                   }`}
                 >
                   {state === 'done' ? <Check className="w-2.5 h-2.5" /> : index + 1}
                 </span>
-                <span className="hidden min-[440px]:inline">{entry.label}</span>
+                <span className="hidden min-w-0 max-w-full truncate min-[440px]:inline">{entry.label}</span>
               </button>
             </li>
           );
@@ -295,11 +342,15 @@ export default function AgentWizard({
         >
         {step === 'identity' && (
           <div className="space-y-5">
+            <div className="rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 text-xs text-ivory-muted">
+              <strong className="text-ivory">Step 1 requirements:</strong> Save draft needs a name (2+ chars). Publishing also requires purpose (10+ chars) and description (10+ chars).
+            </div>
             <div>
-              <label htmlFor="agent-name" className="block text-xs font-semibold text-ivory-muted uppercase tracking-wider">
-                Agent name
+              <label htmlFor="agent-name" className="block text-xs font-semibold text-ivory uppercase tracking-wider">
+                Agent name *
               </label>
               <input
+                ref={nameInputRef}
                 id="agent-name"
                 name="pondo_agent_name"
                 type="text"
@@ -314,21 +365,29 @@ export default function AgentWizard({
                 onChange={(e) => update('name', e.target.value)}
                 maxLength={120}
                 placeholder="e.g. Ananya — Buyer Qualification Agent"
-                className="form-control mt-2"
+                className={`form-control mt-2 ${showNameError ? 'border-danger-600 focus:border-danger-600' : ''}`}
               />
               <p
                 id="agent-name-help"
                 aria-live="polite"
-                className={showNameError ? 'mt-1 text-xs text-danger-700' : 'mt-1 text-xs text-ivory-muted'}
+                className={showNameError ? 'mt-1 text-xs font-medium text-danger-700' : 'mt-1 text-xs text-ivory-muted'}
               >
-                {showNameError ? 'Enter at least 2 characters to save this draft.' : 'Use a unique name with at least 2 characters.'}
+                {showNameError
+                  ? 'Enter at least 2 characters to continue or save this agent.'
+                  : `Minimum 2 characters (${draft.name.trim().length} / 2+ to save draft).`}
               </p>
             </div>
             <div>
-              <label htmlFor="agent-purpose" className="block text-xs font-semibold text-ivory-muted uppercase tracking-wider">
-                One-line purpose
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="agent-purpose" className="block text-xs font-semibold text-ivory uppercase tracking-wider">
+                  One-line purpose *
+                </label>
+                <span className={`text-xs tabular-nums font-medium ${canPurpose ? 'text-success-700' : showPurposeError ? 'text-danger-700' : 'text-ivory-muted'}`}>
+                  {draft.purpose.trim().length} / 10+ min
+                </span>
+              </div>
               <input
+                ref={purposeInputRef}
                 id="agent-purpose"
                 name="pondo_agent_purpose"
                 type="text"
@@ -336,26 +395,48 @@ export default function AgentWizard({
                 data-lpignore="true"
                 data-1p-ignore="true"
                 data-form-type="other"
+                aria-describedby="agent-purpose-help"
+                aria-invalid={showPurposeError || undefined}
+                onBlur={() => setPurposeTouched(true)}
                 value={draft.purpose}
                 onChange={(e) => update('purpose', e.target.value)}
                 maxLength={300}
                 placeholder="Qualify inbound buyers and book site visits"
-                className="form-control mt-2"
+                className={`form-control mt-2 ${showPurposeError ? 'border-danger-600 focus:border-danger-600' : ''}`}
               />
+              <p id="agent-purpose-help" className={`mt-1 text-xs ${showPurposeError ? 'font-medium text-danger-700' : 'text-ivory-muted'}`}>
+                {showPurposeError
+                  ? 'State the agent’s one-line purpose in at least 10 characters.'
+                  : 'Required to continue or publish (10+ characters).'}
+              </p>
             </div>
             <div>
-              <label htmlFor="agent-description" className="block text-xs font-semibold text-ivory-muted uppercase tracking-wider">
-                Description
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="agent-description" className="block text-xs font-semibold text-ivory uppercase tracking-wider">
+                  Description *
+                </label>
+                <span className={`text-xs tabular-nums font-medium ${canDesc ? 'text-success-700' : showDescError ? 'text-danger-700' : 'text-ivory-muted'}`}>
+                  {draft.description.trim().length} / 10+ min
+                </span>
+              </div>
               <textarea
+                ref={descInputRef}
                 id="agent-description"
+                aria-describedby="agent-description-help"
+                aria-invalid={showDescError || undefined}
+                onBlur={() => setDescTouched(true)}
                 value={draft.description}
                 onChange={(e) => update('description', e.target.value)}
                 maxLength={600}
                 rows={3}
                 placeholder="What this agent handles, who it serves, and where it hands off to a human."
-                className="form-control mt-2 resize-y"
+                className={`form-control mt-2 resize-y ${showDescError ? 'border-danger-600 focus:border-danger-600' : ''}`}
               />
+              <p id="agent-description-help" className={`mt-1 text-xs ${showDescError ? 'font-medium text-danger-700' : 'text-ivory-muted'}`}>
+                {showDescError
+                  ? 'Describe the agent in at least 10 characters.'
+                  : 'Required to continue or publish (10+ characters).'}
+              </p>
             </div>
           </div>
         )}
@@ -364,9 +445,9 @@ export default function AgentWizard({
           <div className="space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 id="agent-instructions-label" className="text-sm font-semibold text-ivory">Operating instructions</h2>
+                <h2 id="agent-instructions-label" className="text-base font-semibold text-ivory">Operating instructions</h2>
                 <p className="mt-1 text-xs text-ivory-muted max-w-xl">
-                  Define goals, tone and hard boundaries. These instructions are
+                  Define goals, tone and hard boundaries (minimum 20 characters to publish). These instructions are
                   stored with the agent and snapshotted on publish.
                 </p>
               </div>
@@ -374,7 +455,7 @@ export default function AgentWizard({
                 <button
                   type="button"
                   onClick={() => update('instructions', starterInstructions(draft.name))}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze px-3 py-1.5 text-[11px] text-brand-700 hover:border-brand-500/50 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-overlay px-3 py-1.5 text-xs font-semibold text-brand-800 hover:border-brand-500/60 transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   Use starter template
@@ -383,29 +464,42 @@ export default function AgentWizard({
             </div>
             <textarea
               aria-labelledby="agent-instructions-label"
+              aria-describedby="agent-instructions-help"
               value={draft.instructions}
               onChange={(e) => update('instructions', e.target.value)}
               maxLength={4000}
-              rows={14}
+              rows={12}
               placeholder="You are…&#10;&#10;Goals:&#10;- …&#10;&#10;Tone:&#10;- …&#10;&#10;Boundaries:&#10;- …"
               className="form-control resize-y leading-relaxed"
             />
-            <div className="flex items-center justify-between text-[11px] text-ivory-faint">
-              <span>Minimum 20 characters before publishing.</span>
-              <span>{draft.instructions.length} / 4000</span>
+            <div id="agent-instructions-help" className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className={`font-medium ${draft.instructions.trim().length >= 20 ? 'text-success-700' : 'text-warning-700'}`}>
+                {draft.instructions.trim().length >= 20
+                  ? 'Ready for publish (20+ character requirement met).'
+                  : `Add ${20 - draft.instructions.trim().length} more character(s) to meet the publish minimum (20+).`}
+              </span>
+              <span className="text-ivory-muted tabular-nums">{draft.instructions.length} / 4000</span>
             </div>
           </div>
         )}
 
         {step === 'capabilities' && (
           <div className="space-y-4">
-            <div>
-              <h2 className="text-sm font-semibold text-ivory">Capabilities</h2>
-              <p className="mt-1 text-xs text-ivory-muted max-w-xl">
-                Only enabled capabilities can be used by this agent. Unavailable
-                entries need connectors that do not exist yet — they cannot be
-                enabled or published.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-ivory">Capabilities</h2>
+                <p className="mt-1 text-xs text-ivory-muted max-w-xl">
+                  Select at least 1 active capability to publish. Unavailable
+                  entries depend on connectors or tools that are not built yet and cannot be toggled on.
+                </p>
+              </div>
+              <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                draft.capabilities.length > 0
+                  ? 'border-success-600/40 bg-success-100 text-success-700'
+                  : 'border-warning-600/40 bg-warning-100 text-warning-700'
+              }`}>
+                {draft.capabilities.length} selected {draft.capabilities.length === 0 ? '(min 1 to publish)' : ''}
+              </span>
             </div>
             <div className="grid sm:grid-cols-2 gap-2.5">
               {visibleCapabilities.map((entry) => {
@@ -422,7 +516,7 @@ export default function AgentWizard({
                     disabled={disabled}
                     className={`text-left rounded-xl border p-3.5 transition-colors ${
                       disabled
-                        ? 'border-bronze-faint bg-canvas-soft/40 opacity-55 cursor-not-allowed'
+                        ? 'border-bronze-faint bg-canvas-soft/40 opacity-65 cursor-not-allowed'
                         : selected
                           ? 'border-brand-500/60 bg-brand-500/[0.08]'
                           : 'border-bronze bg-canvas-raised hover:border-bronze-light'
@@ -443,18 +537,18 @@ export default function AgentWizard({
                           <span className="text-sm font-medium text-ivory">
                             {entry.label}
                           </span>
-                          <span className="text-[9px] uppercase tracking-wider text-ivory-faint">
+                          <span className="text-xs uppercase tracking-wider text-ivory-muted">
                             {entry.kind}
                           </span>
                           {disabled && (
-                            <span className="text-[9px] rounded-full border border-bronze px-1.5 py-0.5 text-ivory-faint">
+                            <span className="text-xs font-medium rounded-full border border-bronze px-2 py-0.5 text-ivory-muted">
                               {entry.requires_connector
-                                ? `needs ${entry.requires_connector}`
-                                : 'unavailable'}
+                                ? `Needs ${entry.requires_connector} connector`
+                                : 'Unavailable yet'}
                             </span>
                           )}
                         </span>
-                        <span className="mt-1 block text-[11px] leading-snug text-ivory-muted">
+                        <span className="mt-1 block text-xs leading-snug text-ivory-muted">
                           {entry.description}
                         </span>
                       </span>
@@ -468,7 +562,7 @@ export default function AgentWizard({
                 type="button"
                 aria-expanded={showAllCaps}
                 onClick={() => setShowAllCaps((value) => !value)}
-                className="text-[11px] text-brand-700 hover:text-brand-800 transition-colors"
+                className="text-xs font-medium text-brand-800 hover:underline transition-colors"
               >
                 {showAllCaps
                   ? `Hide ${unavailableCount} unavailable capabilities`
@@ -481,9 +575,9 @@ export default function AgentWizard({
         {step === 'delivery' && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-sm font-semibold text-ivory">Channel</h2>
+              <h2 className="text-base font-semibold text-ivory">Channel</h2>
               <p className="mt-1 text-xs text-ivory-muted">
-                Where this agent will reply. Only PONDO chat exists today.
+                Where this agent can respond. Only PONDO chat is active right now; external channels show why they are unavailable.
               </p>
               <div className="mt-3 grid sm:grid-cols-2 gap-2.5">
                 {catalog.channels.map((entry) => {
@@ -496,21 +590,21 @@ export default function AgentWizard({
                       onClick={() => update('channel', entry.id)}
                       className={`text-left rounded-xl border p-3.5 transition-colors ${
                         !entry.available
-                          ? 'border-bronze-faint bg-canvas-soft/40 opacity-55 cursor-not-allowed'
+                          ? 'border-bronze-faint bg-canvas-soft/40 opacity-65 cursor-not-allowed'
                           : selected
                             ? 'border-brand-500/60 bg-brand-500/[0.08]'
                             : 'border-bronze bg-canvas-raised hover:border-bronze-light'
                       }`}
                     >
-                      <span className="flex items-center justify-between gap-2">
+                      <span className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-sm font-medium text-ivory">{entry.label}</span>
                         {!entry.available && (
-                          <span className="text-[9px] rounded-full border border-bronze px-1.5 py-0.5 text-ivory-faint">
-                            {entry.requires_connector} connector
+                          <span className="text-xs font-medium rounded-full border border-bronze px-2 py-0.5 text-ivory-muted">
+                            Requires {entry.requires_connector || 'external'} connector
                           </span>
                         )}
                       </span>
-                      <span className="mt-1 block text-[11px] leading-snug text-ivory-muted">
+                      <span className="mt-1 block text-xs leading-snug text-ivory-muted">
                         {entry.description}
                       </span>
                     </button>
@@ -519,9 +613,9 @@ export default function AgentWizard({
               </div>
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-ivory">Autonomy</h2>
+              <h2 className="text-base font-semibold text-ivory">Autonomy</h2>
               <p className="mt-1 text-xs text-ivory-muted">
-                How much the agent is allowed to do without a human.
+                How much the agent is allowed to do without human approval. Options marked unbuilt are locked until runtime controls are added.
               </p>
               <div className="mt-3 grid sm:grid-cols-2 gap-2.5">
                 {catalog.autonomy.map((entry) => {
@@ -534,21 +628,21 @@ export default function AgentWizard({
                       onClick={() => update('autonomy', entry.id)}
                       className={`text-left rounded-xl border p-3.5 transition-colors ${
                         !entry.available
-                          ? 'border-bronze-faint bg-canvas-soft/40 opacity-55 cursor-not-allowed'
+                          ? 'border-bronze-faint bg-canvas-soft/40 opacity-65 cursor-not-allowed'
                           : selected
                             ? 'border-brand-500/60 bg-brand-500/[0.08]'
                             : 'border-bronze bg-canvas-raised hover:border-bronze-light'
                       }`}
                     >
-                      <span className="flex items-center justify-between gap-2">
+                      <span className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-sm font-medium text-ivory">{entry.label}</span>
                         {!entry.available && (
-                          <span className="text-[9px] rounded-full border border-bronze px-1.5 py-0.5 text-ivory-faint">
-                            not built
+                          <span className="text-xs font-medium rounded-full border border-bronze px-2 py-0.5 text-ivory-muted">
+                            Not available yet
                           </span>
                         )}
                       </span>
-                      <span className="mt-1 block text-[11px] leading-snug text-ivory-muted">
+                      <span className="mt-1 block text-xs leading-snug text-ivory-muted">
                         {entry.description}
                       </span>
                     </button>
@@ -562,37 +656,37 @@ export default function AgentWizard({
         {step === 'review' && (
           <div className="space-y-5">
             <div>
-              <h2 className="text-sm font-semibold text-ivory">Review</h2>
+              <h2 className="text-base font-semibold text-ivory">Review</h2>
               <p className="mt-1 text-xs text-ivory-muted">
                 The server re-validates on publish; this preview mirrors the
-                publish checks.
+                publish checks. Jump directly to any step if an item needs updating.
               </p>
             </div>
             <dl className="grid sm:grid-cols-2 gap-3 text-sm">
               <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
-                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Name</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-ivory-muted">Name</dt>
                 <dd className="mt-1 text-ivory break-words">{draft.name.trim() || '—'}</dd>
               </div>
               <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
-                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Purpose</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-ivory-muted">Purpose</dt>
                 <dd className="mt-1 text-ivory break-words">{draft.purpose.trim() || '—'}</dd>
               </div>
               <div className="sm:col-span-2 rounded-xl border border-bronze bg-canvas-raised p-3.5">
-                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Description</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-ivory-muted">Description</dt>
                 <dd className="mt-1 text-ivory whitespace-pre-wrap break-words">
                   {draft.description.trim() || '—'}
                 </dd>
               </div>
               <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
-                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Channel</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-ivory-muted">Channel</dt>
                 <dd className="mt-1 text-ivory">{labelFor(catalog.channels, draft.channel)}</dd>
               </div>
               <div className="rounded-xl border border-bronze bg-canvas-raised p-3.5">
-                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Autonomy</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-ivory-muted">Autonomy</dt>
                 <dd className="mt-1 text-ivory">{labelFor(catalog.autonomy, draft.autonomy)}</dd>
               </div>
               <div className="sm:col-span-2 rounded-xl border border-bronze bg-canvas-raised p-3.5">
-                <dt className="text-[10px] uppercase tracking-wider text-ivory-faint">Capabilities</dt>
+                <dt className="text-xs font-semibold uppercase tracking-wider text-ivory-muted">Capabilities</dt>
                 <dd className="mt-1.5 flex flex-wrap gap-1.5">
                   {draft.capabilities.length === 0 ? (
                     <span className="text-ivory-muted">None selected</span>
@@ -600,7 +694,7 @@ export default function AgentWizard({
                     draft.capabilities.map((id) => (
                       <span
                         key={id}
-                        className="rounded-full border border-bronze px-2 py-0.5 text-[11px] text-brand-700"
+                        className="rounded-full border border-bronze px-2.5 py-0.5 text-xs font-medium text-brand-800"
                       >
                         {labelFor(catalog.capabilities, id)}
                       </span>
@@ -611,21 +705,35 @@ export default function AgentWizard({
             </dl>
 
             <div
-              className={`rounded-xl border p-3.5 text-xs leading-relaxed ${
+              className={`rounded-xl border p-4 text-xs leading-relaxed ${
                 issues.length === 0
-                  ? 'border-success-600/40 bg-success-100/40 text-success-400'
-                  : 'border-warning-600/40 bg-warning-100/40 text-warning-400'
+                  ? 'border-success-600/45 bg-success-100/75 text-success-700'
+                  : 'border-warning-600/45 bg-warning-100/75 text-warning-700'
               }`}
             >
-              <p className="font-medium">
+              <p className="font-semibold">
                 {issues.length === 0
                   ? 'Ready to publish after saving.'
-                  : 'Still needed before publishing:'}
+                  : 'Still needed before publishing (you can save a draft now and finish later):'}
               </p>
               {issues.length > 0 && (
-                <ul className="mt-1.5 list-disc pl-4 space-y-0.5">
+                <ul className="mt-2 space-y-1.5">
                   {issues.map((issue) => (
-                    <li key={issue}>{issue}</li>
+                    <li key={issue.message} className="flex flex-wrap items-center justify-between gap-2">
+                      <span>• {issue.message}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStepError(null);
+                          setError(null);
+                          setDirection(-1);
+                          setStep(issue.step);
+                        }}
+                        className="font-semibold underline hover:opacity-80 shrink-0"
+                      >
+                        Fix in {issue.stepLabel}
+                      </button>
+                    </li>
                   ))}
                 </ul>
               )}
@@ -633,9 +741,9 @@ export default function AgentWizard({
           </div>
         )}
 
-        {error && (
-          <div role="alert" className="mt-5 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-2.5 text-xs text-danger-400">
-            {error}
+        {(stepError || error) && (
+          <div role="alert" className="mt-5 rounded-xl border border-danger-600/45 bg-danger-100/75 px-3.5 py-2.5 text-xs font-medium text-danger-700">
+            {stepError || error}
           </div>
         )}
         </motion.div>
@@ -667,7 +775,7 @@ export default function AgentWizard({
               <button
                 type="button"
                 onClick={goNext}
-                className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-ink hover:bg-brand-400 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand-500 px-4 py-2 text-xs font-medium text-ink hover:bg-brand-hover transition-colors"
               >
                 Continue
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -677,7 +785,7 @@ export default function AgentWizard({
         </div>
       </div>
 
-      <div className="mt-4 flex items-start gap-2 text-[11px] text-ivory-faint">
+      <div className="mt-4 flex items-start gap-2 text-xs text-ivory-muted">
         <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
         <p>
           Drafts are private to your workspace. Published agents are versioned

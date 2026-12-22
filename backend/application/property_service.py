@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from core.types import ProjectId, PropertyId
@@ -25,8 +26,10 @@ class PropertyService:
         budget_min: Optional[float] = None,
         budget_max: Optional[float] = None,
         limit: int = 5,
+        city: Optional[str] = None,
     ) -> list[Property]:
         return self._matching_service.search(
+            city=city or os.getenv("DEFAULT_CITY", "Pune"),
             location=location,
             bhk=bhk,
             budget_min=budget_min,

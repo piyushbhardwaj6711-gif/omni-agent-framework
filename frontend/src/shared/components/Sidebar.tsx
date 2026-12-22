@@ -6,10 +6,8 @@ import {
   Sparkles,
   Plug,
   Zap,
-  LayoutGrid,
   Settings,
   ChevronRight,
-  Crown,
   MessageCircle,
   MessageSquareText,
   X,
@@ -33,7 +31,6 @@ export type View =
   | 'agents'
   | 'connectors'
   | 'automations'
-  | 'templates'
   | 'settings'
   | 'vision';
 
@@ -55,16 +52,15 @@ interface NavItem {
 const WORKSPACE_NAV: NavItem[] = [
   { view: 'home', label: 'Home', icon: Home },
   { view: 'chat', label: 'PONDO Chat', icon: MessageSquareText },
-  { view: 'whatsapp-inbox', label: 'WhatsApp Inbox', icon: MessageCircle, badge: 'Live' },
+  { view: 'whatsapp-inbox', label: 'WhatsApp Inbox', icon: MessageCircle },
   { view: 'analytics', label: 'Analytics', icon: BarChart3 },
   { view: 'leads', label: 'Leads', icon: Users },
 ];
 
 const BUILDER_NAV: NavItem[] = [
   { view: 'agents', label: 'AI Agents', icon: Sparkles },
-  { view: 'connectors', label: 'Connectors', icon: Plug, badge: 'New' },
-  { view: 'automations', label: 'Automations', icon: Zap, badge: 'Live' },
-  { view: 'templates', label: 'Templates', icon: LayoutGrid },
+  { view: 'connectors', label: 'Connectors', icon: Plug },
+  { view: 'automations', label: 'Automations', icon: Zap },
 ];
 
 const SECONDARY_NAV: NavItem[] = [
@@ -110,13 +106,13 @@ export default function Sidebar({
           <Icon
             className={`w-[18px] h-[18px] shrink-0 transition-colors ${
               isActive
-                ? 'text-brand-600'
-                : 'text-ivory-faint group-hover:text-ivory-muted'
+                ? 'text-brand-700'
+                : 'text-ivory-muted group-hover:text-ivory'
             }`}
           />
           <span className="truncate">{label}</span>
           {badge && (
-            <span className="ml-auto rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-800">
+            <span className="ml-auto rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-800">
               {badge}
             </span>
           )}
@@ -149,38 +145,19 @@ export default function Sidebar({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <nav className="px-3 py-4" aria-label="Primary">
+      <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto">
+        <nav className="px-3 py-2.5" aria-label="Primary">
           <p id={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="nav-group-title">Workspace</p>
           <ul aria-labelledby={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="space-y-0.5">{WORKSPACE_NAV.map(renderNavItem)}</ul>
-          <p id={mobile ? 'mobile-builder' : 'desktop-builder'} className="nav-group-title mt-5">Builder</p>
+          <p id={mobile ? 'mobile-builder' : 'desktop-builder'} className="nav-group-title mt-3">Builder</p>
           <ul aria-labelledby={mobile ? 'mobile-builder' : 'desktop-builder'} className="space-y-0.5">{BUILDER_NAV.map(renderNavItem)}</ul>
           <ul className="mt-2 border-t border-bronze-faint pt-2">{SECONDARY_NAV.map(renderNavItem)}</ul>
         </nav>
-
-        {/* Upgrade card */}
-        <div className="mt-auto px-3">
-          <div className="rounded-xl border border-brand-200 bg-gradient-to-br from-brand-50 to-peach-100 px-3.5 py-3">
-            <p className="flex items-center gap-2 text-sm font-semibold text-ivory"><Crown className="h-4 w-4 text-brand-700" />Upgrade to Pro</p>
-            <button
-              type="button"
-              disabled
-              title="Billing isn't connected yet"
-              aria-label="Upgrade to Pro (billing not available yet)"
-              className="mt-2 rounded-lg border border-bronze bg-canvas-soft px-2.5 py-1 text-xs font-medium text-ivory-muted disabled:cursor-not-allowed [@media(max-height:930px)]:hidden"
-            >
-              Upgrade Now
-            </button>
-            <p className="mt-1.5 text-[11px] text-ivory-muted">
-              Billing isn&apos;t connected yet
-            </p>
-          </div>
-        </div>
       </div>
 
       {/* Profile block */}
-      <div className="px-4 pb-4 pt-2">
-        <div className="border-t border-bronze-faint pt-3">
+      <div className="px-3.5 pb-3.5 pt-2 shrink-0">
+        <div className="border-t border-bronze-faint pt-2.5">
           <button
             onClick={() => onNavigate('settings')}
             title="Open settings"
@@ -193,14 +170,14 @@ export default function Sidebar({
               <span className="block text-sm font-semibold text-ivory truncate">
                 {displayName}
               </span>
-              <span className="block text-[11px] text-ivory-faint truncate">
+              <span className="block text-xs text-ivory-muted truncate">
                 {displayRole}
               </span>
             </span>
-            <ChevronRight className="w-4 h-4 text-ivory-faint shrink-0" />
+            <ChevronRight className="w-4 h-4 text-ivory-muted shrink-0" />
           </button>
 
-          {!user && (
+          {mobile && !user && (
             <div className="mt-2 grid grid-cols-2 gap-2 px-1">
               <button
                 type="button"
@@ -210,7 +187,7 @@ export default function Sidebar({
                 }}
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-bronze bg-canvas-overlay px-3 py-2 text-xs font-semibold text-ivory hover:bg-canvas-raised transition-colors"
               >
-                <LogIn className="w-3.5 h-3.5 text-brand-500" />
+                <LogIn className="w-3.5 h-3.5 text-brand-700" />
                 Sign in
               </button>
               <button

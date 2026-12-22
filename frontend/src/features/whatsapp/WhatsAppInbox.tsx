@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import { Briefcase, FileBarChart2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
 import {
   assignWhatsAppConversationAgent,
   closeWhatsAppConversation,
+  getWhatsAppConversation,
   getWhatsAppConversationExecutions,
   getWhatsAppConversationMessages,
   getWhatsAppCustomer,
@@ -38,15 +39,28 @@ import { api } from '../../services/api';
 import ConversationList, { type InboxFilter } from './ConversationList';
 import MessageView from './MessageView';
 import CustomerContext from './CustomerContext';
+import ReviewsPanel from './ReviewsPanel';
+import BatchPanel from './BatchPanel';
 import DealsPanel from './DealsPanel';
 import CustomerReportsPanel from './CustomerReportsPanel';
+import { getConversationComplianceState } from './optOutHelpers';
 import type { View } from '../../shared/components/Sidebar';
+
+type WhatsAppTab = 'inbox' | 'deals' | 'reports' | 'bulk' | 'reviews';
 
 interface WhatsAppInboxProps {
   onNavigate?: (view: View) => void;
+  onScheduleCustomer?: (report: CustomerIntelligenceReport) => void;
+  initialTab?: WhatsAppTab;
+  onConsumeInitialTab?: () => void;
 }
 
-export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
+export default function WhatsAppInbox({
+  onNavigate,
+  onScheduleCustomer,
+  initialTab,
+  onConsumeInitialTab,
+}: WhatsAppInboxProps) {
   const [waStatus, setWaStatus] = useState<WhatsAppStatus | null>(null);
   const [stats, setStats] = useState<WhatsAppInboxStats | null>(null);
   const [conversations, setConversations] = useState<WhatsAppConversation[]>([]);
@@ -58,19 +72,49 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   const [templates, setTemplates] = useState<WhatsAppTemplateItem[]>([]);
   const [deals, setDeals] = useState<WhatsAppDeal[]>([]);
   const [reports, setReports] = useState<CustomerIntelligenceReport[]>([]);
-  const [activeTab, setActiveTab] = useState<'inbox' | 'deals' | 'reports'>('inbox');
+  const [pendingReviewsCount, setPendingReviewsCount] = useState(0);
+  const [activeTab, setActiveTab] = useState<WhatsAppTab>(initialTab ?? 'inbox');
+  const [selectedBatchId, setSelectedBatchId] = useState('');
+  const [batchStatusFilter, setBatchStatusFilter] = useState('');
+  const [batchOffset, setBatchOffset] = useState(0);
+
+  useEffect(() => {
+    if (!initialTab) return;
+    setActiveTab(initialTab);
+    onConsumeInitialTab?.();
+  }, [initialTab, onConsumeInitialTab]);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const t = window.setTimeout(() => setDebouncedSearch(trimmed), 120);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState(false);
+  const listRequestSeq = useRef(0);
   const [loadingThread, setLoadingThread] = useState(false);
   const [sending, setSending] = useState(false);
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   /** On phones the list and the thread are separate screens. */
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false);
 
+  const reportsByCustomerId = useMemo(() => {
+    const map: Record<string, CustomerIntelligenceReport> = {};
+    for (const rep of reports) {
+      if (rep.customer_id) map[rep.customer_id] = rep;
+    }
+    return map;
+  }, [reports]);
+
   const loadConversations = useCallback(async () => {
+    const seq = ++listRequestSeq.current;
     setLoadingList(true);
     try {
       const params: Record<string, any> = {};
@@ -78,29 +122,52 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
       if (filter === 'unread') params.unread_only = true;
       if (filter === 'human') params.handler = 'human';
       if (filter === 'ai') params.handler = 'ai';
-      if (searchQuery.trim()) params.q = searchQuery.trim();
+      if (debouncedSearch) params.q = debouncedSearch;
 
-      const [convRes, statsRes, statusRes, dealsRes, repsRes] = await Promise.all([
+      const [convRes, statsRes, statusRes, dealsRes, repsRes, reviewsRes] = await Promise.all([
         listWhatsAppConversations(params),
         getWhatsAppStats(),
         getWhatsAppStatus(),
         listWhatsAppDeals().catch(() => [] as WhatsAppDeal[]),
         listWhatsAppCustomerReports().catch(() => [] as CustomerIntelligenceReport[]),
+        api.whatsappReview<Array<{ state: string }>>('').catch(() => []),
       ]);
-      setConversations(convRes.conversations ?? []);
+      if (seq !== listRequestSeq.current) return;
+      const nextReports = Array.isArray(repsRes) ? repsRes : [];
+      const repMap: Record<string, CustomerIntelligenceReport> = {};
+      for (const rep of nextReports) {
+        if (rep.customer_id) repMap[rep.customer_id] = rep;
+      }
+      const rawConvs = convRes.conversations ?? [];
+      const nextConvs =
+        filter === 'paused'
+          ? rawConvs.filter((conv) => {
+              const compliance = getConversationComplianceState(conv, repMap[conv.customer_id]);
+              return compliance.isOptedOut || compliance.isServerPaused || conv.handler_type === 'paused';
+            })
+          : rawConvs;
+
+      setConversations(nextConvs);
       setStats(statsRes);
       setWaStatus(statusRes);
       setDeals(Array.isArray(dealsRes) ? dealsRes : []);
-      setReports(Array.isArray(repsRes) ? repsRes : []);
+      setReports(nextReports);
+      setPendingReviewsCount(
+        Array.isArray(reviewsRes) ? reviewsRes.filter((item) => item.state === 'pending').length : 0,
+      );
       setListError(false);
     } catch {
-      setListError(true);
+      if (seq === listRequestSeq.current) setListError(true);
     } finally {
-      setLoadingList(false);
+      if (seq === listRequestSeq.current) setLoadingList(false);
     }
-  }, [filter, searchQuery]);
+  }, [filter, debouncedSearch]);
 
+  const activeThread = useRef('');
+  const requestSequence = useRef(0);
   const loadThreadDetails = useCallback(async (conv: WhatsAppConversation) => {
+    if (conv.id !== activeThread.current) return;
+    const sequence = ++requestSequence.current;
     setLoadingThread(true);
     try {
       const [msgRes, custRes, execRes] = await Promise.all([
@@ -108,17 +175,25 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
         getWhatsAppCustomer(conv.customer_id),
         getWhatsAppConversationExecutions(conv.id),
       ]);
+      if (sequence !== requestSequence.current) return;
       setMessages(msgRes.messages ?? []);
       setCustomer(custRes);
       setExecutions(execRes);
       if (conv.unread_count > 0) {
-        await markWhatsAppConversationRead(conv.id);
-        setConversations((prev) =>
-          prev.map((c) => (c.id === conv.id ? { ...c, unread_count: 0 } : c)),
-        );
+        markWhatsAppConversationRead(conv.id)
+          .then(() => {
+            setConversations((prev) =>
+              prev.map((c) => (c.id === conv.id ? { ...c, unread_count: 0 } : c)),
+            );
+          })
+          .catch(() => {
+            // Do not fail thread loading if read receipt cannot be recorded.
+          });
       }
+    } catch {
+      if (sequence === requestSequence.current) setListError(true);
     } finally {
-      setLoadingThread(false);
+      if (sequence === requestSequence.current) setLoadingThread(false);
     }
   }, []);
 
@@ -140,6 +215,8 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
   }, [loadConversations, loadThreadDetails, selectedConv]);
 
   const handleSelectConversation = (conv: WhatsAppConversation) => {
+    activeThread.current = conv.id;
+    setMessages([]);
     setSelectedConv(conv);
     setMobileThreadOpen(true);
     setMobileDetailsOpen(false);
@@ -165,7 +242,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
     setSending(true);
     try {
       await sendWhatsAppConversationMessage(selectedConv.id, text);
-      await refreshSelected();
+      void refreshSelected();
     } finally {
       setSending(false);
     }
@@ -176,25 +253,39 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
     setSending(true);
     try {
       await sendWhatsAppConversationTemplate(selectedConv.id, name, lang);
-      await refreshSelected();
+      void refreshSelected();
     } finally {
       setSending(false);
     }
   };
 
   const handleOpenConversationFromDeal = async (conversationId: string) => {
+    setFilter('all');
+    setSearchQuery('');
     setActiveTab('inbox');
     const existing = conversations.find((c) => c.id === conversationId);
     if (existing) {
       handleSelectConversation(existing);
       return;
     }
-    const convRes = await listWhatsAppConversations();
-    const fresh = convRes.conversations ?? [];
-    setConversations(fresh);
-    const matched = fresh.find((c) => c.id === conversationId);
-    if (matched) {
-      handleSelectConversation(matched);
+    try {
+      const convRes = await listWhatsAppConversations();
+      const fresh = convRes.conversations ?? [];
+      setConversations(fresh);
+      const matched = fresh.find((c) => c.id === conversationId);
+      if (matched) {
+        handleSelectConversation(matched);
+        return;
+      }
+      const direct = await getWhatsAppConversation(conversationId);
+      if (direct?.id) {
+        setConversations((prev) =>
+          prev.some((c) => c.id === direct.id) ? prev : [direct, ...prev],
+        );
+        handleSelectConversation(direct);
+      }
+    } catch {
+      setListError(true);
     }
   };
 
@@ -208,94 +299,159 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           <button onClick={() => void loadConversations()} className="font-semibold underline">Try again</button>
         </div>
       )}
-      {/* Top Stats Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bronze bg-canvas-soft px-3 py-3 sm:px-4">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-          <MessageCircle className="w-4 h-4 text-brand-500" />
-          <h1 className="text-base font-semibold text-ivory">WhatsApp</h1>
-          {waStatus?.connected && waStatus?.display_phone_number && (
-            <span className="rounded-full border border-success-600/40 bg-success-100/40 px-2.5 py-0.5 text-[10px] font-medium text-success-400">
-              {waStatus.display_phone_number}
-            </span>
-          )}
-          <div role="group" aria-label="WhatsApp views" className="inline-flex max-w-full flex-wrap rounded-xl border border-bronze bg-canvas-overlay p-0.5 text-xs">
-            <button
-              type="button"
-              aria-pressed={activeTab === 'inbox'}
-              onClick={() => setActiveTab('inbox')}
-              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
-                activeTab === 'inbox'
-                  ? 'bg-brand-500 text-ivory'
-                  : 'text-ivory-muted hover:text-ivory'
-              }`}
-            >
-              Inbox
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeTab === 'deals'}
-              onClick={() => setActiveTab('deals')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                activeTab === 'deals'
-                  ? 'bg-brand-500 text-ivory'
-                  : 'text-ivory-muted hover:text-ivory'
-              }`}
-            >
-              <Briefcase className="w-3 h-3" />
-              Deals
-              {deals.length > 0 && (
-                <span className="rounded-full bg-canvas-soft/60 px-1.5 text-[10px]">
-                  {deals.length}
+      {/* Top Stats & Navigation Strip */}
+      <div className="space-y-2 border-b border-bronze bg-canvas-soft px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <MessageCircle className="w-4 h-4 shrink-0 text-brand-700" />
+            <h1 className="text-base font-semibold text-ivory">WhatsApp</h1>
+            {waStatus?.connected && waStatus?.display_phone_number && (
+              <span className="rounded-full border border-success-600/40 bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700 tabular-nums">
+                {waStatus.display_phone_number}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ivory-muted shrink-0">
+            {stats && (
+              <>
+                <span>
+                  Active: <strong className="text-ivory">{stats.active_conversations}</strong>
                 </span>
-              )}
-            </button>
+                <span>
+                  Human Handoff: <strong className="text-warning-700">{stats.human_handling}</strong>
+                </span>
+                <span>
+                  Unread: <strong className="text-brand-800">{stats.total_unread}</strong>
+                </span>
+              </>
+            )}
             <button
               type="button"
-              aria-pressed={activeTab === 'reports'}
-              onClick={() => setActiveTab('reports')}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
-                activeTab === 'reports'
-                  ? 'bg-brand-500 text-ivory'
-                  : 'text-ivory-muted hover:text-ivory'
-              }`}
+              onClick={() => void loadConversations()}
+              className="grid place-items-center rounded-lg border border-bronze bg-canvas-overlay text-ivory-muted hover:text-ivory hover:border-bronze-light transition-colors"
+              title="Refresh inbox"
+              aria-label="Refresh inbox"
             >
-              <FileBarChart2 className="w-3 h-3" />
-              Reports
-              {reports.length > 0 && (
-                <span className="rounded-full bg-canvas-soft/60 px-1.5 text-[10px]">
-                  {reports.length}
-                </span>
-              )}
+              <RefreshCw className={`w-4 h-4 ${loadingList ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-4 text-[11px] text-ivory-muted">
-          {stats && (
-            <>
-              <span>
-                Active: <strong className="text-ivory">{stats.active_conversations}</strong>
-              </span>
-              <span>
-                Human Handoff: <strong className="text-warning-400">{stats.human_handling}</strong>
-              </span>
-              <span>
-                Unread: <strong className="text-brand-800">{stats.total_unread}</strong>
-              </span>
-            </>
-          )}
+        <div
+          role="tablist"
+          aria-label="WhatsApp views"
+          className="flex w-full flex-wrap items-center gap-1 rounded-xl border border-bronze bg-canvas-raised p-1 text-xs"
+        >
           <button
             type="button"
-            onClick={() => void loadConversations()}
-            className="grid place-items-center rounded-lg border border-bronze text-ivory-muted hover:text-ivory transition-colors"
-            title="Refresh inbox"
+            role="tab"
+            aria-selected={activeTab === 'inbox'}
+            onClick={() => setActiveTab('inbox')}
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+              activeTab === 'inbox'
+                ? 'bg-brand-500 text-ink shadow-pill'
+                : 'text-ivory-muted hover:text-ivory hover:bg-canvas-soft'
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+            Inbox
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'deals'}
+            onClick={() => setActiveTab('deals')}
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+              activeTab === 'deals'
+                ? 'bg-brand-500 text-ink shadow-pill'
+                : 'text-ivory-muted hover:text-ivory hover:bg-canvas-soft'
+            }`}
+          >
+            <Briefcase className="w-3.5 h-3.5" />
+            Deals
+            {deals.length > 0 && (
+              <span className="rounded-full bg-canvas-soft px-2 py-0.5 text-xs font-bold text-ivory">
+                {deals.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'reports'}
+            onClick={() => setActiveTab('reports')}
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+              activeTab === 'reports'
+                ? 'bg-brand-500 text-ink shadow-pill'
+                : 'text-ivory-muted hover:text-ivory hover:bg-canvas-soft'
+            }`}
+          >
+            <FileBarChart2 className="w-3.5 h-3.5" />
+            Reports
+            {reports.length > 0 && (
+              <span className="rounded-full bg-canvas-soft px-2 py-0.5 text-xs font-bold text-ivory">
+                {reports.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'bulk'}
+            onClick={() => setActiveTab('bulk')}
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+              activeTab === 'bulk'
+                ? 'bg-brand-500 text-ink shadow-pill'
+                : 'text-ivory-muted hover:text-ivory hover:bg-canvas-soft'
+            }`}
+          >
+            Bulk messages
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'reviews'}
+            onClick={() => setActiveTab('reviews')}
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+              activeTab === 'reviews'
+                ? 'bg-brand-500 text-ink shadow-pill'
+                : 'text-ivory-muted hover:text-ivory hover:bg-canvas-soft'
+            }`}
+          >
+            Review messages
+            {pendingReviewsCount > 0 && (
+              <span className="rounded-full border border-warning-600/45 bg-warning-100 px-2 py-0.5 text-xs font-bold text-warning-700">
+                {pendingReviewsCount}
+              </span>
+            )}
           </button>
         </div>
       </div>
 
-      {activeTab === 'reports' ? (
+      {activeTab === 'reviews' ? (
+        <ReviewsPanel
+          conversations={conversations}
+          reports={reports}
+          onOpenConversation={(convId) => {
+            void handleOpenConversationFromDeal(convId);
+          }}
+          onChanged={() => {
+            void loadConversations();
+          }}
+        />
+      ) : activeTab === 'bulk' ? (
+        <BatchPanel
+          onReview={() => setActiveTab('reviews')}
+          connection={waStatus}
+          templates={templates}
+          selectedBatchId={selectedBatchId}
+          onSelectBatchId={setSelectedBatchId}
+          statusFilter={batchStatusFilter}
+          onStatusFilterChange={setBatchStatusFilter}
+          offset={batchOffset}
+          onOffsetChange={setBatchOffset}
+        />
+      ) : activeTab === 'reports' ? (
         <div className="flex-1 min-h-0 flex">
           <CustomerReportsPanel
             reports={reports}
@@ -308,7 +464,10 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
             onOpenConversation={(convId) => {
               void handleOpenConversationFromDeal(convId);
             }}
-            onScheduleCustomer={onNavigate ? () => onNavigate('automations') : undefined}
+            onScheduleCustomer={
+              onScheduleCustomer ??
+              (onNavigate ? () => onNavigate('automations') : undefined)
+            }
           />
         </div>
       ) : activeTab === 'deals' ? (
@@ -342,7 +501,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
                 <button
                   type="button"
                   onClick={() => onNavigate('connectors')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2 text-xs font-semibold text-ivory hover:bg-brand-600 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2 text-xs font-semibold text-ink hover:bg-brand-hover transition-colors"
                 >
                   <Plug className="w-4 h-4" />
                   Connect WhatsApp
@@ -365,16 +524,23 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
         <div
           className={`${
             mobileThreadOpen ? 'hidden md:block' : 'block'
-          } w-full md:w-60 2xl:w-72 shrink-0 h-full`}
+          } w-full md:w-[232px] lg:w-[264px] xl:w-[280px] 2xl:w-[304px] shrink-0 h-full`}
         >
           <ConversationList
             conversations={conversations}
+            reportsByCustomerId={reportsByCustomerId}
             selectedId={selectedConv?.id ?? null}
             onSelect={handleSelectConversation}
             searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
+            onSearchChange={(next) => {
+              setLoadingList(true);
+              setSearchQuery(next);
+            }}
             filter={filter}
-            onFilterChange={setFilter}
+            onFilterChange={(next) => {
+              setLoadingList(true);
+              setFilter(next);
+            }}
             loading={loadingList}
           />
         </div>
@@ -389,9 +555,17 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
           } flex-1 min-w-0 min-h-0`}
         >
           <MessageView
+            key={selectedConv?.id}
             conversation={selectedConv}
+            report={
+              selectedConv
+                ? customer?.report ?? reportsByCustomerId[selectedConv.customer_id] ?? null
+                : null
+            }
             messages={messages}
-            templates={templates}
+            executions={executions}
+            templates={templates.filter(t => t.status === 'APPROVED')}
+            allowTemplates={waStatus?.transport !== 'wa_web_bridge'}
             loading={loadingThread}
             sending={sending}
             onBack={() => {
@@ -427,7 +601,7 @@ export default function WhatsAppInbox({ onNavigate }: WhatsAppInboxProps) {
         <div
           className={`${
             mobileDetailsOpen && mobileThreadOpen ? 'flex flex-1 xl:flex-none' : 'hidden xl:flex'
-          } h-full min-h-0 min-w-0 xl:w-64 2xl:w-72`}
+          } h-full min-h-0 min-w-0 xl:w-[320px] 2xl:w-[360px] shrink-0`}
         >
           <CustomerContext
             conversation={selectedConv}

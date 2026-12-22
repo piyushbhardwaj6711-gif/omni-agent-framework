@@ -17,6 +17,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Unicode,
+    UnicodeText,
     UniqueConstraint,
     text,
 )
@@ -34,7 +36,7 @@ class User(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
-    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    name: Mapped[str] = mapped_column(Unicode(160), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     disabled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -56,7 +58,7 @@ class Workspace(Base):
     __tablename__ = "workspaces"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    name: Mapped[str] = mapped_column(Unicode(160), nullable=False)
     slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
     industry: Mapped[str] = mapped_column(String(80), default="general", nullable=False)
     ai_kill_switch: Mapped[bool] = mapped_column(
@@ -65,7 +67,7 @@ class Workspace(Base):
     ai_kill_switch_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     ai_kill_switch_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     ai_kill_switch_reason: Mapped[str] = mapped_column(
-        String(300), default="", server_default="", nullable=False
+        Unicode(300), default="", server_default="", nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
@@ -117,7 +119,7 @@ class Invitation(Base):
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     invited_by: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
@@ -226,10 +228,10 @@ class Agent(Base):
     workspace_id: Mapped[str] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
-    name: Mapped[str] = mapped_column(String(120), nullable=False)
-    description: Mapped[str] = mapped_column(String(600), default="", nullable=False)
-    purpose: Mapped[str] = mapped_column(String(300), default="", nullable=False)
-    instructions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    name: Mapped[str] = mapped_column(Unicode(120), nullable=False)
+    description: Mapped[str] = mapped_column(Unicode(600), default="", nullable=False)
+    purpose: Mapped[str] = mapped_column(Unicode(300), default="", nullable=False)
+    instructions: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
     capabilities: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     channel: Mapped[str] = mapped_column(
         String(40), default="internal_chat", nullable=False
@@ -273,7 +275,7 @@ class AgentVersion(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     created_by: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
@@ -301,18 +303,18 @@ class WhatsAppConnection(Base):
     waba_id: Mapped[str] = mapped_column(String(64), nullable=False)
     phone_number_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     display_phone_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    verified_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    verified_name: Mapped[Optional[str]] = mapped_column(Unicode(160), nullable=True)
     access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     verify_token: Mapped[str] = mapped_column(String(128), nullable=False)
     app_secret_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="connected", nullable=False)
-    status_details: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    status_details: Mapped[Optional[str]] = mapped_column(Unicode(255), nullable=True)
     business_account_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     messaging_capability_status: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     automation_paused: Mapped[bool] = mapped_column(default=False, nullable=False)
     handoff_enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
     agent_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("agents.id"), nullable=True
     )
     connected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
@@ -339,7 +341,7 @@ class WhatsAppMessage(Base):
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     workspace_id: Mapped[str] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("workspaces.id"), nullable=False
     )
     connection_id: Mapped[str] = mapped_column(
         ForeignKey("whatsapp_connections.id", ondelete="CASCADE"), nullable=False
@@ -349,12 +351,12 @@ class WhatsAppMessage(Base):
     from_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     to_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     message_type: Mapped[str] = mapped_column(String(32), default="text", nullable=False)
-    body: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(UnicodeText, nullable=False)
     status: Mapped[str] = mapped_column(
         String(32), default="received", nullable=False
     )  # received | sent | delivered | read | failed
     error_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    error_message: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Unicode(255), nullable=True)
     extra_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False
@@ -382,11 +384,11 @@ class WhatsAppCustomer(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     phone: Mapped[str] = mapped_column(String(32), nullable=False)
-    name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    name: Mapped[str] = mapped_column(Unicode(200), default="", nullable=False)
     wa_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
-    profile_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    profile_name: Mapped[Optional[str]] = mapped_column(Unicode(200), nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
-    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    notes: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
     tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     extra_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
@@ -411,16 +413,16 @@ class WhatsAppConversation(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     workspace_id: Mapped[str] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("workspaces.id"), nullable=False
     )
     connection_id: Mapped[str] = mapped_column(
-        ForeignKey("whatsapp_connections.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("whatsapp_connections.id"), nullable=False
     )
     customer_id: Mapped[str] = mapped_column(
         ForeignKey("whatsapp_customers.id", ondelete="CASCADE"), nullable=False
     )
     agent_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("agents.id"), nullable=True
     )
 
     # Conversation state
@@ -431,14 +433,14 @@ class WhatsAppConversation(Base):
         String(16), default="ai", nullable=False
     )  # ai | human | paused
     handled_by_user_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("users.id"), nullable=True
     )
 
     # Metadata
-    subject: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    subject: Mapped[str] = mapped_column(Unicode(255), default="", nullable=False)
     unread_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    last_message_preview: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    last_message_preview: Mapped[str] = mapped_column(Unicode(255), default="", nullable=False)
     last_message_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
@@ -465,7 +467,7 @@ class AgentExecution(Base):
     )
     conversation_id: Mapped[str] = mapped_column(String(64), nullable=False)
     agent_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("agents.id"), nullable=True
     )
     trigger_message_id: Mapped[str] = mapped_column(String(128), nullable=False)
 
@@ -477,9 +479,9 @@ class AgentExecution(Base):
 
     # Result
     success: Mapped[bool] = mapped_column(default=True, nullable=False)
-    error_message: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Unicode(500), nullable=True)
     duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    response_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    response_text: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
@@ -498,18 +500,18 @@ class WhatsAppDeal(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     connection_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("whatsapp_connections.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("whatsapp_connections.id"), nullable=True
     )
     customer_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("whatsapp_customers.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("whatsapp_customers.id"), nullable=True
     )
     conversation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     agent_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("agents.id"), nullable=True
     )
 
-    title: Mapped[str] = mapped_column(String(200), nullable=False)
-    customer_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    title: Mapped[str] = mapped_column(Unicode(200), nullable=False)
+    customer_name: Mapped[str] = mapped_column(Unicode(200), default="", nullable=False)
     customer_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     currency: Mapped[str] = mapped_column(String(12), default="INR", nullable=False)
     asking_price: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -520,8 +522,8 @@ class WhatsAppDeal(Base):
     status: Mapped[str] = mapped_column(
         String(32), default="pending", nullable=False
     )  # pending | negotiating | agreed | escalated | closed_won | closed_lost
-    terms: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    last_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    terms: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
+    last_note: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -545,8 +547,8 @@ class ChatSession(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     lead_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    title: Mapped[str] = mapped_column(String(200), default="New PONDO AI Chat", nullable=False)
-    preview: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    title: Mapped[str] = mapped_column(Unicode(200), default="New PONDO AI Chat", nullable=False)
+    preview: Mapped[str] = mapped_column(Unicode(300), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE", nullable=False)
     message_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     messages_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
@@ -573,27 +575,28 @@ class WhatsAppScheduledTask(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     connection_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("whatsapp_connections.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("whatsapp_connections.id"), nullable=True
     )
     customer_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("whatsapp_customers.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("whatsapp_customers.id"), nullable=True
     )
     conversation_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     deal_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     agent_id: Mapped[Optional[str]] = mapped_column(
-        ForeignKey("agents.id", ondelete="SET NULL"), nullable=True
+        ForeignKey("agents.id"), nullable=True
     )
 
+    sender_key: Mapped[Optional[str]] = mapped_column(String(120))
     task_type: Mapped[str] = mapped_column(
         String(32), default="FOLLOW_UP", nullable=False
     )  # NEGOTIATE_DEAL | CUSTOM_TASK | FOLLOW_UP | SELF_REMINDER
     created_by: Mapped[str] = mapped_column(
         String(32), default="owner", nullable=False
     )  # owner | ai_self_reminder
-    title: Mapped[str] = mapped_column(String(200), nullable=False)
-    instructions: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    title: Mapped[str] = mapped_column(Unicode(200), nullable=False)
+    instructions: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
     customer_phone: Mapped[str] = mapped_column(String(32), nullable=False)
-    customer_name: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    customer_name: Mapped[str] = mapped_column(Unicode(200), default="", nullable=False)
 
     # Scheduling & recurrence ("at 11 a.m.", "again, again, again")
     schedule_mode: Mapped[str] = mapped_column(
@@ -614,8 +617,8 @@ class WhatsAppScheduledTask(Base):
     )  # scheduled | completed | paused | cancelled | failed
     last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     last_message_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    last_result: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    last_error: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    last_result: Mapped[str] = mapped_column(UnicodeText, default="", nullable=False)
+    last_error: Mapped[Optional[str]] = mapped_column(Unicode(500), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -623,3 +626,6 @@ class WhatsAppScheduledTask(Base):
     )
 
 
+
+# Register WhatsApp queue and memory tables for create_all and Alembic.
+from db import whatsapp as _whatsapp  # noqa: E402,F401

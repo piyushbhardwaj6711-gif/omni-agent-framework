@@ -209,12 +209,23 @@ async function request<T>(
     if (token) headers.set('X-CSRF-Token', token);
   }
 
+  const credMode: RequestCredentials = (() => {
+    if (API_BASE.startsWith('http') && typeof window !== 'undefined') {
+      try {
+        if (new URL(API_BASE).origin !== window.location.origin) return 'include';
+      } catch {
+        // fallback
+      }
+    }
+    return 'same-origin';
+  })();
+
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers,
-      credentials: 'same-origin',
+      credentials: credMode,
     });
   } catch {
     throw new AuthError(
@@ -356,12 +367,12 @@ export function getMe(): Promise<AuthMe> {
 }
 
 export async function listSessions(): Promise<AuthSessionInfo[]> {
-  const response = await request<{ sessions: AuthSessionInfo[] }>(
+  const response = await request<{ sessions?: AuthSessionInfo[] }>(
     '/auth/sessions',
     {},
     { bearer: true },
   );
-  return response.sessions;
+  return Array.isArray(response?.sessions) ? response.sessions : [];
 }
 
 export function revokeSession(sessionId: string): Promise<{ success: boolean }> {
@@ -415,23 +426,23 @@ export interface WorkspaceInvitation {
 export type InvitableRole = 'admin' | 'manager' | 'employee' | 'viewer';
 
 export async function listWorkspaceMembers(): Promise<WorkspaceMember[]> {
-  const response = await request<{ members: WorkspaceMember[] }>(
+  const response = await request<{ members?: WorkspaceMember[] }>(
     '/workspaces/current/members',
     {},
     { bearer: true },
   );
-  return response.members;
+  return Array.isArray(response?.members) ? response.members : [];
 }
 
 export async function listWorkspaceInvitations(): Promise<
   WorkspaceInvitation[]
 > {
-  const response = await request<{ invitations: WorkspaceInvitation[] }>(
+  const response = await request<{ invitations?: WorkspaceInvitation[] }>(
     '/workspaces/current/invitations',
     {},
     { bearer: true },
   );
-  return response.invitations;
+  return Array.isArray(response?.invitations) ? response.invitations : [];
 }
 
 export function createWorkspaceInvitation(

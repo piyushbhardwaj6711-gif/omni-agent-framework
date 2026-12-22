@@ -64,21 +64,21 @@ export default function PropertyCard({
         {/* Info grid */}
         <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-ivory-muted mb-2.5">
           <div className="flex items-start gap-1.5 min-w-0">
-            <MapPin className="h-3 w-3 mt-0.5 text-ivory-faint shrink-0" />
+            <MapPin className="h-3.5 w-3.5 mt-0.5 text-ivory-muted shrink-0" />
             <span className="min-w-0 break-words">
               {property.address?.area}, {property.address?.city}
             </span>
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
-            <Home className="h-3 w-3 text-ivory-faint shrink-0" />
+            <Home className="h-3.5 w-3.5 text-ivory-muted shrink-0" />
             <span className="min-w-0 break-words">{getBHKLabel(property.bhk)}</span>
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
-            <Ruler className="h-3 w-3 text-ivory-faint shrink-0" />
+            <Ruler className="h-3.5 w-3.5 text-ivory-muted shrink-0" />
             <span className="min-w-0 break-words">{formatArea(property.area_sqft)}</span>
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
-            <IndianRupee className="h-3 w-3 text-ivory-faint shrink-0" />
+            <IndianRupee className="h-3.5 w-3.5 text-ivory-muted shrink-0" />
             <span className="font-semibold text-ivory break-words">
               {formatLakhs(property.price_lakhs)}
             </span>
@@ -87,32 +87,32 @@ export default function PropertyCard({
 
         {/* Price per sqft */}
         {property.price_per_sqft > 0 && (
-          <p className="text-[11px] text-ivory-faint mb-2">
+          <p className="text-xs text-ivory-muted mb-2">
             ₹{property.price_per_sqft.toLocaleString('en-IN')}/sq.ft
           </p>
         )}
 
         {/* EMI Estimate */}
         {emiEstimate && (
-          <div className="flex items-start gap-1.5 text-xs text-success-400 bg-success-100 border border-success-200 rounded-lg px-2.5 py-1.5 mb-2">
-            <IndianRupee className="h-3 w-3 mt-0.5 shrink-0" />
+          <div className="flex items-start gap-1.5 text-xs font-medium text-success-700 bg-success-100 border border-success-200 rounded-lg px-2.5 py-1.5 mb-2">
+            <IndianRupee className="h-3.5 w-3.5 mt-0.5 shrink-0" />
             <span className="min-w-0 break-words">EMI: ~{emiEstimate}/month</span>
           </div>
         )}
 
         {/* Amenities */}
         {displayAmenities.length > 0 && (
-          <div className="flex flex-wrap gap-1 mb-2.5">
+          <div className="flex flex-wrap gap-1.5 mb-2.5">
             {displayAmenities.map((amenity) => (
               <span
                 key={amenity}
-                className="text-[10px] bg-canvas-raised text-ivory-muted border border-bronze-faint rounded-full px-2 py-0.5"
+                className="text-xs bg-canvas-raised text-ivory-muted border border-bronze-faint rounded-full px-2.5 py-0.5"
               >
                 {amenity}
               </span>
             ))}
             {property.amenities && property.amenities.length > 4 && (
-              <span className="text-[10px] text-ivory-faint">
+              <span className="text-xs text-ivory-muted self-center">
                 +{property.amenities.length - 4} more
               </span>
             )}
@@ -121,13 +121,13 @@ export default function PropertyCard({
 
         {/* Footer: RERA + actions */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-bronze-faint">
-          <div className="flex items-start gap-1.5 min-w-0 text-[10px] text-ivory-faint">
-            <Shield className="h-3 w-3 mt-0.5 shrink-0" />
+          <div className="flex items-start gap-1.5 min-w-0 text-xs text-ivory-muted">
+            <Shield className="h-3.5 w-3.5 mt-0.5 shrink-0" />
             <span className="min-w-0 break-all">RERA: {property.rera_id}</span>
           </div>
           {property.possession_date && (
-            <div className="flex items-center gap-1 shrink-0 text-[10px] text-ivory-faint">
-              <Calendar className="h-3 w-3" />
+            <div className="flex items-center gap-1 shrink-0 text-xs text-ivory-muted">
+              <Calendar className="h-3.5 w-3.5" />
               <span>{property.possession_date}</span>
             </div>
           )}
@@ -137,7 +137,7 @@ export default function PropertyCard({
         {onBookVisit && (
           <button
             onClick={() => onBookVisit(property)}
-            className="mt-2.5 w-full py-2 rounded-lg bg-brand-500 text-ink text-xs font-semibold hover:bg-brand-400 transition-colors"
+            className="mt-2.5 w-full py-2 rounded-lg bg-brand-500 text-ink text-xs font-semibold hover:bg-brand-hover transition-colors"
           >
             📅 Book Site Visit
           </button>

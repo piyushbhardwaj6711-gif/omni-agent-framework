@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -26,6 +26,7 @@ import type {
   WhatsAppTemplateItem,
 } from '../../services/connectorTypes';
 import { ApiError } from '../../services/api';
+import { formatDealPrice } from '../../domains/real-estate/utils';
 
 interface DealsPanelProps {
   deals: WhatsAppDeal[];
@@ -39,22 +40,14 @@ interface DealsPanelProps {
 
 const STATUS_BADGES: Record<string, string> = {
   pending: 'border-bronze bg-canvas-raised text-ivory-muted',
-  negotiating: 'border-brand-500/40 bg-brand-100/50 text-brand-700',
-  agreed: 'border-success-600/40 bg-success-100/50 text-success-400',
-  escalated: 'border-warning-600/40 bg-warning-100/50 text-warning-400',
+  negotiating: 'border-brand-500/40 bg-brand-100 text-brand-800',
+  agreed: 'border-success-600/40 bg-success-100 text-success-700',
+  escalated: 'border-warning-600/40 bg-warning-100 text-warning-700',
   closed_won: 'border-success-600/50 bg-success-100 text-success-700',
-  closed_lost: 'border-danger-600/40 bg-danger-100/40 text-danger-400',
+  closed_lost: 'border-danger-600/40 bg-danger-100 text-danger-700',
 };
 
-function formatPrice(val?: number | null, currency = 'INR'): string {
-  if (val == null) return '—';
-  if (currency.toUpperCase() === 'INR') {
-    if (val >= 10_000_000) return `₹${(val / 10_000_000).toFixed(2)} Cr`;
-    if (val >= 100_000) return `₹${(val / 100_000).toFixed(2)} L`;
-    return `₹${val.toLocaleString()}`;
-  }
-  return `${currency} ${val.toLocaleString()}`;
-}
+const formatPrice = formatDealPrice;
 
 export default function DealsPanel({
   deals,
@@ -85,6 +78,23 @@ export default function DealsPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    title?: string;
+    phone?: string;
+    asking?: string;
+    target?: string;
+    floor?: string;
+  }>({});
+  const [bulkRowErrors, setBulkRowErrors] = useState<
+    { lineNumber: number; message: string }[]
+  >([]);
+
+  const titleRef = useRef<HTMLInputElement>(null);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const askingRef = useRef<HTMLInputElement>(null);
+  const targetRef = useRef<HTMLInputElement>(null);
+  const floorRef = useRef<HTMLInputElement>(null);
+  const bulkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const pendingCount = deals.filter((d) => d.status === 'pending').length;
 
@@ -92,19 +102,66 @@ export default function DealsPanel({
     e.preventDefault();
     setError(null);
     setNotice(null);
+
+    const nextErrors: {
+      title?: string;
+      phone?: string;
+      asking?: string;
+      target?: string;
+      floor?: string;
+    } = {};
+
+    const cleanTitle = title.trim();
+    const cleanPhone = customerPhone.trim();
+    const phoneDigits = cleanPhone.replace(/[^\d]/g, '');
     const asking = Number(askingPrice);
     const floor = Number(floorPrice);
-    const target = targetPrice ? Number(targetPrice) : asking;
-    if (!title.trim() || !customerPhone.trim() || !asking || !floor) {
-      setError('Title, customer WhatsApp number, asking price, and floor price are required.');
+    const hasTarget = targetPrice.trim().length > 0;
+    const target = hasTarget ? Number(targetPrice) : asking;
+
+    if (!cleanTitle) {
+      nextErrors.title = 'Enter a deal or property title (for example: 3BHK Baner).';
+    }
+    if (!cleanPhone || cleanPhone === '+91' || phoneDigits.length < 8 || phoneDigits.length > 15) {
+      nextErrors.phone =
+        'Enter a valid WhatsApp number with country code (8–15 digits, e.g. +919822001122).';
+    }
+    if (!askingPrice.trim() || !Number.isFinite(asking) || asking <= 0) {
+      nextErrors.asking = 'Enter an asking price above 0 using plain numbers (e.g. 9200000).';
+    }
+    if (!floorPrice.trim() || !Number.isFinite(floor) || floor <= 0) {
+      nextErrors.floor = 'Enter a confidential minimum floor price above 0 (e.g. 8600000).';
+    } else if (Number.isFinite(asking) && asking > 0 && floor > asking) {
+      nextErrors.floor = 'Floor price cannot exceed the asking price.';
+    }
+    if (hasTarget) {
+      if (!Number.isFinite(target) || target <= 0) {
+        nextErrors.target = 'Target price must be a positive number.';
+      } else if (Number.isFinite(asking) && asking > 0 && target > asking) {
+        nextErrors.target = 'Target price cannot exceed the asking price.';
+      } else if (Number.isFinite(floor) && floor > 0 && target < floor) {
+        nextErrors.target = 'Target price must be at or above your floor price.';
+      }
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setError('Please fix the highlighted deal fields before saving.');
+      if (nextErrors.title) titleRef.current?.focus();
+      else if (nextErrors.phone) phoneRef.current?.focus();
+      else if (nextErrors.asking) askingRef.current?.focus();
+      else if (nextErrors.target) targetRef.current?.focus();
+      else if (nextErrors.floor) floorRef.current?.focus();
       return;
     }
+
+    setFieldErrors({});
     setSaving(true);
     try {
       await createWhatsAppDeal({
-        title: title.trim(),
+        title: cleanTitle,
         customer_name: customerName.trim(),
-        customer_phone: customerPhone.trim(),
+        customer_phone: cleanPhone,
         asking_price: asking,
         target_price: target,
         floor_price: floor,
@@ -118,6 +175,7 @@ export default function DealsPanel({
       setTargetPrice('');
       setFloorPrice('');
       setTerms('');
+      setFieldErrors({});
       setShowForm(false);
       setNotice('Deal added. Click "Start Negotiation" to message from your WhatsApp number.');
       await onRefresh();
@@ -131,29 +189,78 @@ export default function DealsPanel({
   const handleBulkImport = async () => {
     setError(null);
     setNotice(null);
-    const lines = bulkText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) {
-      setError('Paste at least one line: Name, Phone, Deal Title, Asking, Target, Floor, Terms');
+    setBulkRowErrors([]);
+    const rawLines = bulkText.split('\n');
+    const nonEmptyLines = rawLines
+      .map((raw, idx) => ({ raw: raw.trim(), lineNumber: idx + 1 }))
+      .filter((entry) => entry.raw.length > 0);
+
+    if (nonEmptyLines.length === 0) {
+      const msg =
+        'Line 1: Paste at least one CSV row — Name, +91Phone, Title, Asking, Floor[, Target, Terms].';
+      setBulkRowErrors([{ lineNumber: 1, message: msg }]);
+      setError(msg);
+      bulkTextareaRef.current?.focus();
       return;
     }
+
+    const rowErrors: { lineNumber: number; message: string }[] = [];
     const parsed: WhatsAppDealCreatePayload[] = [];
-    for (const line of lines) {
-      const parts = line.split(',').map((s) => s.trim());
+
+    for (const { raw, lineNumber } of nonEmptyLines) {
+      const parts = raw.split(',').map((s) => s.trim());
       if (parts.length < 5) {
-        setError(`Invalid line "${line}". Expected: Name, Phone, Title, Asking, Floor[, Target, Terms]`);
-        return;
+        rowErrors.push({
+          lineNumber,
+          message: `Line ${lineNumber}: Found ${parts.length} column(s); expected at least 5 (Name, +91Phone, Title, Asking, Floor).`,
+        });
+        continue;
       }
+
       const [cName, cPhone, dTitle, dAsk, dFloor, dTarget, ...restTerms] = parts;
+      const phoneDigits = cPhone.replace(/[^\d]/g, '');
       const asking = Number(dAsk);
       const floor = Number(dFloor);
-      const target = dTarget ? Number(dTarget) : asking;
-      if (!asking || !floor) {
-        setError(`Invalid price numbers in line "${line}".`);
-        return;
+      const hasTarget = Boolean(dTarget);
+      const target = hasTarget ? Number(dTarget) : asking;
+
+      if (!cName) {
+        rowErrors.push({ lineNumber, message: `Line ${lineNumber}: Customer Name is empty.` });
+        continue;
       }
+      if (!cPhone || phoneDigits.length < 8 || phoneDigits.length > 15) {
+        rowErrors.push({
+          lineNumber,
+          message: `Line ${lineNumber}: Phone "${cPhone}" needs country code and 8–15 digits (e.g. +919822001122).`,
+        });
+        continue;
+      }
+      if (!dTitle) {
+        rowErrors.push({ lineNumber, message: `Line ${lineNumber}: Deal Title is empty.` });
+        continue;
+      }
+      if (!Number.isFinite(asking) || asking <= 0 || !Number.isFinite(floor) || floor <= 0) {
+        rowErrors.push({
+          lineNumber,
+          message: `Line ${lineNumber}: Asking ("${dAsk}") and Floor ("${dFloor}") must be positive numbers without commas or ₹ symbols.`,
+        });
+        continue;
+      }
+      if (floor > asking) {
+        rowErrors.push({
+          lineNumber,
+          message: `Line ${lineNumber}: Floor (${floor.toLocaleString()}) cannot exceed Asking (${asking.toLocaleString()}).`,
+        });
+        continue;
+      }
+      if (hasTarget && (!Number.isFinite(target) || target < floor || target > asking)) {
+        rowErrors.push({
+          lineNumber,
+          message: `Line ${lineNumber}: Target ("${dTarget}") must sit between Floor (${floor.toLocaleString()}) and Asking (${asking.toLocaleString()}).`,
+        });
+        continue;
+      }
+
       parsed.push({
         customer_name: cName,
         customer_phone: cPhone,
@@ -165,10 +272,19 @@ export default function DealsPanel({
         agent_id: agentId || undefined,
       });
     }
+
+    if (rowErrors.length > 0) {
+      setBulkRowErrors(rowErrors);
+      setError(`${rowErrors.length} CSV row(s) need attention before importing.`);
+      bulkTextareaRef.current?.focus();
+      return;
+    }
+
     setSaving(true);
     try {
       await bulkCreateWhatsAppDeals(parsed);
       setBulkText('');
+      setBulkRowErrors([]);
       setShowBulk(false);
       setNotice(`${parsed.length} deal(s) imported cleanly.`);
       await onRefresh();
@@ -188,9 +304,9 @@ export default function DealsPanel({
         use_template: useTemplate,
         template_name: templateName || 'hello_world',
       });
-      setNotice(`Outreach sent from your connected WhatsApp number!`);
+      setNotice(res.review_id ? 'No message sent. Open Review messages to approve or reject this follow-up.' : 'Outreach sent from your connected WhatsApp number.');
       await onRefresh();
-      if (res.conversation_id) {
+      if (!res.review_id && res.conversation_id) {
         onOpenConversation(res.conversation_id);
       }
     } catch (err) {
@@ -209,8 +325,9 @@ export default function DealsPanel({
         use_template: useTemplate,
         template_name: templateName || 'hello_world',
       });
+      const reviews = res.started.filter(item => item.review_id).length;
       setNotice(
-        `Started ${res.started.length} negotiation(s)${
+        `Started ${res.started.length - reviews} negotiation(s) · ${reviews} awaiting approval in Review messages${
           res.failed.length ? ` (${res.failed.length} failed)` : ''
         }.`,
       );
@@ -225,7 +342,7 @@ export default function DealsPanel({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 space-y-4">
       {!connected && (
-        <div className="rounded-xl border border-warning-600/40 bg-warning-100/30 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-warning-400">
+        <div className="rounded-xl border border-warning-600/45 bg-warning-100 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-warning-700">
           <span>
             Connect your WhatsApp Business number first so AI can initiate and
             negotiate deals from your number.
@@ -234,7 +351,7 @@ export default function DealsPanel({
             <button
               type="button"
               onClick={onGoConnect}
-              className="rounded-lg bg-brand-500 px-3 py-1.5 text-[11px] font-semibold text-ivory hover:bg-brand-600"
+              className="rounded-lg bg-brand-500 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-brand-hover"
             >
               Connect WhatsApp
             </button>
@@ -245,11 +362,11 @@ export default function DealsPanel({
       {/* Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-ivory flex items-center gap-2">
-            <Briefcase className="w-4 h-4 text-brand-500" />
+          <h2 className="text-base font-semibold text-ivory flex items-center gap-2">
+            <Briefcase className="w-4 h-4 text-brand-700" />
             Deals &amp; AI Negotiation Queue
           </h2>
-          <p className="text-[11px] text-ivory-muted">
+          <p className="text-xs text-ivory-muted mt-0.5">
             Add deals with asking, target, and confidential floor price. Your AI
             agent negotiates on WhatsApp inside your limits.
           </p>
@@ -263,7 +380,7 @@ export default function DealsPanel({
               setShowForm((v) => !v);
               setShowBulk(false);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ivory hover:bg-brand-600"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ink hover:bg-brand-hover"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Deal
@@ -276,7 +393,7 @@ export default function DealsPanel({
               setShowBulk((v) => !v);
               setShowForm(false);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-bronze px-3 py-2 text-xs text-ivory-muted hover:text-ivory"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-bronze bg-canvas-overlay px-3 py-2 text-xs font-medium text-ivory hover:border-bronze-light"
           >
             <Upload className="w-3.5 h-3.5" />
             Bulk Import
@@ -287,7 +404,7 @@ export default function DealsPanel({
               type="button"
               disabled={busyId === 'ALL'}
               onClick={() => void handleStartAll()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-success-600/40 bg-success-100/30 px-3 py-2 text-xs font-semibold text-success-400 hover:bg-success-100/50 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-success-600/45 bg-success-100/70 px-3 py-2 text-xs font-semibold text-success-700 hover:bg-success-100 disabled:opacity-40"
             >
               {busyId === 'ALL' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -301,7 +418,7 @@ export default function DealsPanel({
       </div>
 
       {/* Outreach Mode Selector (Template vs Direct Text) */}
-      <div className="rounded-xl border border-bronze-faint bg-canvas-soft/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      <div className="rounded-xl border border-bronze-faint bg-canvas-soft/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <label className="inline-flex items-center gap-2 text-ivory-muted cursor-pointer">
           <input
             type="checkbox"
@@ -349,14 +466,14 @@ export default function DealsPanel({
       </div>
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-danger-600/40 bg-danger-100/40 px-3.5 py-2.5 text-xs text-danger-400">
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-danger-600/45 bg-danger-100/75 px-3.5 py-2.5 text-xs font-medium text-danger-700">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {notice && (
-        <div className="flex items-start gap-2 rounded-xl border border-success-600/40 bg-success-100/30 px-3.5 py-2.5 text-xs text-success-400">
+        <div role="status" className="flex items-start gap-2 rounded-xl border border-success-600/45 bg-success-100/75 px-3.5 py-2.5 text-xs font-medium text-success-700">
           <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
           <span>{notice}</span>
         </div>
@@ -365,16 +482,26 @@ export default function DealsPanel({
       {/* Add Single Deal Form */}
       {showForm && (
         <form
+          noValidate
           onSubmit={(e) => void handleCreate(e)}
-          className="rounded-2xl border border-bronze bg-canvas-soft/60 p-4 space-y-3"
+          className="rounded-2xl border border-bronze bg-canvas-soft/85 p-4 space-y-4 shadow-card"
         >
-          <h3 className="text-xs font-semibold text-ivory">New Deal for AI Negotiation</h3>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <label htmlFor="deal-title" className="block text-[11px] text-ivory-muted mb-1">
+              <h3 className="text-sm font-semibold text-ivory">New Deal for AI Negotiation</h3>
+              <p className="text-xs text-ivory-muted">
+                Fields marked with <span className="font-semibold text-ivory">*</span> are required. Plain INR digits without commas or currency symbols.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="deal-title" className="block text-xs font-semibold text-ivory mb-1">
                 Deal / Property Title *
               </label>
               <input
+                ref={titleRef}
                 id="deal-title"
                 type="text"
                 name="pondo_deal_title"
@@ -382,23 +509,38 @@ export default function DealsPanel({
                 data-lpignore="true"
                 data-1p-ignore="true"
                 data-form-type="other"
-                required
+                aria-invalid={Boolean(fieldErrors.title)}
+                aria-describedby={fieldErrors.title ? 'deal-title-error' : 'deal-title-hint'}
                 placeholder="e.g. 3BHK VTP Blue Waters Baner"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  if (fieldErrors.title) setFieldErrors((p) => ({ ...p, title: undefined }));
+                }}
+                className={`w-full rounded-lg border bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
+                  fieldErrors.title ? 'border-danger-600' : 'border-bronze'
+                }`}
               />
+              {fieldErrors.title ? (
+                <p id="deal-title-error" role="alert" className="mt-1 text-xs font-medium text-danger-700">
+                  {fieldErrors.title}
+                </p>
+              ) : (
+                <p id="deal-title-hint" className="mt-1 text-xs text-ivory-muted">
+                  Unit, project, or SKU the agent will quote.
+                </p>
+              )}
             </div>
 
             <div>
-              <label htmlFor="deal-agent" className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-agent" className="block text-xs font-semibold text-ivory mb-1">
                 Assign AI Agent
               </label>
               <select
                 id="deal-agent"
                 value={agentId}
                 onChange={(e) => setAgentId(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory outline-none focus:border-brand-600"
               >
                 <option value="">Default WhatsApp Agent</option>
                 {agents.map((ag) => (
@@ -410,7 +552,7 @@ export default function DealsPanel({
             </div>
 
             <div>
-              <label htmlFor="deal-customer" className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-customer" className="block text-xs font-semibold text-ivory mb-1">
                 Customer Name
               </label>
               <input
@@ -424,15 +566,16 @@ export default function DealsPanel({
                 placeholder="e.g. Rohan Deshmukh"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600"
               />
             </div>
 
             <div>
-              <label htmlFor="deal-phone" className="block text-[11px] text-ivory-muted mb-1">
-                Customer WhatsApp Number (with country code) *
+              <label htmlFor="deal-phone" className="block text-xs font-semibold text-ivory mb-1">
+                Customer WhatsApp Number *
               </label>
               <input
+                ref={phoneRef}
                 id="deal-phone"
                 type="tel"
                 name="pondo_deal_customer_phone"
@@ -440,66 +583,127 @@ export default function DealsPanel({
                 data-lpignore="true"
                 data-1p-ignore="true"
                 data-form-type="other"
-                required
+                aria-invalid={Boolean(fieldErrors.phone)}
+                aria-describedby={fieldErrors.phone ? 'deal-phone-error' : 'deal-phone-hint'}
                 placeholder="+919822001122"
                 value={customerPhone}
-                onChange={(e) => setCustomerPhone(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                onChange={(e) => {
+                  setCustomerPhone(e.target.value);
+                  if (fieldErrors.phone) setFieldErrors((p) => ({ ...p, phone: undefined }));
+                }}
+                className={`w-full rounded-lg border bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
+                  fieldErrors.phone ? 'border-danger-600' : 'border-bronze'
+                }`}
               />
+              {fieldErrors.phone ? (
+                <p id="deal-phone-error" role="alert" className="mt-1 text-xs font-medium text-danger-700">
+                  {fieldErrors.phone}
+                </p>
+              ) : (
+                <p id="deal-phone-hint" className="mt-1 text-xs text-ivory-muted">
+                  Include country code (e.g. +919822001122).
+                </p>
+              )}
             </div>
 
             <div>
-              <label htmlFor="deal-asking" className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-asking" className="block text-xs font-semibold text-ivory mb-1">
                 Asking Price (INR) *
               </label>
               <input
+                ref={askingRef}
                 id="deal-asking"
                 type="number"
-                required
                 min={1}
+                aria-invalid={Boolean(fieldErrors.asking)}
+                aria-describedby={fieldErrors.asking ? 'deal-asking-error' : 'deal-asking-hint'}
                 placeholder="9200000"
                 value={askingPrice}
-                onChange={(e) => setAskingPrice(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                onChange={(e) => {
+                  setAskingPrice(e.target.value);
+                  if (fieldErrors.asking) setFieldErrors((p) => ({ ...p, asking: undefined }));
+                }}
+                className={`w-full rounded-lg border bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
+                  fieldErrors.asking ? 'border-danger-600' : 'border-bronze'
+                }`}
               />
+              {fieldErrors.asking ? (
+                <p id="deal-asking-error" role="alert" className="mt-1 text-xs font-medium text-danger-700">
+                  {fieldErrors.asking}
+                </p>
+              ) : (
+                <p id="deal-asking-hint" className="mt-1 text-xs text-ivory-muted">
+                  Initial listed quote (digits only, e.g. 9200000 for ₹92L).
+                </p>
+              )}
             </div>
 
             <div>
-              <label htmlFor="deal-target" className="block text-[11px] text-ivory-muted mb-1">
-                Target Price (INR)
+              <label htmlFor="deal-target" className="block text-xs font-semibold text-ivory mb-1">
+                Target Price (INR, optional)
               </label>
               <input
+                ref={targetRef}
                 id="deal-target"
                 type="number"
                 min={1}
+                aria-invalid={Boolean(fieldErrors.target)}
+                aria-describedby={fieldErrors.target ? 'deal-target-error' : 'deal-target-hint'}
                 placeholder="8900000"
                 value={targetPrice}
-                onChange={(e) => setTargetPrice(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                onChange={(e) => {
+                  setTargetPrice(e.target.value);
+                  if (fieldErrors.target) setFieldErrors((p) => ({ ...p, target: undefined }));
+                }}
+                className={`w-full rounded-lg border bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
+                  fieldErrors.target ? 'border-danger-600' : 'border-bronze'
+                }`}
               />
+              {fieldErrors.target ? (
+                <p id="deal-target-error" role="alert" className="mt-1 text-xs font-medium text-danger-700">
+                  {fieldErrors.target}
+                </p>
+              ) : (
+                <p id="deal-target-hint" className="mt-1 text-xs text-ivory-muted">
+                  Preferred closing goal; defaults to asking price if left blank.
+                </p>
+              )}
             </div>
 
             <div>
-              <label htmlFor="deal-floor" className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-floor" className="block text-xs font-semibold text-ivory mb-1">
                 Confidential Floor / Min Price (INR) *
               </label>
               <input
+                ref={floorRef}
                 id="deal-floor"
                 type="number"
-                required
                 min={1}
+                aria-invalid={Boolean(fieldErrors.floor)}
+                aria-describedby={fieldErrors.floor ? 'deal-floor-error' : 'deal-floor-hint'}
                 placeholder="8600000"
                 value={floorPrice}
-                onChange={(e) => setFloorPrice(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                onChange={(e) => {
+                  setFloorPrice(e.target.value);
+                  if (fieldErrors.floor) setFieldErrors((p) => ({ ...p, floor: undefined }));
+                }}
+                className={`w-full rounded-lg border bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
+                  fieldErrors.floor ? 'border-danger-600' : 'border-bronze'
+                }`}
               />
-              <p className="mt-0.5 text-[10px] text-ivory-faint">
-                AI never concedes below or reveals this minimum price.
-              </p>
+              {fieldErrors.floor ? (
+                <p id="deal-floor-error" role="alert" className="mt-1 text-xs font-medium text-danger-700">
+                  {fieldErrors.floor}
+                </p>
+              ) : (
+                <p id="deal-floor-hint" className="mt-1 text-xs text-ivory-muted">
+                  Confidential guardrail: AI never concedes below or reveals this minimum price.
+                </p>
+              )}
             </div>
 
             <div>
-              <label htmlFor="deal-terms" className="block text-[11px] text-ivory-muted mb-1">
+              <label htmlFor="deal-terms" className="block text-xs font-semibold text-ivory mb-1">
                 Negotiation Terms / Playbook
               </label>
               <input
@@ -513,7 +717,7 @@ export default function DealsPanel({
                 placeholder="e.g. Max discount only with 20% booking token this week"
                 value={terms}
                 onChange={(e) => setTerms(e.target.value)}
-                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+                className="w-full rounded-lg border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600"
               />
             </div>
           </div>
@@ -521,15 +725,19 @@ export default function DealsPanel({
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setShowForm(false)}
-              className="rounded-lg border border-bronze px-3.5 py-2 text-xs text-ivory-muted hover:text-ivory"
+              onClick={() => {
+                setShowForm(false);
+                setFieldErrors({});
+                setError(null);
+              }}
+              className="rounded-lg border border-bronze px-3.5 py-2 text-xs font-medium text-ivory-muted hover:text-ivory"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-ink hover:bg-brand-hover disabled:opacity-40"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Save Deal
@@ -540,30 +748,79 @@ export default function DealsPanel({
 
       {/* Bulk Import Drawer */}
       {showBulk && (
-        <div className="rounded-2xl border border-bronze bg-canvas-soft/60 p-4 space-y-3">
-          <h3 className="text-xs font-semibold text-ivory">
-            Bulk Import Deals (CSV lines)
-          </h3>
-          <p id="deal-import-format" className="text-xs text-ivory-muted">
-            Format per line:{' '}
-            <code className="text-brand-800">
+        <div className="rounded-2xl border border-bronze bg-canvas-soft/85 p-4 space-y-3 shadow-card">
+          <div>
+            <h3 className="text-sm font-semibold text-ivory">
+              Bulk Import Deals (CSV lines)
+            </h3>
+            <p className="text-xs text-ivory-muted mt-0.5">
+              Paste one deal per line using plain numeric amounts (no commas inside numbers or ₹ symbols).
+            </p>
+          </div>
+
+          <div
+            id="deal-import-format"
+            className="rounded-xl border border-bronze bg-canvas-overlay p-3 text-xs space-y-1.5"
+          >
+            <p className="font-semibold text-ivory">
+              Column order (first 5 required, 6–7 optional):
+            </p>
+            <p className="font-mono text-brand-800 break-words">
               Name, +91Phone, Deal Title, Asking, Floor, Target, Terms
-            </code>
-          </p>
+            </p>
+            <p className="text-ivory-muted">
+              Example:{' '}
+              <code className="font-mono text-ivory break-all">
+                Rohan Deshmukh, +919822001122, 3BHK Baner, 9200000, 8600000, 8900000, 20% booking token
+              </code>
+            </p>
+          </div>
+
           <textarea
+            ref={bulkTextareaRef}
             aria-label="Deals to import, one per line"
             aria-describedby="deal-import-format"
-            rows={4}
+            aria-invalid={bulkRowErrors.length > 0}
+            rows={5}
             value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
-            placeholder="Rohan, +919822001122, 3BHK Baner, 9200000, 8600000, 8900000, 20% booking token"
-            className="w-full rounded-xl border border-bronze bg-canvas-deep px-3 py-2 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+            onChange={(e) => {
+              setBulkText(e.target.value);
+              if (bulkRowErrors.length > 0) setBulkRowErrors([]);
+            }}
+            placeholder="Rohan Deshmukh, +919822001122, 3BHK Baner, 9200000, 8600000, 8900000, 20% booking token"
+            className={`w-full rounded-xl border bg-canvas-deep px-3 py-2.5 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
+              bulkRowErrors.length > 0 ? 'border-danger-600' : 'border-bronze'
+            }`}
           />
+
+          {bulkRowErrors.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-danger-500/45 bg-danger-100/75 p-3 space-y-1 text-xs text-danger-700"
+            >
+              <p className="font-semibold">Fix these CSV rows before importing:</p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {bulkRowErrors.slice(0, 6).map((item) => (
+                  <li key={`${item.lineNumber}-${item.message}`}>{item.message}</li>
+                ))}
+              </ul>
+              {bulkRowErrors.length > 6 && (
+                <p className="font-medium">
+                  +{bulkRowErrors.length - 6} additional row issue(s) below.
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowBulk(false)}
-              className="rounded-lg border border-bronze px-3.5 py-2 text-xs text-ivory-muted hover:text-ivory"
+              onClick={() => {
+                setShowBulk(false);
+                setBulkRowErrors([]);
+                setError(null);
+              }}
+              className="rounded-lg border border-bronze px-3.5 py-2 text-xs font-medium text-ivory-muted hover:text-ivory"
             >
               Cancel
             </button>
@@ -571,7 +828,7 @@ export default function DealsPanel({
               type="button"
               disabled={saving}
               onClick={() => void handleBulkImport()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-ink hover:bg-brand-hover disabled:opacity-40"
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Import Deals
@@ -593,122 +850,122 @@ export default function DealsPanel({
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {deals.map((d) => (
-            <article
-              key={d.id}
-              className="rounded-2xl border border-bronze bg-canvas-soft/60 p-4 flex flex-col justify-between gap-3"
-            >
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-ivory truncate">
-                      {d.title}
-                    </h3>
-                    <p className="text-[11px] text-ivory-muted truncate">
-                      {d.customer_name || 'Customer'} · +{d.customer_phone.replace(/^\+/, '')}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
-                      STATUS_BADGES[d.status] ?? STATUS_BADGES.pending
-                    }`}
-                  >
-                    {d.status}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 rounded-xl border border-bronze-faint bg-canvas-deep p-2.5 text-[11px]">
-                  <div>
-                    <span className="block text-[9px] uppercase text-ivory-faint">Asking</span>
-                    <span className="font-semibold text-ivory">
-                      {formatPrice(d.asking_price, d.currency)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[9px] uppercase text-ivory-faint">Target</span>
-                    <span className="font-semibold text-brand-600">
-                      {formatPrice(d.target_price, d.currency)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[9px] uppercase text-ivory-faint flex items-center gap-0.5">
-                      <Shield className="w-2.5 h-2.5" /> Floor
-                    </span>
-                    <span className="font-semibold text-warning-400">
-                      {formatPrice(d.floor_price, d.currency)}
-                    </span>
-                  </div>
-                </div>
-
-                {(d.current_offer != null || d.counter_offer != null) && (
-                  <div className="flex flex-wrap gap-3 text-[11px]">
-                    {d.current_offer != null && (
-                      <span className="text-ivory-muted">
-                        Buyer Offer:{' '}
-                        <strong className="text-ivory">
-                          {formatPrice(d.current_offer, d.currency)}
-                        </strong>
-                      </span>
-                    )}
-                    {d.counter_offer != null && (
-                      <span className="text-ivory-muted">
-                        AI Quote:{' '}
-                        <strong className="text-success-400">
-                          {formatPrice(d.counter_offer, d.currency)}
-                        </strong>
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {d.terms && (
-                  <p className="text-[11px] text-ivory-faint line-clamp-2">
-                    Terms: {d.terms}
-                  </p>
-                )}
-
-                {d.last_note && (
-                  <p className="text-[11px] text-ivory-muted bg-canvas-overlay rounded-lg px-2.5 py-1.5 border border-bronze-faint">
-                    {d.last_note}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-bronze-faint">
-                <span className="inline-flex items-center gap-1 text-[10px] text-ivory-faint">
-                  <Bot className="w-3 h-3 text-brand-500" />
-                  {d.agent_name || 'Default Agent'}
-                </span>
-
-                <div className="flex items-center gap-2">
-                  {d.conversation_id && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenConversation(d.conversation_id!)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-bronze px-3 py-1.5 text-[11px] font-medium text-ivory hover:border-bronze-light"
+              <article
+                key={d.id}
+                className="rounded-2xl border border-bronze bg-canvas-soft/80 p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="text-base font-semibold text-ivory truncate">
+                        {d.title}
+                      </h3>
+                      <p className="text-xs text-ivory-muted truncate">
+                        {d.customer_name || 'Customer'} · +{d.customer_phone.replace(/^\+/, '')}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
+                        STATUS_BADGES[d.status] ?? STATUS_BADGES.pending
+                      }`}
                     >
-                      <MessageCircle className="w-3 h-3" />
-                      Open Chat
-                    </button>
-                  )}
+                      {d.status}
+                    </span>
+                  </div>
 
-                  {d.status === 'pending' && (
-                    <button
-                      type="button"
-                      disabled={!connected || busyId === d.id}
-                      onClick={() => void handleStart(d.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-[11px] font-semibold text-ivory hover:bg-brand-600 disabled:opacity-40"
-                    >
-                      {busyId === d.id ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Send className="w-3 h-3" />
+                  <div className="grid grid-cols-3 gap-2 rounded-xl border border-bronze-faint bg-canvas-deep p-3 text-xs tabular-nums">
+                    <div>
+                      <span className="block text-xs font-medium uppercase text-ivory-muted">Asking</span>
+                      <span className="font-semibold text-ivory">
+                        {formatPrice(d.asking_price, d.currency)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-xs font-medium uppercase text-ivory-muted">Target</span>
+                      <span className="font-semibold text-brand-800">
+                        {formatPrice(d.target_price, d.currency)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-xs font-medium uppercase text-ivory-muted flex items-center gap-1">
+                        <Shield className="w-3 h-3" /> Floor
+                      </span>
+                      <span className="font-semibold text-warning-700">
+                        {formatPrice(d.floor_price, d.currency)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {(d.current_offer != null || d.counter_offer != null) && (
+                    <div className="flex flex-wrap gap-3 text-xs tabular-nums">
+                      {d.current_offer != null && (
+                        <span className="text-ivory-muted">
+                          Buyer Offer:{' '}
+                          <strong className="text-ivory">
+                            {formatPrice(d.current_offer, d.currency)}
+                          </strong>
+                        </span>
                       )}
-                      Start Negotiation
-                    </button>
+                      {d.counter_offer != null && (
+                        <span className="text-ivory-muted">
+                          AI Quote:{' '}
+                          <strong className="text-success-700">
+                            {formatPrice(d.counter_offer, d.currency)}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {d.terms && (
+                    <p className="text-xs text-ivory-muted line-clamp-2">
+                      Terms: {d.terms}
+                    </p>
+                  )}
+
+                  {d.last_note && (
+                    <p className="text-xs text-ivory-muted bg-canvas-overlay rounded-lg px-3 py-2 border border-bronze-faint">
+                      {d.last_note}
+                    </p>
                   )}
                 </div>
-              </div>
-            </article>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-bronze-faint">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-ivory-muted">
+                    <Bot className="w-3.5 h-3.5 text-brand-700" />
+                    {d.agent_name || 'Default Agent'}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    {d.conversation_id && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenConversation(d.conversation_id!)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-xs font-medium text-ivory hover:border-bronze-light"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Open Chat
+                      </button>
+                    )}
+
+                    {d.status === 'pending' && (
+                      <button
+                        type="button"
+                        disabled={!connected || busyId === d.id}
+                        onClick={() => void handleStart(d.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-brand-hover disabled:opacity-50"
+                      >
+                        {busyId === d.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        Start Negotiation
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
           ))}
         </div>
       )}

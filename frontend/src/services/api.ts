@@ -73,7 +73,7 @@ class ApiClient {
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`;
     const headers = new Headers(options.headers);
-    if (options.body && !(options.body instanceof FormData)) {
+    if (options.body && !(options.body instanceof FormData) && !(options.body instanceof Blob)) {
       headers.set('Content-Type', 'application/json');
     }
 
@@ -83,15 +83,27 @@ class ApiClient {
     }
 
     let response: Response;
+    const credMode: RequestCredentials = (() => {
+      if (this.baseUrl.startsWith('http') && typeof window !== 'undefined') {
+        try {
+          if (new URL(this.baseUrl).origin !== window.location.origin) return 'include';
+        } catch {
+          // fallback
+        }
+      }
+      return 'same-origin';
+    })();
     try {
       response = await fetch(url, {
         ...options,
         headers,
-        credentials: 'same-origin',
+        credentials: credMode,
       });
     } catch {
       throw new ApiError(
-        'Unable to reach the PONDO server. Check your connection.',
+        options.signal?.aborted
+          ? 'WhatsApp did not confirm the send in time. Check the chat before retrying.'
+          : 'Unable to reach the PONDO server. Check your connection.',
         0,
         'network_error',
       );
@@ -111,6 +123,9 @@ class ApiClient {
       throw await parseApiError(response);
     }
 
+    if (response.headers.get('content-type')?.includes('text/csv')) {
+      return response.blob() as Promise<T>;
+    }
     if (response.status === 204) {
       return undefined as T;
     }
@@ -141,7 +156,7 @@ class ApiClient {
     conversationId: string,
     content: string,
   ): Promise<AgentResponse> {
-    const res = await this.request<any>(`/chat/${conversationId}/message`, {
+    const res = await this.request<any>(`/chat/${encodeURIComponent(conversationId)}/message`, {
       method: 'POST',
       body: JSON.stringify({ message: content, content }),
     });
@@ -162,7 +177,7 @@ class ApiClient {
   }
 
   async getConversation(conversationId: string): Promise<Conversation> {
-    return this.request(`/chat/${conversationId}`);
+    return this.request(`/chat/${encodeURIComponent(conversationId)}`);
   }
 
   async getLeads(): Promise<Lead[]> {
@@ -176,7 +191,18 @@ class ApiClient {
     score_breakdown: LeadScoreBreakdown;
     next_actions: NextBestAction[];
   }> {
-    return this.request(`/leads/${leadId}`);
+    return this.request(`/leads/${encodeURIComponent(leadId)}`);
+  }
+
+  async executeLeadAction(
+    leadId: string,
+    action: string,
+    notes = '',
+  ): Promise<{ success: boolean; message: string; lead?: Lead | null }> {
+    return this.request(`/leads/${encodeURIComponent(leadId)}/actions`, {
+      method: 'POST',
+      body: JSON.stringify({ action, notes }),
+    });
   }
 
   async searchProperties(
@@ -340,8 +366,17 @@ class ApiClient {
     });
   }
 
+  whatsappReview<T>(path: string, options: RequestInit = {}): Promise<T> {
+    return this.request<T>('/connectors/whatsapp/reviews' + path, options);
+  }
+
+  whatsappBatch<T>(path: string, options: RequestInit = {}): Promise<T> {
+    return this.request<T>('/connectors/whatsapp/batches' + path, options);
+  }
+
   async sendWhatsAppTestMessage(payload: any): Promise<any> {
     return this.request('/connectors/whatsapp/test-message', {
+      signal: AbortSignal.timeout(75000),
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -395,6 +430,7 @@ class ApiClient {
     return this.request(
       `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/messages`,
       {
+        signal: AbortSignal.timeout(75000),
         method: 'POST',
         body: JSON.stringify({ message }),
       },
@@ -409,6 +445,7 @@ class ApiClient {
     return this.request(
       `/connectors/whatsapp/conversations/${encodeURIComponent(conversationId)}/template`,
       {
+        signal: AbortSignal.timeout(75000),
         method: 'POST',
         body: JSON.stringify({ template_name, language_code }),
       },

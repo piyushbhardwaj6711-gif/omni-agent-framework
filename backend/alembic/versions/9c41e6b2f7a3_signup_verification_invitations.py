@@ -31,7 +31,7 @@ def upgrade() -> None:
         sa.Column("expires_at", sa.DateTime(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("accepted_at", sa.DateTime(), nullable=True),
-        sa.ForeignKeyConstraint(["invited_by"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["invited_by"], ["users.id"]),
         sa.ForeignKeyConstraint(
             ["workspace_id"], ["workspaces.id"], ondelete="CASCADE"
         ),

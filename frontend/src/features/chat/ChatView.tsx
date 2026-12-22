@@ -164,8 +164,8 @@ export default function ChatView({
           startDraftCanvas();
         }
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      showNotification(err instanceof Error ? err.message : 'Could not delete conversation.');
     }
   };
 
@@ -280,12 +280,12 @@ export default function ChatView({
       ) {
         window.dispatchEvent(new CustomEvent('pondo-kill-switch-changed'));
       }
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Unable to reach PONDO server.';
       const errorMsg: Message = {
         id: `error-${Date.now()}`,
         role: 'agent',
-        content:
-          'Sorry, I encountered an error connecting to the server. Please make sure the backend is running at http://localhost:8000 and try again.',
+        content: `Unable to send message: ${detail}`,
         timestamp: new Date().toISOString(),
       };
       setEntries((prev) => [...prev, { message: errorMsg }]);
@@ -319,7 +319,7 @@ export default function ChatView({
             whileTap={{ scale: 0.96 }}
             type="button"
             onClick={startDraftCanvas}
-            className="inline-flex items-center gap-1 rounded-lg bg-brand-500 px-2.5 py-1 text-[11px] font-semibold text-ivory hover:bg-brand-600 transition-colors"
+            className="inline-flex items-center gap-1 rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-brand-hover transition-colors"
             title="Start New Chat"
           >
             <MessageSquarePlus className="w-3 h-3" />
@@ -342,7 +342,7 @@ export default function ChatView({
         {sessions.length === 0 ? (
           <div className="text-center px-3 py-6 space-y-1.5">
             <Sparkles className="w-5 h-5 text-brand-500/70 mx-auto" />
-            <p className="text-[11px] text-ivory-faint">
+            <p className="text-xs text-ivory-muted">
               Your previous conversations will appear here after your first message.
             </p>
           </div>
@@ -361,20 +361,22 @@ export default function ChatView({
                     : 'border-transparent hover:border-bronze-faint hover:bg-canvas-soft/60'
                 }`}
               >
-                <button type="button" onClick={() => void loadPreviousChat(s.id)} aria-current={active || undefined} className="block w-full rounded-xl p-3 pr-12 text-left">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ivory truncate">
-                    <MessageSquare className="w-3 h-3 text-brand-500 shrink-0" />
-                    <span className="truncate">{s.title}</span>
+                <button type="button" onClick={() => void loadPreviousChat(s.id)} aria-current={active || undefined} title={s.title} className="block w-full rounded-xl p-3 pr-11 text-left">
+                  <span className="flex items-start gap-1.5">
+                    <MessageSquare className="mt-0.5 h-3.5 w-3.5 text-brand-700 shrink-0" />
+                    <span className="min-w-0 flex-1 line-clamp-2 break-words text-[13px] font-semibold leading-snug text-ivory">
+                      {s.title}
+                    </span>
                   </span>
                   {s.preview && (
-                    <span className="mt-1 block truncate text-xs text-ivory-muted">
+                    <span className="mt-1 line-clamp-2 break-words text-xs leading-snug text-ivory-muted">
                       {s.preview}
                     </span>
                   )}
-                  <span className="mt-1 block text-[11px] text-ivory-faint">
+                  <span className="mt-1.5 block text-xs text-ivory-muted">
                     {s.message_count} msgs
                     {s.updated_at
-                      ? ` · ${new Date(s.updated_at + (s.updated_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString()}`
+                      ? ` · ${new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s.updated_at) ? s.updated_at : `${s.updated_at}Z`).toLocaleDateString()}`
                       : ''}
                   </span>
                 </button>
@@ -393,7 +395,7 @@ export default function ChatView({
     <div className="flex h-full min-w-0 gap-3">
       {/* Desktop Previous Chats Sidebar */}
       {historyOpen && (
-        <aside className="hidden w-[216px] shrink-0 flex-col overflow-hidden rounded-2xl border border-bronze bg-canvas-overlay md:flex">
+        <aside className="hidden w-64 shrink-0 flex-col overflow-hidden rounded-2xl border border-bronze bg-canvas-overlay md:flex lg:w-72">
           {HistorySidebarContent}
         </aside>
       )}
@@ -437,8 +439,8 @@ export default function ChatView({
           <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#F0C273] to-[#D9A24A] flex items-center justify-center shrink-0 shadow-sm">
             <Bot className="h-5 w-5 text-ink" />
           </div>
-          <div className="flex-1 min-w-0">
-            <h1 className="font-semibold text-ivory text-lg leading-tight">
+          <div className="flex-1 min-w-[88px]">
+            <h1 className="font-semibold text-ivory text-lg leading-tight whitespace-nowrap">
               PONDO AI
             </h1>
             <p className="hidden text-xs text-ivory-muted xl:block">
@@ -456,9 +458,14 @@ export default function ChatView({
                 setHistoryOpen((prev) => !prev);
               }
             }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-overlay px-3 py-1 text-xs font-medium text-ivory hover:border-brand-500/60 transition-colors"
+            aria-pressed={historyOpen}
+            className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium text-ivory transition-colors ${
+              historyOpen
+                ? 'border-bronze bg-canvas-raised md:bg-brand-50 md:border-brand-400/60'
+                : 'border-bronze bg-canvas-overlay hover:border-brand-500/60'
+            }`}
           >
-            <History className="w-3.5 h-3.5 text-brand-500" />
+            <History className="w-3.5 h-3.5 text-brand-700" />
             <span>History ({sessions.length})</span>
           </motion.button>
           <motion.button
@@ -466,13 +473,15 @@ export default function ChatView({
             whileTap={{ scale: 0.97 }}
             type="button"
             onClick={startDraftCanvas}
-            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-bronze bg-canvas-overlay px-3 py-1 text-xs font-medium text-ivory hover:border-brand-500/60 transition-colors"
+            className={`${historyOpen ? 'hidden sm:inline-flex md:hidden' : 'hidden sm:inline-flex'} shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-bronze bg-canvas-overlay px-2.5 py-1 text-xs font-medium text-ivory hover:border-brand-500/60 transition-colors`}
           >
-            <MessageSquarePlus className="w-3.5 h-3.5 text-brand-500" />
-            New Chat
+            <MessageSquarePlus className="w-3.5 h-3.5 text-brand-700" />
+            <span>
+              New<span className="hidden xl:inline"> Chat</span>
+            </span>
           </motion.button>
-          <div title="Online" className="flex items-center gap-1.5 rounded-full border border-success-200 bg-success-100 px-2 py-1">
-            <Wifi className="h-3 w-3 text-success-400" />
+          <div title="Online" className="flex items-center gap-1.5 rounded-full border border-success-200 bg-success-100 px-2.5 py-1">
+            <Wifi className="h-3.5 w-3.5 text-success-700" />
             <span className="sr-only text-xs font-medium text-success-700 xl:not-sr-only">Online</span>
           </div>
         </div>

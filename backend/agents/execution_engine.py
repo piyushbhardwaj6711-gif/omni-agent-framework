@@ -24,10 +24,10 @@ from agents.base import AgentContext, agent_registry
 from agents.tools import ToolResult, tool_registry
 from ai.gemini_provider import GeminiUnavailableError, gemini_provider
 from ai.provider import ai_provider_registry
-from ai.tone import detect_user_tone
-from application.conversation_service import conversation_service
-from core.types import AgentId, ConversationId, TenantId
-from db.models import Agent as DbAgent, WhatsAppDeal
+from ai import whatsapp_voice as voice
+from application.lead_service import lead_service
+from core.types import AgentId, ConversationId, LeadId, TenantId
+from db.models import Agent as DbAgent, WhatsAppConversation, WhatsAppDeal
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +233,13 @@ def execute_for_whatsapp(
         )
 
     # 3. Deterministic Human Handoff check
-    if handoff_enabled and detect_human_handoff_request(customer_message):
+    tone_info = voice.style(customer_message, history)
+    if voice.IDENTITY.search(customer_message) and not voice.STOP.search(customer_message):
+        return AgentExecutionOutcome(
+            reply_text=voice.identity(tone_info), intent="AI_IDENTITY", agent_id=agent_id,
+            agent_name=agent_name, engine_source="identity_guard",
+        )
+    if handoff_enabled and detect_human_handoff_request(customer_message) and not voice.STOP.search(customer_message):
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
             reply_text=(
@@ -254,7 +260,7 @@ def execute_for_whatsapp(
         )
 
     # 3a. Graceful De-escalation & Opt-Out Guard (never push or irritate an upset user)
-    if detect_customer_frustration_or_optout(customer_message):
+    if voice.STOP.search(customer_message) or detect_customer_frustration_or_optout(customer_message):
         if deal is not None and deal.status in ("pending", "negotiating"):
             deal.status = "paused"
             deal.last_note = "Customer expressed frustration / asked to pause; AI backed off respectfully."
@@ -310,7 +316,7 @@ def execute_for_whatsapp(
 
     allowed_tools = _allowed_tools_for_agent(db_agent)
     effective_instructions = agent_instructions
-    tone_info = detect_user_tone(customer_message)
+    facts = (customer_profile.get("contact_memory") or {}).get("facts", {})
     comm_guidance = str((customer_profile or {}).get("communication_guidance") or "").strip()
     combined_guidance = " | ".join(
         p for p in [tone_info["human_guidance"], comm_guidance] if p
@@ -318,7 +324,7 @@ def execute_for_whatsapp(
     effective_instructions = (
         f"{effective_instructions}\n"
         f"Intent & Tone First Protocol: First understand the user's intent and emotional tone ({tone_info['tone']}), "
-        "speak to them warmly like a normal everyday human matching that tone, and then give the clear result.\n"
+        f"{voice.POLICY}\n"
         f"Adaptation Guidance: {combined_guidance}"
     ).strip()
     active_task = (customer_profile or {}).get("active_task")
@@ -350,8 +356,15 @@ def execute_for_whatsapp(
     except Exception:
         deterministic_followup = None
 
+    direct = voice.contextual(customer_message, tone_info, facts, history)
+    if direct and not deterministic_followup:
+        return AgentExecutionOutcome(
+            reply_text=direct, intent="CONVERSATION", agent_id=agent_id, agent_name=agent_name,
+            engine_source="contextual", duration_ms=int((time.perf_counter() - started) * 1000),
+        )
+
     # 3b. Active Deal Negotiation Loop (deterministic boundary checks + Gemini phrasing)
-    if deal is not None and deal.status in ("pending", "negotiating"):
+    if deal is not None and deal.status == "negotiating":
         if db_agent is not None and "deal_negotiator" not in allowed_tools and "negotiation" not in (db_agent.capabilities or []):
             elapsed = int((time.perf_counter() - started) * 1000)
             return AgentExecutionOutcome(
@@ -379,6 +392,7 @@ def execute_for_whatsapp(
             customer_message=customer_message,
             agent_name=agent_name,
             agent_instructions=effective_instructions,
+            contact_context={"history": history, "memory": customer_profile.get("contact_memory")},
         )
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
@@ -499,6 +513,7 @@ def execute_for_whatsapp(
                     tool_output=tool_res.data,
                     tool_error=tool_res.error,
                     communication_guidance=combined_guidance,
+                    contact_context={"history": history, "memory": customer_profile.get("contact_memory")},
                 )
                 elapsed = int((time.perf_counter() - started) * 1000)
                 sr_block = plan.get("self_reminder") if isinstance(plan.get("self_reminder"), dict) else None
@@ -572,32 +587,41 @@ def execute_for_whatsapp(
             engine_source="rules_permission_guard",
         )
 
-    # Delegate to SalesAgent / ConversationService pipeline cleanly
+    # WhatsApp customers are not authenticated workspace operators. Feed the
+    # sales agent durable history directly, bypassing the web command parser.
     try:
-        conv_id_obj = ConversationId(conversation_id)
-        if conversation_service.get_conversation(conv_id_obj) is None:
-            # Hydrate an in-memory session synced to the persisted conversation ID
-            conv_obj = conversation_service.start_conversation(
-                tenant_id=TenantId(workspace_id)
-            )
-            # Re-key to match the WhatsAppConversation ID so history stays aligned
-            conversation_service._conversations[conv_id_obj] = conv_obj
-            conversation_service._context_store[conv_id_obj] = {
-                "customer_profile": dict(customer_profile),
-                "matched_properties": [],
-            }
-
-        agent_result = conversation_service.process_message(
-            conversation_id=conv_id_obj,
-            message_text=customer_message,
+        thread = db.query(WhatsAppConversation).filter_by(id=conversation_id, workspace_id=workspace_id).one()
+        customer = thread.customer
+        saved = dict((customer.extra_data or {}).get("sales_context") or {})
+        profile = dict(customer_profile)
+        facts = (profile.get("contact_memory") or {}).get("facts", {})
+        if facts.get("preferred_location"):
+            profile["preferred_locations"] = [facts["preferred_location"]]
+        if facts.get("preferred_bhk"):
+            profile["bhk"] = facts["preferred_bhk"]
+        if facts.get("preferred_budget_lakhs"):
+            profile["budget_max"] = facts["preferred_budget_lakhs"]
+        lead = lead_service.get_lead(LeadId(saved["lead_id"])) if saved.get("lead_id") else None
+        if lead and lead.tenant_id == workspace_id:
+            profile["lead_id"] = lead.id
+        context = AgentContext(
+            tenant_id=TenantId(workspace_id), conversation_id=ConversationId(conversation_id),
+            customer_profile=profile, conversation_history=history,
+            business_context={"last_matched_properties": saved.get("matched_properties", [])},
         )
-        resp_dict = agent_result.get("agent_response", {})
-        reply_text = (
-            resp_dict.get("message")
-            or agent_result.get("message")
-            or "Namaste! Main aapki inquiry par kaam kar raha hoon."
-        )
-        actions = resp_dict.get("actions_taken") or []
+        response = agent_registry.get(AgentId("agent-sales-001")).process_message(customer_message, context)
+        if response.lead_update:
+            if profile.get("lead_id"):
+                lead_service.update_lead(profile["lead_id"], response.lead_update)
+            else:
+                saved["lead_id"] = str(lead_service.create_lead(context.tenant_id, response.lead_update).id)
+        if response.properties:
+            saved["matched_properties"] = response.properties[:5]
+        if response.properties or response.lead_update:
+            customer.extra_data = {**(customer.extra_data or {}), "sales_context": saved}
+            db.commit()
+        reply_text = voice.offline(customer_message, tone_info, facts, intent_type, response)
+        actions = response.actions_taken or []
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
             reply_text=reply_text,
@@ -606,8 +630,8 @@ def execute_for_whatsapp(
             tool_input=nlu,
             tool_output={
                 "actions_taken": actions,
-                "properties_count": len(resp_dict.get("properties") or []),
-                "lead_updated": bool(resp_dict.get("lead_update")),
+                "properties_count": len(response.properties or []),
+                "lead_updated": bool(response.lead_update),
             },
             success=True,
             duration_ms=elapsed,
@@ -617,13 +641,14 @@ def execute_for_whatsapp(
             self_reminder_request=deterministic_followup,
         )
     except Exception as exc:
+        db.rollback()
         elapsed = int((time.perf_counter() - started) * 1000)
         logger.error("Agent execution failed cleanly: %s", exc)
         return AgentExecutionOutcome(
-            reply_text=(
-                "Namaste! Mujhe aapka message mil gaya hai. Hamare team executive "
-                "aapse jald sampark karenge."
-            ),
+            reply_text=voice.localized(tone_info,
+                "I couldn't check that just now. Would you like to speak with the team?",
+                "Abhi ye check nahi ho paaya. Team se baat karna chahenge?",
+                "अभी इसकी जाँच नहीं हो पाई। क्या आप टीम से बात करना चाहेंगे?"),
             intent=intent_type,
             tool_name=mapped_tool,
             success=False,

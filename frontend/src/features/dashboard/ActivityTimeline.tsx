@@ -13,9 +13,9 @@ interface ActivityTimelineProps {
 }
 
 function getActivityIcon(action: string) {
-  if (action.includes('MESSAGE')) return <MessageSquare className="w-3.5 h-3.5 text-brand-400" />;
-  if (action.includes('VISIT') || action.includes('BOOK')) return <Calendar className="w-3.5 h-3.5 text-success-400" />;
-  if (action.includes('LEAD')) return <UserCheck className="w-3.5 h-3.5 text-warning-400" />;
+  if (action.includes('MESSAGE')) return <MessageSquare className="w-3.5 h-3.5 text-brand-700" />;
+  if (action.includes('VISIT') || action.includes('BOOK')) return <Calendar className="w-3.5 h-3.5 text-success-700" />;
+  if (action.includes('LEAD')) return <UserCheck className="w-3.5 h-3.5 text-warning-700" />;
   if (action.includes('SCORE') || action.includes('ACTION')) return <Sparkles className="w-3.5 h-3.5 text-brand-700" />;
   return <Zap className="w-3.5 h-3.5 text-ivory-muted" />;
 }
@@ -23,7 +23,7 @@ function getActivityIcon(action: string) {
 export default function ActivityTimeline({ activities }: ActivityTimelineProps) {
   if (!activities || activities.length === 0) {
     return (
-      <div className="text-center py-8 text-xs text-ivory-faint">
+      <div className="text-center py-8 text-xs text-ivory-muted">
         No recent activities recorded yet.
       </div>
     );
@@ -50,7 +50,7 @@ export default function ActivityTimeline({ activities }: ActivityTimelineProps) 
             <div className="bg-canvas-raised rounded-lg p-2.5 w-full border border-bronze-faint text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-ivory">{act.action}</span>
-                <span className="text-[10px] text-ivory-faint">{timeStr}</span>
+                <span className="text-xs text-ivory-muted tabular-nums">{timeStr}</span>
               </div>
               <div className="text-ivory-muted mt-0.5 flex items-center gap-1.5">
                 <span className="font-medium text-brand-800">{act.actor}:</span>

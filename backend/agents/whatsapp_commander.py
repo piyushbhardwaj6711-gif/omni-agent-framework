@@ -46,6 +46,17 @@ _COMMAND_KEYWORDS_RE = re.compile(
 )
 
 
+# A planner classification cannot grant permission for an external action.
+_OUTBOUND_REQUEST = re.compile(
+    r"^(?:(?:hi|hey|pondo|please|pls|kindly|okay|ok|now|can you|could you|would you|i want you to|"
+    r"tell (?:my |the )?agent to|help me|go ahead and)[, ]+)*"
+    r"(?:send|message|text|whatsapp|ping|reply|tell|reach out|talk to|contact|ask|coordinate|"
+    r"follow[ -]?up|schedule|remind|negotiate|start (?:a )?(?:deal|negotiation)|"
+    r"order (?:my |the )?agent|update|change|lower|raise|close)\b|"
+    r"\b(?:bhej do|bhejo|baat karo|negotiat(?:e|ion) karo)\b|भेज दो|भेजो|बात करो", re.I)
+_DRAFT_REQUEST = re.compile(r"^(?:(?:can you|could you|please|help me|pls|kindly) )*(?:draft|write|compose|suggest|prepare a draft)\b", re.I)
+
+
 def looks_like_whatsapp_command(message_text: str, *, has_pending: bool = False) -> bool:
     if has_pending:
         return True
@@ -59,14 +70,11 @@ def looks_like_whatsapp_command(message_text: str, *, has_pending: bool = False)
 def _normalize_phone(raw: Optional[str]) -> Optional[str]:
     if not raw:
         return None
-    digits = "".join(c for c in str(raw) if c.isdigit())
-    if not digits:
+    from connectors.whatsapp.phones import e164
+    try:
+        return e164(raw)
+    except ValueError:
         return None
-    if len(digits) == 10 and digits[0] in "6789":
-        return f"+91{digits}"
-    if len(digits) >= 8:
-        return f"+{digits}"
-    return None
 
 
 def _clean_digits(raw: Optional[str]) -> str:
@@ -122,6 +130,10 @@ def _fallback_parse_command(
 
     if pending:
         merged = dict(pending)
+        if merged.get("action") == "SEND_WHATSAPP_MESSAGE" and not phone:
+            explicit = re.fullmatch(r"(?:say(?:ing)?|send|message|text)\s+(.+)", text.strip(), re.I)
+            if explicit:
+                merged["message_to_send"] = explicit[1].strip()
         if phone:
             merged["customer_phone"] = phone
         if asking:
@@ -147,7 +159,7 @@ def _fallback_parse_command(
         action = "UPDATE_DEAL"
     elif re.search(r"\b(negotiate|deal|close deal|bargain)\b", lower):
         action = "NEGOTIATE_DEAL"
-    elif re.search(r"\b(task|ask\b|schedule|follow\s*up|remind\w*|coordinate)\b", lower) and (phone or parsed_sched or re.search(r"\b(client|whatsapp|with|them|him|her|lead)\b", lower)):
+    elif re.search(r"\b(task|ask\b|schedule|follow\s*up|remind\w*|coordinate|agent\s+(?:on\s+whatsapp\s+)?to\s+confirm)\b", lower) and (phone or parsed_sched or re.search(r"\b(client|whatsapp|with|them|him|her|lead)\b", lower)):
         action = "CUSTOM_TASK"
     elif phone or re.search(r"\b(send|tell|reply|message|text|ping)\b", lower):
         action = "SEND_WHATSAPP_MESSAGE"
@@ -156,7 +168,9 @@ def _fallback_parse_command(
 
     # Extract explicit "saying ..." / ": ..." message body
     msg_to_send = None
-    m_msg = re.search(r"(?:saying|say|that|message|:)\s+[\"']?(.+?)[\"']?$", text, re.IGNORECASE)
+    m_msg = re.search(r"\b(?:saying|say)\s+[\"']?(.+?)[\"']?$", text, re.IGNORECASE)
+    if not m_msg:
+        m_msg = re.search(r"(?:\bthat|:)\s+[\"']?(.+?)[\"']?$", text, re.IGNORECASE)
     if action == "SEND_WHATSAPP_MESSAGE" and m_msg:
         msg_to_send = m_msg.group(1).strip()
 
@@ -224,9 +238,9 @@ def _resolve_customer_by_name_or_phone(
     if name and name.strip():
         needle = name.strip().lower()
         custs = db.query(WhatsAppCustomer).filter_by(workspace_id=workspace_id).all()
-        for c in custs:
-            if c.name and needle in c.name.lower():
-                return f"+{c.phone.lstrip('+')}", c.name
+        matches = [c for c in custs if c.name and c.name.strip().lower() == needle]
+        if len(matches) == 1:
+            return _normalize_phone("+" + matches[0].phone.lstrip("+")), matches[0].name
     return None, name
 
 
@@ -244,6 +258,25 @@ def execute_whatsapp_command(
         is_kill_switch_active,
         looks_like_kill_switch_command,
     )
+
+    def awaiting_review(review_id):
+        ctx_data.pop("pending_wa_order", None)
+        return AgentResponse(message="No message sent. Open WhatsApp Inbox → Review messages to check the number and approve or reject the proposed text.",
+            actions_taken=["proposed_whatsapp_followup"], metadata={"whatsapp_action": "REVIEW", "review_id": review_id})
+
+    # A negative instruction overrides both pending drafts and model routing.
+    text = " ".join((message_text or "").casefold().replace("’", "'").split())
+    if re.search(
+        r"\b(?:do not|don'?t|never|must not|should not|shouldn'?t|please stop|avoid|cancel)\s+"
+        r"(?:[a-z]+\s+){0,3}(?:send\w*|whatsapp|messag\w*|text\w*|contact\w*|follow[ -]?up|reach out|ping\w*|schedul\w*)\b|"
+        r"\b(?:no sending|no outreach|draft only|mat (?:bhej\w*|kar\w*)|nahi bhej\w*)\b|मत भेज", text
+    ):
+        ctx_data.pop("pending_wa_order", None)
+        return AgentResponse(message="No message sent or scheduled. I cleared the draft.",
+            actions_taken=["cancelled_whatsapp_draft"], metadata={"whatsapp_action": "CANCELLED"})
+    if re.search(r"(?<!\d)\+?\d{7,}\.\d+", text):
+        return AgentResponse(message="Please enter the full international phone number without decimals.",
+            actions_taken=["invalid_phone"], metadata={"whatsapp_action": "INVALID_PHONE"})
 
     ks_cmd = looks_like_kill_switch_command(message_text)
     if ks_cmd == "activate":
@@ -283,6 +316,33 @@ def execute_whatsapp_command(
             metadata={"whatsapp_action": "CANCELLED"},
         )
 
+    from agents.chat_activity import asks_status
+    if asks_status(message_text):
+        return AgentResponse(message="No message was sent by this check. Open the original chat to verify its status.", metadata={"send_status": "unverified"})
+
+    if _DRAFT_REQUEST.search(text) and (pending or looks_like_whatsapp_command(message_text)):
+        body = _fallback_parse_command(message_text).get("message_to_send")
+        return AgentResponse(message=("Draft only. Nothing sent.\n\n> " + body if body else
+                              "Nothing sent. What would you like the draft to say?"),
+                             metadata={"whatsapp_action": "DRAFT"})
+    if pending and _PHONE_RE.search(text):
+        if not re.fullmatch(r"(?:(?:to|on|number|phone|send to|their number is|the number is)[: ]+)?"
+                            r"\+?\d[\d -]{8,15}\d[.!]?", text) or pending.get("customer_phone"):
+            return AgentResponse(message="No message sent. Please give just the missing number, or cancel the draft before changing recipients.",
+                                 metadata={"whatsapp_action": "DRAFT", "pending": True})
+    if pending:
+        # Don't hand an unrelated turn to a planner which can complete and
+        # dispatch an old order, especially after the bridge reconnects.
+        details = _fallback_parse_command(message_text, pending=pending)
+        continuation = re.fullmatch(r"(?:go ahead|proceed|resume|continue)", text)
+        if details == pending and not continuation:
+            if not looks_like_whatsapp_command(message_text):
+                return None
+            return AgentResponse(
+                message="There’s an unfinished WhatsApp request. Please provide the missing details or cancel the draft before starting another.",
+                metadata={"whatsapp_action": "DRAFT", "pending": True},
+            )
+
     if not looks_like_whatsapp_command(message_text, has_pending=bool(pending)):
         return None
 
@@ -298,7 +358,7 @@ def execute_whatsapp_command(
             metadata={"whatsapp_action": "KILL_SWITCH_ACTIVE", "kill_switch_active": True},
         )
 
-    from connectors.whatsapp import bridge, deals, inbox, reports, scheduler, service as whatsapp_service
+    from connectors.whatsapp import bridge, deals, inbox, reports, reviews, scheduler, service as whatsapp_service
 
     db = open_session()
     if db is None:
@@ -316,7 +376,9 @@ def execute_whatsapp_command(
         convs_data = inbox.list_conversations(db, workspace_id, limit=10).get("conversations", [])
 
         plan: dict[str, Any] = {}
-        if gemini_provider.is_configured():
+        if pending:
+            plan = details
+        elif gemini_provider.is_configured():
             try:
                 plan = gemini_provider.plan_owner_command(
                     owner_message=message_text,
@@ -332,29 +394,24 @@ def execute_whatsapp_command(
         if not plan or not plan.get("action"):
             plan = _fallback_parse_command(message_text, pending=pending)
 
-        # Merge pending draft if user provided follow-up details
-        if pending and plan.get("action") in ("NEGOTIATE_DEAL", "CUSTOM_TASK", "SEND_WHATSAPP_MESSAGE", "NONE"):
-            merged = dict(pending)
-            for k in (
-                "customer_phone",
-                "customer_name",
-                "deal_title",
-                "task_goal",
-                "schedule_time_text",
-                "recurrence",
-                "interval_minutes",
-                "max_runs",
-                "asking_price",
-                "target_price",
-                "floor_price",
-                "terms",
-                "message_to_send",
-            ):
-                if plan.get(k) is not None:
-                    merged[k] = plan[k]
-            if plan.get("action") and plan["action"] != "NONE":
-                merged["action"] = plan["action"]
-            plan = merged
+        # The planner can classify intent but a phone number from its prompt,
+        # workspace inbox or training data is never authority to contact someone.
+        if str(plan.get("action")).upper() in {"SEND_WHATSAPP_MESSAGE", "CUSTOM_TASK", "NEGOTIATE_DEAL", "UPDATE_DEAL"}:
+            if not pending and not _OUTBOUND_REQUEST.search(text):
+                return AgentResponse(
+                    message="I haven't sent anything. Please give an explicit instruction with the recipient and the message or task.",
+                    metadata={"whatsapp_action": "NO_SEND"})
+            source = _fallback_parse_command(message_text, pending=pending)
+            matches = _PHONE_RE.findall(message_text)
+            if len(matches) > 1 or (matches and not _normalize_phone(matches[0])):
+                return AgentResponse(message="Please specify one valid international phone number.",
+                                     metadata={"whatsapp_action": "INVALID_PHONE"})
+            plan["customer_phone"] = source.get("customer_phone")
+            name = str(plan.get("customer_name") or "").strip()
+            if not pending and (not name or not re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message_text, re.I)):
+                plan["customer_name"] = None
+            if str(plan["action"]).upper() == "SEND_WHATSAPP_MESSAGE":
+                plan["message_to_send"] = source.get("message_to_send")
 
         # Deterministic supplement: if owner mentioned a schedule or recurrence phrase, ensure it's captured
         parsed_sched = scheduler.parse_schedule_expression(
@@ -645,7 +702,7 @@ def execute_whatsapp_command(
                 )
                 return AgentResponse(
                     message=(
-                        f"Scheduled! I'll remember and start the WhatsApp negotiation automatically at **{sched_parsed['next_run_display']}**{repeat_note}.\n\n"
+                        f"Negotiation scheduled. Personal WhatsApp requires approval for each message. Scheduled for **{sched_parsed['next_run_display']}**{repeat_note}.\n\n"
                         f"- **Client:** {target_name + ' · ' if target_name else ''}`{target_phone}`\n"
                         f"- **Deal:** {created['title']} (`{created['id']}`)\n"
                         f"- **Asking:** {_format_money(asking)} · **Target:** {_format_money(target)} · **Confidential Floor:** {_format_money(floor)}\n"
@@ -675,6 +732,8 @@ def execute_whatsapp_command(
                 use_template=use_tpl,
                 custom_opening=plan.get("message_to_send"),
             )
+            if launch.get("review_id"):
+                return awaiting_review(launch["review_id"])
             extra_sched_id = None
             if sched_parsed:
                 sched_mode = plan.get("recurrence") or sched_parsed["schedule_mode"]
@@ -771,8 +830,10 @@ def execute_whatsapp_command(
                 workspace_id=workspace_id,
                 connection_id=conn.id,
                 customer_id=customer.id,
-                agent_id=conn.agent_id,
+                agent_id=conn.agent_id, reopen=False,
             )
+            if reviews.stopped(db, customer) or conv.status in ("closed", "paused", "human_handling") or conv.handler_type == "human":
+                raise ValueError("This contact opted out or the thread is paused.")
             conv.subject = f"TASK: {task_goal[:220]}"
             conv.handler_type = "ai"
             conv.status = "active"
@@ -817,7 +878,7 @@ def execute_whatsapp_command(
                 ctx_data.pop("pending_wa_order", None)
                 return AgentResponse(
                     message=(
-                        f"Scheduled! I've added this task to **`{target_phone}`**'s single WhatsApp thread (`{conv.id}`) and will message them automatically at **{sched_parsed['next_run_display']}** (`{sched_rec['schedule_mode']}`).\n\n"
+                        f"Scheduled! I've added this task to **`{target_phone}`**'s single WhatsApp thread (`{conv.id}`) for review before personal WhatsApp sending at **{sched_parsed['next_run_display']}** (`{sched_rec['schedule_mode']}`).\n\n"
                         f"- **Task:** {task_goal}\n"
                         f"- **Schedule ID:** `{sched_rec['id']}`\n\n"
                         "PONDO will adapt to their language & replies, update your Customer Report automatically, and pause respectfully if they decline."
@@ -853,10 +914,11 @@ def execute_whatsapp_command(
                         "Let me know what works best for you!"
                     )
 
+            proposal = reviews.review_outreach(db, conn, customer, conv, opening_text, message_text + " " + task_goal)
+            if proposal:
+                return awaiting_review(proposal.id)
             resp = bridge.dispatch_whatsapp_text(conn, to_phone=digits, message=opening_text)
-            msg_id = (
-                resp.get("messages", [{}])[0].get("id") or f"wamid.task_{uuid.uuid4().hex[:10]}"
-            )
+            msg_id = bridge.accepted_id(resp)
             out_msg = WhatsAppMessage(
                 id=msg_id,
                 workspace_id=workspace_id,
@@ -938,7 +1000,7 @@ def execute_whatsapp_command(
             if not body:
                 ctx_data["pending_wa_order"] = {**plan, "customer_phone": target_phone, "customer_name": target_name}
                 return AgentResponse(
-                    message=f"What exact message should I send to `{target_phone}` on WhatsApp?",
+                    message=f"What exact message should I send to `{target_phone}` on WhatsApp? Reply with “say” followed by the message.",
                     actions_taken=["requested_message_body"],
                     metadata={"whatsapp_action": "SEND_WHATSAPP_MESSAGE", "pending": True},
                 )
@@ -952,12 +1014,13 @@ def execute_whatsapp_command(
                 workspace_id=workspace_id,
                 connection_id=conn.id,
                 customer_id=customer.id,
-                agent_id=conn.agent_id,
+                agent_id=conn.agent_id, reopen=False,
             )
+            proposal = reviews.review_outreach(db, conn, customer, conv, body, message_text)
+            if proposal:
+                return awaiting_review(proposal.id)
             resp = bridge.dispatch_whatsapp_text(conn, to_phone=digits, message=body)
-            msg_id = (
-                resp.get("messages", [{}])[0].get("id") or f"wamid.chat_{uuid.uuid4().hex[:10]}"
-            )
+            msg_id = bridge.accepted_id(resp)
             out_msg = WhatsAppMessage(
                 id=msg_id,
                 workspace_id=workspace_id,
@@ -996,6 +1059,7 @@ def execute_whatsapp_command(
 
         return None
     except Exception as exc:
+        ctx_data.pop("pending_wa_order", None)
         logger.exception("WhatsApp commander execution failed: %s", exc)
         return AgentResponse(
             message=f"I tried running that WhatsApp action but hit an error: {exc}",

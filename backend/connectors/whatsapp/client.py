@@ -9,10 +9,15 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
+from http.client import HTTPException
 from typing import Any, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from config.settings import settings
+from .phones import stored_phone
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +34,19 @@ class WhatsAppApiError(Exception):
         code: int = 0,
         subcode: Optional[int] = None,
         fbtrace_id: Optional[str] = None,
+        *,
+        status: int = 0,
+        retry_after: float = 0,
+        transient: Optional[bool] = None,
     ) -> None:
         super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+        default_retry = (
+            code in (0, 4, 17, 32, 613, 130429, 131016, 131056, 408, 429)
+            or status in (408, 429) or 500 <= (status or code) < 600
+        )
+        self.transient = default_retry if transient is None else transient
         self.message = message
         self.code = code
         self.subcode = subcode
@@ -46,9 +62,31 @@ class WhatsAppApiError(Exception):
 
 
 def _clean_phone(phone: str) -> str:
-    """Normalize phone number: digits only, strip leading '+'."""
-    digits = "".join(c for c in phone if c.isdigit())
-    return digits
+    try:
+        return stored_phone(phone)[1:]
+    except ValueError as exc:
+        raise WhatsAppApiError(str(exc), code=400) from exc
+
+
+def actionable_error(exc: WhatsAppApiError) -> str:
+    if exc.code in (190, 401, 403) or exc.status in (401, 403):
+        return "WhatsApp authorization expired or was denied. Reconnect in Connectors and check permissions."
+    if exc.code == 131047:
+        return "The reply window is closed. Send an approved WhatsApp template instead."
+    if exc.code in (429, 130429, 131056) or exc.status == 429:
+        return "WhatsApp is rate limiting sends. Wait before trying again."
+    return exc.message[:240]
+
+
+def accepted_id(response: dict[str, Any]) -> str:
+    messages = response.get("messages") if isinstance(response, dict) else None
+    item = messages[0] if isinstance(messages, list) and messages else None
+    mid = item.get("id") if isinstance(item, dict) else None
+    if not isinstance(mid, str) or not mid.strip() or len(mid) > 128:
+        logger.error("WhatsApp provider response omitted a valid message ID")
+        raise WhatsAppApiError("WhatsApp did not confirm delivery. Check the chat before retrying.",
+                               code=502, transient=False)
+    return mid.strip()
 
 
 class WhatsAppCloudClient:
@@ -79,7 +117,8 @@ class WhatsAppCloudClient:
                 return json.loads(resp_bytes.decode("utf-8")) if resp_bytes else {}
         except HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="replace")
-            logger.error("Meta Graph API error %d: %s", exc.code, error_body)
+            retry_after = (exc.headers or {}).get("Retry-After", "")
+            transient = None
             msg = f"Meta API HTTP {exc.code}"
             code = exc.code
             subcode = None
@@ -88,19 +127,24 @@ class WhatsAppCloudClient:
                 parsed = json.loads(error_body)
                 err_dict = parsed.get("error", {})
                 msg = err_dict.get("message") or msg
-                code = err_dict.get("code") or code
+                code = int(err_dict.get("code") or code)
+                if err_dict.get("is_transient") is True:
+                    transient = True
                 subcode = err_dict.get("error_subcode")
                 trace_id = err_dict.get("fbtrace_id")
             except Exception:
                 pass
             raise WhatsAppApiError(
-                message=msg, code=code, subcode=subcode, fbtrace_id=trace_id
+                message=msg, code=code, subcode=subcode, fbtrace_id=trace_id,
+                status=exc.code, transient=transient, retry_after=float(retry_after) if retry_after.isdigit() else 0,
             ) from exc
-        except URLError as exc:
-            logger.error("Network error connecting to Meta Graph API: %s", exc)
-            raise WhatsAppApiError(
-                f"Unable to reach Meta WhatsApp API: {exc.reason}"
-            ) from exc
+        except (OSError, HTTPException, ValueError) as exc:
+            # urlopen wraps connection failures in URLError. A read timeout after
+            # posting is ambiguous and blindly replaying it could charge twice.
+            ambiguous = method == "POST" and not isinstance(exc, (URLError, ConnectionRefusedError))
+            msg = ("WhatsApp did not confirm the send. Check the chat before retrying."
+                   if ambiguous else "Cannot reach WhatsApp. Check the connection and try again.")
+            raise WhatsAppApiError(msg, transient=not ambiguous) from exc
 
     def _execute_with_retry(
         self,
@@ -119,8 +163,11 @@ class WhatsAppCloudClient:
                 )
             except WhatsAppApiError as exc:
                 last_exc = exc
-                if exc.code in (0, 429, 500, 502, 503, 504) and attempt < max_attempts - 1:
-                    time.sleep(0.5 * (2**attempt))
+                logger.warning("Meta %s attempt=%s/%s status=%s code=%s subcode=%s trace=%s cause=%s",
+                               method, attempt+1, max_attempts, exc.status, exc.code, exc.subcode,
+                               exc.fbtrace_id, type(exc.__cause__).__name__)
+                if exc.transient and attempt < max_attempts - 1 and exc.retry_after <= 5:
+                    time.sleep(max(exc.retry_after, 0.5 * (2**attempt)))
                     continue
                 raise
         if last_exc:
@@ -135,7 +182,7 @@ class WhatsAppCloudClient:
         Returns verified phone metadata (display phone number, verified name).
         """
         # Testing shortcut for mock/offline unit tests
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return {
                 "id": phone_number_id,
                 "display_phone_number": "+91 99999 88888",
@@ -156,7 +203,7 @@ class WhatsAppCloudClient:
         redirect_uri: Optional[str] = None,
     ) -> dict[str, Any]:
         """Exchange Meta Embedded Signup OAuth code for a Business Access Token."""
-        if code.startswith("test_code_"):
+        if not settings.is_production and code.startswith("test_code_"):
             return {
                 "access_token": f"test_token_{code}",
                 "token_type": "bearer",
@@ -173,7 +220,7 @@ class WhatsAppCloudClient:
 
     def subscribe_app_to_waba(self, *, waba_id: str, access_token: str) -> bool:
         """Subscribe our Meta App to the WABA's webhook events."""
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return True
         url = f"{GRAPH_API_BASE}/{waba_id}/subscribed_apps"
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -184,7 +231,7 @@ class WhatsAppCloudClient:
         self, *, waba_id: str, access_token: str
     ) -> list[dict[str, Any]]:
         """List WhatsApp Business phone numbers registered under a WABA."""
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return [
                 {
                     "id": "PHONE_EMBEDDED_TEST",
@@ -202,7 +249,7 @@ class WhatsAppCloudClient:
         self, *, waba_id: str, access_token: str
     ) -> list[dict[str, Any]]:
         """List approved WhatsApp message templates for this WABA."""
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return [
                 {
                     "name": "hello_world",
@@ -232,11 +279,11 @@ class WhatsAppCloudClient:
             raise ValueError("Message body cannot be empty.")
 
         # Test shortcut
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return {
                 "messaging_product": "whatsapp",
                 "contacts": [{"input": target, "wa_id": target}],
-                "messages": [{"id": f"wamid.mock_{target}_{hash(message) % 1000000}"}],
+                "messages": [{"id": f"wamid.mock_{uuid.uuid4().hex}"}],
             }
 
         url = f"{GRAPH_API_BASE}/{phone_number_id}/messages"
@@ -270,11 +317,11 @@ class WhatsAppCloudClient:
         if not target:
             raise ValueError("Recipient phone number cannot be empty.")
 
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return {
                 "messaging_product": "whatsapp",
                 "contacts": [{"input": target, "wa_id": target}],
-                "messages": [{"id": f"wamid.mock_tpl_{target}"}],
+                "messages": [{"id": f"wamid.mock_tpl_{uuid.uuid4().hex}"}],
             }
 
         url = f"{GRAPH_API_BASE}/{phone_number_id}/messages"
@@ -305,7 +352,7 @@ class WhatsAppCloudClient:
         message_id: str,
     ) -> bool:
         """Mark a received message as read (blue checkmarks)."""
-        if access_token.startswith("test_token_") or access_token == "mock_token":
+        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return True
 
         url = f"{GRAPH_API_BASE}/{phone_number_id}/messages"

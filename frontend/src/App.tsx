@@ -1,13 +1,12 @@
 import { lazy, Suspense, useState } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
-import { LayoutGrid } from 'lucide-react';
 import Sidebar, { type View } from './shared/components/Sidebar';
 import TopBar from './shared/components/TopBar';
 import ModalSurface from './shared/components/ModalSurface';
 import ViewBoundary from './shared/components/ViewBoundary';
 import ViewSkeleton from './shared/components/ViewSkeleton';
 import HomeView from './features/home/HomeView';
-import ComingSoonView from './features/placeholder/ComingSoonView';
+import type { CustomerIntelligenceReport } from './services/connectorTypes';
 
 const ChatView = lazy(() => import('./features/chat/ChatView'));
 const DashboardView = lazy(() => import('./features/dashboard/DashboardView'));
@@ -28,12 +27,30 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   /** Bumped on every Home hand-off so ChatView mounts cleanly for the new prompt. */
   const [chatKey, setChatKey] = useState(0);
+  /** Customer report selected in WhatsApp Reports to prefill Automations scheduler. */
+  const [scheduleTarget, setScheduleTarget] = useState<CustomerIntelligenceReport | null>(null);
+  const [whatsappTab, setWhatsappTab] = useState<'inbox' | 'deals' | 'reports' | 'bulk' | 'reviews' | undefined>(undefined);
 
   const navigate = (view: View) => {
     if (view !== 'chat') {
       setChatPrompt(null);
     }
+    if (view !== 'whatsapp-inbox') {
+      setWhatsappTab(undefined);
+    }
     setActiveView(view);
+    setMobileNavOpen(false);
+  };
+
+  const openWhatsAppTab = (tab: 'inbox' | 'deals' | 'reports' | 'bulk' | 'reviews') => {
+    setWhatsappTab(tab);
+    setActiveView('whatsapp-inbox');
+    setMobileNavOpen(false);
+  };
+
+  const openScheduleForReport = (report: CustomerIntelligenceReport) => {
+    setScheduleTarget(report);
+    setActiveView('automations');
     setMobileNavOpen(false);
   };
 
@@ -102,7 +119,13 @@ export default function App() {
             onNavigate={navigate}
           />
 
-          <main className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 sm:px-6 sm:pt-6 xl:px-10 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <main
+            className={`min-h-0 flex-1 px-3 pt-4 sm:px-6 sm:pt-5 xl:px-10 [@media(min-width:640px)_and_(max-height:680px)]:sm:pt-3 ${
+              activeView === 'chat' || activeView === 'whatsapp-inbox'
+                ? 'overflow-hidden pb-3 sm:pb-5 [@media(min-width:640px)_and_(max-height:680px)]:pb-3'
+                : 'overflow-y-auto pb-[max(1rem,env(safe-area-inset-bottom))] [@media(min-width:640px)_and_(max-height:680px)]:pb-3'
+            }`}
+          >
               <motion.div
                 key={activeView === 'chat' ? `chat-${chatKey}` : activeView}
                 initial={{ y: 3 }}
@@ -123,6 +146,7 @@ export default function App() {
                     onAsk={askPondo}
                     onOpenChat={openExistingChat}
                     onNavigate={navigate}
+                    onOpenWhatsAppTab={openWhatsAppTab}
                   />
                 )}
 
@@ -144,7 +168,12 @@ export default function App() {
                 {activeView === 'agents' && <AgentsView />}
 
                 {activeView === 'whatsapp-inbox' && (
-                  <WhatsAppInbox onNavigate={navigate} />
+                  <WhatsAppInbox
+                    onNavigate={navigate}
+                    onScheduleCustomer={openScheduleForReport}
+                    initialTab={whatsappTab}
+                    onConsumeInitialTab={() => setWhatsappTab(undefined)}
+                  />
                 )}
 
                 {activeView === 'connectors' && (
@@ -152,15 +181,11 @@ export default function App() {
                 )}
 
                 {activeView === 'automations' && (
-                  <AutomationsView onNavigate={navigate} />
-                )}
-
-                {activeView === 'templates' && (
-                  <ComingSoonView
-                    icon={LayoutGrid}
-                    title="Templates"
-                    description="Ready-made playbooks for your industry — lead follow-ups, booking flows, outreach sequences and more. This area unlocks once the template library is connected."
+                  <AutomationsView
                     onNavigate={navigate}
+                    onOpenCustomerReports={() => openWhatsAppTab('reports')}
+                    prefillCustomer={scheduleTarget}
+                    onConsumePrefill={() => setScheduleTarget(null)}
                   />
                 )}
 

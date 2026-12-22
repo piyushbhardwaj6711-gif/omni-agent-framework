@@ -28,7 +28,11 @@ const __dirname = path.dirname(__filename);
 
 const HOST = process.env.WA_BRIDGE_HOST || '127.0.0.1';
 const PORT = Number(process.env.WA_BRIDGE_PORT || 8787);
-const BRIDGE_SECRET = process.env.WA_BRIDGE_SECRET || '';
+const BRIDGE_SECRET = (process.env.WA_BRIDGE_SECRET || '').trim();
+const production = process.env.NODE_ENV === 'production' || /^(prod|production)$/i.test(process.env.ESTATEIQ_ENVIRONMENT || '');
+if (!BRIDGE_SECRET && (production || !['localhost', '127.0.0.1', '::1'].includes(HOST))) {
+  throw new Error('Set WA_BRIDGE_SECRET before running the bridge in production or outside loopback.');
+}
 const BACKEND_URL = (process.env.PONDO_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
 const SESSIONS_ROOT = path.join(__dirname, 'sessions');
 
@@ -40,6 +44,8 @@ const logger = pino({ level: process.env.WA_BRIDGE_LOG_LEVEL || 'warn' });
 const sessions = new Map();
 /** @type {Set<string>} */
 const recentMsgIds = new Set();
+// Replay the original promise for retries, including an HTTP timeout after acceptance.
+const pendingSends = new Map();
 
 function sanitizeWorkspaceId(wsId) {
   return String(wsId || '').replace(/[^a-zA-Z0-9_-]/g, '');
@@ -106,19 +112,20 @@ async function forwardBridgeEvent(endpoint, payload) {
   if (BRIDGE_SECRET) {
     headers['X-Bridge-Secret'] = BRIDGE_SECRET;
   }
-  try {
-    const res = await fetch(`${BACKEND_URL}/api/connectors/whatsapp/bridge/${endpoint}`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      logger.warn({ status: res.status, txt, endpoint }, 'Backend bridge callback returned non-OK');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/connectors/whatsapp/bridge/${endpoint}`, {
+        method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(60000),
+      });
+      if (res.ok) return true;
+      logger.warn({ status: res.status, endpoint, attempt }, 'Backend bridge callback failed');
+      if (res.status < 500 && res.status !== 429) break;
+    } catch (err) {
+      logger.warn({ cause: err.name, endpoint, attempt }, 'Backend bridge callback unavailable');
     }
-  } catch (err) {
-    logger.warn({ err: String(err), endpoint }, 'Failed to notify PONDO backend from bridge');
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
   }
+  return false;
 }
 
 async function teardownSocket(workspaceId, { wipeAuth = false } = {}) {
@@ -308,6 +315,9 @@ async function startWorkspaceSession(
         return;
       }
 
+      if (isFatal) {
+        void forwardBridgeEvent('status-sync', { workspaceId: safeId, status: 'disconnected' });
+      }
       if (isLoggedOut) {
         entry.status = 'disconnected';
         entry.qrDataUrl = null;
@@ -339,6 +349,18 @@ async function startWorkspaceSession(
     }
   });
 
+  sock.ev.on('messages.update', updates => {
+    for (const { key, update } of updates) {
+      const status = { 0: 'failed', 3: 'delivered', 4: 'read', 5: 'read' }[update.status];
+      if (key?.fromMe && key.id && status) {
+        void forwardBridgeEvent('receipt', {
+          workspaceId: safeId, messageId: key.id, status,
+          error: status === 'failed' ? 'WhatsApp Web could not deliver the message. Check the recipient and session.' : null,
+        });
+      }
+    }
+  });
+
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' || !Array.isArray(messages)) return;
     for (const msg of messages) {
@@ -356,14 +378,17 @@ async function startWorkspaceSession(
           recentMsgIds.delete(first);
         }
 
-        const preferredJid = msg.key.remoteJidAlt || remoteJid;
+        // LIDs are not phone numbers. Only a phone-addressed JID is safe to reply to.
+        const preferredJid = [remoteJid, msg.key.remoteJidAlt].find(jid => jid?.endsWith('@s.whatsapp.net'))
+          || (remoteJid.endsWith('@lid') ? await sock.signalRepository?.lidMapping?.getPNForLID(remoteJid) : null);
         const fromDigits = extractPhoneFromJid(preferredJid);
         if (!fromDigits) continue;
 
         const text = extractMessageText(msg).trim();
         if (!text) continue;
 
-        await forwardBridgeEvent('inbound', {
+        const forwarded = await forwardBridgeEvent('inbound', {
+          quotedId: msg.message?.extendedTextMessage?.contextInfo?.stanzaId || null,
           workspaceId: safeId,
           messageId: msgId,
           fromPhone: fromDigits,
@@ -372,6 +397,7 @@ async function startWorkspaceSession(
           text,
           timestamp: String(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
         });
+        if (!forwarded) recentMsgIds.delete(msgId);
       } catch (err) {
         logger.warn({ err: String(err) }, 'Error handling inbound Baileys message');
       }
@@ -485,6 +511,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && action === 'send') {
         const body = await readJsonBody(req);
         const s = sessions.get(wsId);
+        if (s && ['connecting', 'initializing', 'reconnecting'].includes(s.status)) {
+          return sendJson(res, 503, { error: 'WhatsApp Web is reconnecting.' });
+        }
         if (!s || s.status !== 'connected' || !s.sock) {
           return sendJson(res, 409, { error: 'WhatsApp personal session is not connected.' });
         }
@@ -493,11 +522,28 @@ const server = http.createServer(async (req, res) => {
         if (!rawTo || !text) {
           return sendJson(res, 400, { error: 'toPhone and message are required.' });
         }
-        const targetJid = rawTo.includes('@') ? rawTo : `${cleanPhoneDigits(rawTo)}@s.whatsapp.net`;
-        const sent = await s.sock.sendMessage(targetJid, { text });
+        if (!/^\+?[1-9][0-9]{7,14}$/.test(rawTo) || text.length > 4096) {
+          return sendJson(res, 400, { error: 'Use an international number and a message of 1 to 4096 characters.' });
+        }
+        const targetJid = `${cleanPhoneDigits(rawTo)}@s.whatsapp.net`;
+        const key = body.requestId && `${wsId}:${body.requestId}`;
+        let operation = key && pendingSends.get(key);
+        if (!operation) {
+          operation = s.sock.sendMessage(targetJid, { text });
+          if (key) {
+            pendingSends.set(key, operation);
+            setTimeout(() => pendingSends.delete(key), 180000).unref();
+            operation.catch(err => {
+              const code = err?.output?.statusCode;
+              if ([429, 503].includes(code)) pendingSends.delete(key);
+            });
+          }
+        }
+        const sent = await operation;
+        if (!sent?.key?.id) return sendJson(res, 502, { error: 'Send was not acknowledged.' });
         return sendJson(res, 200, {
           ok: true,
-          messageId: sent?.key?.id || `waweb_${Date.now()}`,
+          messageId: sent.key.id,
           status: 'sent',
         });
       }

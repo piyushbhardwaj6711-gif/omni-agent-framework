@@ -23,41 +23,46 @@ interface CapabilityCard {
   description: string;
   icon: any;
   category: string;
-  stage: 'Phase 1-3' | 'Phase 4-6' | 'Phase 7-9';
+  stage: 'Built (Preview)' | 'In Workspace' | 'Planned (V2–V5)';
+  availabilityLabel: string;
   features: string[];
 }
 
 const CAPABILITIES: CapabilityCard[] = [
   {
-    title: 'WhatsApp Business Cloud API',
-    description: 'Direct Meta Cloud API webhook with 24-hr messaging window, media handling, and automated templates.',
+    title: 'WhatsApp Channels (Linked Device & Cloud API)',
+    description: 'Connectors supports Personal WhatsApp Linked Device and Meta Cloud API configuration, plus Inbox handoff and STOP compliance.',
     icon: MessageSquare,
     category: 'Omnichannel',
-    stage: 'Phase 1-3',
-    features: ['HSM Templates', 'Interactive Buttons', 'DND Compliance', 'Media Broadsheet Sharing'],
+    stage: 'In Workspace',
+    availabilityLabel: 'Available in Connectors & Inbox (mocked in preview)',
+    features: ['Inbox & Human Handoff', 'Opt-out (STOP) Hold', 'Review-Gated Sends', 'Cloud API Setup'],
   },
   {
     title: 'Bi-Directional CRM Sync',
-    description: 'Zero-code adapters for LeadSquared, Sell.Do, Zoho, Salesforce and HubSpot with event deduplication.',
+    description: 'External adapters for LeadSquared, Sell.Do, Zoho, Salesforce and HubSpot with event deduplication.',
     icon: Database,
     category: 'Integrations',
-    stage: 'Phase 1-3',
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned external integration',
     features: ['Real-time Webhooks', 'Stage Transitions', 'Activity Logging', 'Task Auto-creation'],
   },
   {
     title: 'Voice AI & Telephony',
-    description: 'Autonomous conversational voice agent powered by Whisper + low-latency TTS for instant outbound call qualification.',
+    description: 'Autonomous conversational voice agent powered by Whisper + low-latency TTS for outbound call qualification.',
     icon: PhoneCall,
     category: 'Omnichannel',
-    stage: 'Phase 4-6',
-    features: ['Exotel/Twilio Bridge', 'Objection Analysis', 'Talk-to-Listen Ratio', 'Live Agent Transfer'],
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned capability',
+    features: ['Telephony Bridge', 'Objection Analysis', 'Talk-to-Listen Ratio', 'Live Agent Transfer'],
   },
   {
     title: 'Multi-Agent LangGraph Core',
     description: 'Supervisor-specialist agent network: Property Search, Knowledge RAG, Negotiation, and Finance specialists.',
     icon: Cpu,
     category: 'Agent System',
-    stage: 'Phase 4-6',
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned expansion (single-agent builder active now)',
     features: ['State Checkpointing', 'Human-in-the-loop Interrupts', 'SSE Streaming', 'Step & Token Budgets'],
   },
   {
@@ -65,7 +70,8 @@ const CAPABILITIES: CapabilityCard[] = [
     description: 'LightGBM + PyTorch Tabular ensemble with Optuna tuning and isotonic calibration for 30/60/90-day purchase prediction.',
     icon: BrainCircuit,
     category: 'Machine Learning',
-    stage: 'Phase 4-6',
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned ML pipeline',
     features: ['SHAP Global & Local', 'Brier Score ECE < 0.05', 'Festive Seasonality', 'Fairness Slices'],
   },
   {
@@ -73,55 +79,62 @@ const CAPABILITIES: CapabilityCard[] = [
     description: 'T-Learner and Contextual Bandits to optimize Expected Profit: EP(i, a) = P(convert|i, a) × NetValue(i) - Cost(a).',
     icon: TrendingUp,
     category: 'Decision Engine',
-    stage: 'Phase 7-9',
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned capability',
     features: ['Counterfactual Policy', 'Dynamic Discount Advisor', 'Inventory Cost Balancing', 'OR-Tools Allocation'],
   },
   {
     title: 'Two-Tower Property Matcher',
-    description: 'Deep neural retrieval comparing buyer intent embeddings with property inventory vectors in pgvector.',
+    description: 'Deep neural retrieval comparing buyer intent embeddings with property inventory vectors.',
     icon: Target,
     category: 'Machine Learning',
-    stage: 'Phase 4-6',
-    features: ['HNSW Indexing', 'Cross-Encoder Rerank', 'Strict Constraint Filtering', 'Cold-Start Fallback'],
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned capability',
+    features: ['Vector Indexing', 'Cross-Encoder Rerank', 'Strict Constraint Filtering', 'Cold-Start Fallback'],
   },
   {
-    title: 'Event-Driven Drip Nurture',
-    description: 'Proactive background nurture via Celery + Redis triggered by price drops, new inventory, or cooling signals.',
+    title: 'Scheduled Follow-Ups & Nurture',
+    description: 'Task & recurring follow-up scheduling with human approval queueing, customer reports, and opt-out suppression.',
     icon: Clock,
     category: 'Automation',
-    stage: 'Phase 1-3',
-    features: ['Quiet-Hours Respect', 'Frequency Capping', 'Decay Curves', 'Opt-out Engine'],
+    stage: 'Built (Preview)',
+    availabilityLabel: 'Active in Automations (requires approval)',
+    features: ['IST Schedule Picker', 'Approval Queueing', 'Opt-Out Suppression', 'Emergency Kill Switch'],
   },
   {
     title: 'Revenue Simulator & Forecast',
     description: 'Monte Carlo pipeline forecast with what-if sensitivity sliders (response latency, discount elasticity).',
     icon: BarChart3,
     category: 'Intelligence',
-    stage: 'Phase 7-9',
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned capability',
     features: ['Confidence Intervals', 'Cohort Decay Analysis', 'Lead Source Attribution', 'CAC Payback Estimation'],
   },
   {
     title: 'Human-in-the-Loop Policy Gate',
-    description: 'Zero autonomous commitments: discounts, price modifications, and payment links require manager sign-off.',
+    description: 'Operator safety controls already active in workspace: message approvals, deal price floors, handoff, and Kill AI.',
     icon: ShieldAlert,
     category: 'Governance',
-    stage: 'Phase 1-3',
-    features: ['T0-T4 Risk Tiers', 'Maker-Checker Workflows', 'Audit Replay', 'Cryptographic Proof'],
+    stage: 'In Workspace',
+    availabilityLabel: 'Active in Review messages & Inbox',
+    features: ['Message Review Queue', 'Deal Price Floor Limits', 'STOP Opt-Out Hold', 'Global AI Kill Switch'],
   },
   {
-    title: 'Multi-Tenant SaaS Isolation',
-    description: 'Postgres Row-Level Security (RLS) ensuring strict isolation across developers, brokerages, and channel partners.',
+    title: 'Workspace Auth & RBAC',
+    description: 'Workspace session management, user/password auth, roles/permissions, and isolated demo/preview mode.',
     icon: Layers,
     category: 'Platform Core',
-    stage: 'Phase 1-3',
-    features: ['Tenant Namespacing', 'Role-Based Access (RBAC)', 'Per-Tenant Model Tuners', 'DPDP 2023 Compliance'],
+    stage: 'In Workspace',
+    availabilityLabel: 'Active in Settings (when auth enabled)',
+    features: ['Workspace Scoping', 'Role-Based Access', 'Session Revocation', 'Demo Fallback Mode'],
   },
   {
     title: 'Multi-Business Operating Layer',
-    description: 'The horizontal business operating architecture designed to extend PONDO capabilities to adjacent verticals.',
+    description: 'Horizontal business operating architecture planned to extend PONDO capabilities to adjacent verticals.',
     icon: Building2,
     category: 'Platform Vision',
-    stage: 'Phase 7-9',
+    stage: 'Planned (V2–V5)',
+    availabilityLabel: 'Planned platform vision',
     features: ['Swappable Domain Packs', 'Generic Action Protocol', 'Universal CRM Connectors', 'Enterprise Orchestrator'],
   },
 ];
@@ -144,24 +157,22 @@ export default function VisionView() {
             </span>
           </h1>
 
-          <p className="text-sm sm:text-base text-ivory-muted leading-relaxed font-light">
-            PONDO V0 demonstrates the fundamental truth: <strong className="text-ivory">raw inquiries can be autonomously understood, grounded in real inventory, and converted into prioritized business opportunities</strong>. Below is the planned architecture progression from V0 Demo to the full Enterprise Platform.
+          <p className="text-sm sm:text-base text-ivory-muted leading-relaxed">
+            PONDO combines working local workspace workflows (chat, assisted WhatsApp Inbox, review-gated bulk/scheduled sends, deals, Connectors setup, and safety controls) with planned multi-tenant and ML milestones below. Note: synthetic previews run with mocked delivery enabled.
           </p>
 
-          <div className="pt-2 flex flex-wrap items-center gap-3 text-xs text-ivory-faint">
+          <div className="pt-2 flex flex-wrap items-center gap-3 text-xs text-ivory-muted">
             <span className="flex items-center gap-1 font-semibold text-ivory">
-              <CheckCircle2 className="w-4 h-4 text-success-400" /> V0 Demo Built
+              <CheckCircle2 className="w-4 h-4 text-success-700" /> V0 Demo Foundation
             </span>
             <span>→</span>
-            <span>V1 Assistant</span>
+            <span className="font-semibold text-brand-800">V1 Assisted Workspace (Current)</span>
             <span>→</span>
-            <span>V2 Platform</span>
+            <span>V2 Platform &amp; CRMs</span>
             <span>→</span>
             <span>V3 Multi-Tenant SaaS</span>
             <span>→</span>
-            <span>V4 Multi-Agent</span>
-            <span>→</span>
-            <span>V5 AI OS</span>
+            <span>V4-V5 AI OS</span>
           </div>
         </div>
 
@@ -178,36 +189,41 @@ export default function VisionView() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
           {[
             {
               step: 'V0',
               title: 'Interactive Demo',
-              desc: 'Grounded Hinglish NLU, Pune mock inventory, calibrated lead scoring, salesperson dashboard.',
-              current: true,
+              desc: 'Grounded Hinglish NLU, inventory cards, lead scoring, simulated snapshot fallback.',
+              statusLabel: 'Completed',
+              current: false,
             },
             {
               step: 'V1',
-              title: 'Sales Assistant',
-              desc: 'WhatsApp Cloud API integration, Google Calendar sync, single-broker production deployment.',
-              current: false,
+              title: 'Assisted Sales Workspace',
+              desc: 'WhatsApp Inbox & Handoff, Linked Device & Cloud API connector setup, Deals, Schedules, Review queue, Auth/RBAC (unattended auto-send & external Calendar remain gated/planned).',
+              statusLabel: 'Current',
+              current: true,
             },
             {
               step: 'V2',
               title: 'Real Estate Platform',
-              desc: 'Postgres pgvector hybrid RAG, CRM bi-directional sync (LeadSquared, Sell.Do), RERA document ingest.',
+              desc: 'Vector RAG document search, external CRM sync (LeadSquared, Sell.Do, Salesforce), Calendar sync.',
+              statusLabel: 'Planned',
               current: false,
             },
             {
               step: 'V3',
               title: 'Multi-Tenant SaaS',
-              desc: 'Row-Level Security, custom tenant branding, broker assignment algorithms, automated billing.',
+              desc: 'Multi-org tenant controls, custom branding, broker assignment rules, subscription billing.',
+              statusLabel: 'Planned',
               current: false,
             },
             {
               step: 'V4-V5',
               title: 'Multi-Agent AI OS',
-              desc: 'LangGraph multi-agent network, Causal Uplift ML, cross-industry domain packs.',
+              desc: 'Multi-specialist LangGraph orchestration, causal uplift models, Voice AI, adjacent industry packs.',
+              statusLabel: 'Planned',
               current: false,
             },
           ].map((item, idx) => (
@@ -220,7 +236,7 @@ export default function VisionView() {
               }`}
             >
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className={`text-xs font-black px-2 py-0.5 rounded ${
                     item.current
                       ? 'bg-brand-500 text-ink'
@@ -228,35 +244,33 @@ export default function VisionView() {
                   }`}>
                     {item.step}
                   </span>
-                  {item.current && (
-                    <span className="text-[10px] font-bold text-brand-800 uppercase tracking-wider">
-                      Current
-                    </span>
-                  )}
+                  <span className={`text-xs font-bold uppercase tracking-wider ${item.current ? 'text-brand-800' : 'text-ivory-muted'}`}>
+                    {item.statusLabel}
+                  </span>
                 </div>
                 <h3 className="text-sm font-bold text-ivory mt-2">{item.title}</h3>
                 <p className="text-xs text-ivory-muted mt-1 leading-relaxed">{item.desc}</p>
               </div>
 
-              <div className="mt-4 pt-2 border-t border-bronze-faint flex items-center text-[10px] font-semibold text-ivory-faint">
-                <span>Phase {idx * 2}</span>
+              <div className="mt-4 pt-2 border-t border-bronze-faint flex items-center text-xs font-semibold text-ivory-muted">
+                <span>Stage {idx}</span>
               </div>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Grid of 12 Future Capabilities */}
+      {/* Grid of 12 Capabilities & Roadmap Scope */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-xl font-bold text-ivory">12 Core Future Capabilities</h2>
+            <h2 className="text-xl font-bold text-ivory">Workspace &amp; Planned Capabilities</h2>
             <p className="text-xs text-ivory-muted mt-0.5">
-              Architectural components specified in the PONDO Master Build Brief
+              Reconciled view of what exists in the workspace versus planned future milestones
             </p>
           </div>
           <Badge variant="default" size="sm">
-            Architected for V1 - V5
+            Current + V2–V5 Roadmap
           </Badge>
         </div>
 
@@ -271,10 +285,10 @@ export default function VisionView() {
               >
                 <div>
                   <div className="flex items-center justify-between mb-3">
-                    <div className="p-2.5 rounded-xl bg-brand-500/10 text-brand-400 border border-brand-500/20">
+                    <div className="p-2.5 rounded-xl bg-brand-100 text-brand-800 border border-brand-200">
                       <Icon className="w-5 h-5" />
                     </div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-canvas-raised text-ivory-muted border border-bronze-faint">
+                    <span className="text-xs font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded bg-canvas-raised text-ivory-muted border border-bronze-faint">
                       {cap.stage}
                     </span>
                   </div>
@@ -299,10 +313,10 @@ export default function VisionView() {
                   </div>
                 </div>
 
-                <div className="mt-5 pt-3 border-t border-bronze-faint flex flex-wrap items-center justify-between gap-2 text-xs text-ivory-faint">
+                <div className="mt-5 pt-3 border-t border-bronze-faint flex flex-wrap items-center justify-between gap-2 text-xs text-ivory-muted">
                   <span>{cap.category}</span>
                   <span className="text-brand-800 font-medium flex items-center gap-1">
-                    Spec Ready <ArrowRight className="w-3 h-3" />
+                    {cap.availabilityLabel} <ArrowRight className="w-3 h-3" />
                   </span>
                 </div>
               </motion.div>

@@ -21,7 +21,7 @@ export default function AuthLayout({ children, footerNote }: AuthLayoutProps) {
         <div className="absolute -bottom-64 right-1/4 w-[680px] h-[680px] rounded-full bg-[radial-gradient(circle,rgba(217,162,74,0.10),transparent_65%)] blur-3xl" />
       </div>
 
-      <header className="relative z-10 px-6 sm:px-10 pt-7">
+      <header className="relative z-10 px-6 sm:px-10 pt-4 [@media(min-height:700px)]:pt-5">
         <div className="flex items-center gap-2.5">
           <PondoMark size="sm" />
           <span className="text-xl font-bold tracking-tight text-ivory">
@@ -30,22 +30,22 @@ export default function AuthLayout({ children, footerNote }: AuthLayoutProps) {
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-10 sm:py-14">
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-4 sm:py-5 [@media(min-height:700px)]:py-6">
         <div
           className="w-full max-w-[430px]"
         >
-          <div className="rounded-3xl border border-bronze bg-canvas-overlay/95 backdrop-blur shadow-card p-6 sm:p-8">
+          <div className="rounded-3xl border border-bronze bg-canvas-overlay/95 backdrop-blur shadow-card p-5 sm:p-6 [@media(min-height:700px)]:sm:p-7">
             {children}
           </div>
           {footerNote && (
-            <p className="mt-5 text-center text-[11px] leading-relaxed text-ivory-faint">
+            <p className="mt-3 text-center text-xs leading-relaxed text-ivory-muted">
               {footerNote}
             </p>
           )}
         </div>
       </main>
 
-      <footer className="relative z-10 px-6 pb-6 text-center text-[11px] text-ivory-faint">
+      <footer className="relative z-10 px-6 pb-4 text-center text-xs text-ivory-muted">
         Private workspace · Sessions rotate automatically
       </footer>
     </div>

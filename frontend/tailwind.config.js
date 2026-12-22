@@ -7,43 +7,44 @@ export default {
   theme: {
     extend: {
       colors: {
-        // PONDO light identity
-        // canvas = warm cream backgrounds, ivory = ink text, brand = gold accent,
-        // peach = soft warm accent, bronze = hairlines and borders, ink = text on gold.
+        // PONDO warm executive light identity
+        // canvas = crisp warm stone backgrounds, soft/overlay = pure white cards,
+        // ivory = obsidian charcoal ink, brand = burnished amber gold, bronze = crisp hairlines.
         canvas: {
-          DEFAULT: '#F7F2E9', // warm cream — primary background
-          deep: '#F1EADF',    // recessed areas (inputs, code wells)
-          soft: '#FFFDF9',    // near-white — sidebar / panels
-          raised: '#F5EEE2',  // elevated hovers, pills
-          overlay: '#FFFCF7', // cards and elevated surfaces
+          DEFAULT: '#F4F1EA', // warm stone — primary workspace canvas
+          deep: '#EAE5DB',    // recessed wells (code wells, secondary inputs)
+          soft: '#FFFFFF',    // pure white — sidebar / panels / primary inputs
+          raised: '#EFEAE0',  // hover states, subtle pills
+          overlay: '#FFFFFF', // crisp elevated cards
         },
         bronze: {
-          DEFAULT: '#E7DDCE', // warm hairline — borders
-          light: '#D6C7B2',   // hover borders
-          faint: '#F0E8DC',   // subtle dividers
+          DEFAULT: '#D8CFC1', // clear hairline — borders
+          light: '#BFB3A1',   // hover & input borders
+          faint: '#EAE4D8',   // subtle internal dividers
         },
         ivory: {
-          DEFAULT: '#28221C', // primary ink text
-          muted: '#6D6358',   // secondary text
-          faint: '#71665A',   // tertiary text / timestamps on cream surfaces
+          DEFAULT: '#181512', // primary ink text (~17.4:1 on white)
+          muted: '#474038',   // secondary text (~9.4:1 on white)
+          faint: '#574F45',   // tertiary metadata (~7.2:1 on white — AA/AAA safe)
         },
         ink: {
-          DEFAULT: '#241F19', // readable text on gold surfaces
-          muted: '#4A4138',
+          DEFAULT: '#181512', // crisp dark text on gold surfaces
+          muted: '#3E362E',
         },
         brand: {
-          // Warm gold — primary accent
-          50: '#FEFAF2',
-          100: '#FBF0DA',
-          200: '#F6E2BC',
-          300: '#9C6A12',
-          400: '#B47A1D',
-          500: '#D9A24A',
-          600: '#B8801F',
-          700: '#956616',
-          800: '#744E12',
-          900: '#55390E',
-          950: '#2F1F07',
+          // Burnished amber gold — primary accent with AA/AAA text steps
+          50: '#FEF9EE',
+          100: '#FBEFD5',
+          200: '#F5DFB0',
+          300: '#8C5808',
+          400: '#8C5808',     // accessible on white/light surfaces (>= 5.8:1)
+          500: '#D99B2B',     // rich gold CTA fill (paired with ink #181512 >= 7.5:1)
+          hover: '#E5AD44',   // bright gold CTA hover fill (paired with ink #181512 >= 9.2:1)
+          600: '#9E660B',
+          700: '#754705',     // >= 7.4:1 on white, >= 6.4:1 on brand-100
+          800: '#5B3502',     // >= 9.8:1 on white & brand-100
+          900: '#3D2200',
+          950: '#241400',
         },
         peach: {
           // Soft peach — secondary accent
@@ -51,39 +52,40 @@ export default {
           100: '#FCF0E1',
           200: '#F8E3CA',
           300: '#F2D3AC',
-          400: '#EABE8C',
+          400: '#9C5E2A',
           500: '#DFA66F',
-          600: '#C78752',
-          700: '#A66A3D',
-          800: '#7E4F2D',
-          900: '#5A3820',
+          600: '#9C5E2A',
+          700: '#7E491E',
+          800: '#5E3412',
+          900: '#42230A',
         },
         success: {
-          // Warm sage green — kept muted to stay on-palette
-          100: '#EAF2E7',
-          200: '#D8E6D3',
-          400: '#3F7A4C',
-          500: '#5E9167',
-          600: '#4A7A55',
-          700: '#365D40',
+          // Crisp forest emerald
+          100: '#E8F5EC',
+          200: '#C6E6CF',
+          400: '#1D6B3A',     // >= 6.4:1 on success-100 & white
+          500: '#227A43',
+          600: '#1A5E34',
+          700: '#14532D',
         },
         warning: {
-          // Warm amber
-          100: '#FBF1DC',
-          200: '#F6E3BF',
-          400: '#94651A',
-          500: '#C99A55',
-          600: '#A67C3F',
-          700: '#7D5D2D',
+          // Deep amber-ochre
+          100: '#FEF3D6',
+          200: '#F9DE9D',
+          300: '#784400',
+          400: '#854F00',     // >= 5.9:1 on warning-100 & white
+          500: '#9A5D00',
+          600: '#7D4A00',
+          700: '#6E3F00',
         },
         danger: {
-          // Warm rose — no cool reds
-          100: '#FBEAE6',
-          200: '#F6D6CF',
-          400: '#B4452F',
-          500: '#CE6B59',
-          600: '#AE5242',
-          700: '#823C30',
+          // Clear crimson-rose
+          100: '#FDE8E6',
+          200: '#F8C8C4',
+          400: '#A32219',     // >= 6.3:1 on danger-100 & white
+          500: '#B92B20',
+          600: '#9E2118',
+          700: '#7F1912',
         },
       },
       fontFamily: {

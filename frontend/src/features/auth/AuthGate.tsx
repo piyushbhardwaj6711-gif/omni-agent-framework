@@ -74,7 +74,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         action={
           <button
             onClick={retryBootstrap}
-            className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-400 transition-colors"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-hover transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             Try again

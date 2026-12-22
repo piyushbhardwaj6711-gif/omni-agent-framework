@@ -45,6 +45,7 @@ def _is_public(path: str) -> bool:
     if path in {
         f"{settings.api_prefix}/connectors/whatsapp/webhook",
         f"{settings.api_prefix}/connectors/whatsapp/bridge/inbound",
+        f"{settings.api_prefix}/connectors/whatsapp/bridge/receipt",
         f"{settings.api_prefix}/connectors/whatsapp/bridge/status-sync",
     }:
         return True

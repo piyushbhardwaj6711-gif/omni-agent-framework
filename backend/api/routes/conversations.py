@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from api.middleware import get_tenant_context
-from application.conversation_service import conversation_service
+from application.conversation_service import ConversationNotFound, conversation_service
 from application.workspace_suggestions import get_workspace_suggestions
 from core.types import ConversationId, TenantContext
 
@@ -126,9 +126,10 @@ def send_message(
         conv = conversation_service.start_conversation(tenant_id=tenant_ctx.tenant_id)
         cid = conv.id
 
-    result = conversation_service.process_message(
-        conversation_id=cid,
-        message_text=text,
-        tenant_id=tenant_ctx.tenant_id,
-    )
+    try:
+        result = conversation_service.process_message(
+            conversation_id=cid, message_text=text, tenant_id=tenant_ctx.tenant_id,
+        )
+    except ConversationNotFound as exc:
+        raise HTTPException(404, "Conversation not found") from exc
     return _format_send_response(result)

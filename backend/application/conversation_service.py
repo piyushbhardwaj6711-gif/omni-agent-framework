@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
+
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import update
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from agents.base import AgentContext, agent_registry
+from agents import chat_activity
+from agents.base import AgentContext, AgentResponse, agent_registry
 from application.lead_service import lead_service
 from core.events import event_bus
 from core.observability import ActivityLog, activity_logger
 from core.types import AgentId, ConversationId, LeadId, TenantId
-from db.base import open_session, utcnow
+from db.base import get_engine, open_session, utcnow
 from db.models import ChatSession
 from domains.real_estate.mock_data import DEMO_TENANT_ID
 from domains.real_estate.models import (
@@ -21,6 +26,13 @@ from domains.real_estate.models import (
     Message,
     MessageRole,
 )
+
+
+logger = logging.getLogger(__name__)
+
+
+class ConversationNotFound(LookupError):
+    """The requested chat does not exist in this workspace."""
 
 
 def _summarize_chat_title(messages: list[Message]) -> str:
@@ -56,7 +68,21 @@ class ConversationService:
         if session is None:
             return
         try:
+            if len(conv.messages) > 1:
+                # Serialize updates across workers. Don't replace turns written
+                # while a slower model or provider call was in progress.
+                session.execute(update(ChatSession).where(
+                    ChatSession.id == str(conv.id), ChatSession.workspace_id == str(conv.tenant_id)
+                ).values(message_count=ChatSession.message_count))
             row = session.get(ChatSession, str(conv.id))
+            if row and row.workspace_id != str(conv.tenant_id):
+                raise ValueError("Conversation is outside the active workspace.")
+            if row and row.message_count > len(conv.messages) - 2:
+                stored = [Message.model_validate(m) for m in row.messages_json]
+                known = {m.id for m in stored}
+                conv.messages = stored + [m for m in conv.messages[-2:] if m.id not in known]
+                ctx_data = {**(row.context_json or {}), **ctx_data}
+            ctx_data = jsonable_encoder(ctx_data)
             msgs_json = [m.model_dump(mode="json") for m in conv.messages]
             title = _summarize_chat_title(conv.messages)
             preview = _summarize_chat_preview(conv.messages)
@@ -76,7 +102,6 @@ class ConversationService:
                 )
                 session.add(row)
             else:
-                row.workspace_id = str(conv.tenant_id)
                 row.lead_id = str(conv.lead_id) if conv.lead_id else None
                 row.title = title
                 row.preview = preview
@@ -88,6 +113,8 @@ class ConversationService:
             session.commit()
         except Exception:
             session.rollback()
+            logger.exception("Failed to save web chat %s", conv.id)
+            raise
         finally:
             session.close()
 
@@ -191,7 +218,7 @@ class ConversationService:
 
     def start_conversation(self, tenant_id: TenantId = DEMO_TENANT_ID) -> Conversation:
         """Initialize a new conversation with a context-aware welcome prompt."""
-        cid = ConversationId(f"conv-{uuid.uuid4().hex[:8]}")
+        cid = ConversationId(f"conv-{uuid.uuid4().hex}")
 
         from application.workspace_suggestions import get_workspace_suggestions
 
@@ -246,10 +273,7 @@ class ConversationService:
 
         self._conversations[cid] = conv
         self._context_store[cid] = {
-            "customer_profile": {
-                "name": "Gaurav Kulkarni",
-                "phone": "+91-9823012345",
-            },
+            "customer_profile": {},
             "matched_properties": [],
         }
         self._persist_session(conv, self._context_store[cid])
@@ -270,6 +294,8 @@ class ConversationService:
     def get_conversation(
         self, conversation_id: ConversationId, tenant_id: Optional[TenantId] = None
     ) -> Optional[Conversation]:
+        if get_engine() is not None:
+            return self._load_session_from_db(str(conversation_id), tenant_id=str(tenant_id) if tenant_id else None)
         conv = self._conversations.get(conversation_id)
         if conv is not None:
             if tenant_id and str(conv.tenant_id) != str(tenant_id):
@@ -288,10 +314,7 @@ class ConversationService:
         """Process incoming user prompt, invoke WhatsApp Commander or SalesAgent, update CRM lead and audit log."""
         conv = self.get_conversation(conversation_id, tenant_id=tenant_id)
         if not conv:
-            conv = self.start_conversation(tenant_id=tenant_id or DEMO_TENANT_ID)
-            conversation_id = conv.id
-        elif tenant_id and conv.tenant_id == DEMO_TENANT_ID and tenant_id != DEMO_TENANT_ID:
-            conv.tenant_id = tenant_id
+            raise ConversationNotFound("Conversation not found.")
 
         # Record User message
         user_msg = Message(
@@ -305,7 +328,7 @@ class ConversationService:
         ctx_data = self._context_store.setdefault(conversation_id, {})
         history = [
             {"role": m.role.value, "content": m.content}
-            for m in conv.messages[-6:]
+            for m in conv.messages[-13:-1]
         ]
 
         start_time = datetime.now(timezone.utc)
@@ -313,16 +336,15 @@ class ConversationService:
         from agents.whatsapp_commander import execute_whatsapp_command
 
         ks_cmd = looks_like_kill_switch_command(message_text)
-        response = execute_whatsapp_command(
-            workspace_id=str(conv.tenant_id),
-            message_text=message_text,
-            history=history,
-            ctx_data=ctx_data,
-        )
+        workspace = str(conv.tenant_id)
+        if chat_activity.asks_status(message_text):
+            response = chat_activity.status_answer(workspace, conv.messages, ctx_data, message_text)
+        else:
+            response = execute_whatsapp_command(
+                workspace_id=workspace, message_text=message_text, history=history, ctx_data=ctx_data,
+            )
         if response is None and ks_cmd is None:
             if is_kill_switch_active(None, str(conv.tenant_id)):
-                from agents.base import AgentResponse
-
                 response = AgentResponse(
                     message=(
                         "AI Kill Switch is currently ACTIVE in this workspace — every AI agent and autonomous task is paused. "
@@ -345,7 +367,26 @@ class ConversationService:
 
                 # Invoke SalesAgent for buyer discovery / EMI / site visits
                 agent = agent_registry.get(AgentId("agent-sales-001"))
-                response = agent.process_message(message_text, agent_ctx)
+                response = chat_activity.recall_preferences(message_text, ctx_data)
+                if response is None:
+                    response = agent.process_message(message_text, agent_ctx)
+                if chat_activity.unsupported_claim(response.message):
+                    response = AgentResponse(
+                        message="I haven’t sent anything in this turn. I can help draft a WhatsApp message or check a previous send.",
+                        metadata={"send_status": "unverified"})
+                # The sales agent works on a copy. Keep confirmed preferences
+                # across topic changes and restarts, without copying tool defaults.
+                profile = ctx_data.setdefault("customer_profile", {})
+                nlu = response.metadata.get("nlu") or {}
+                if nlu.get("location"):
+                    profile["preferred_locations"] = [nlu["location"]]
+                if nlu.get("bhk"):
+                    profile["bhk"] = nlu["bhk"]
+                if nlu.get("budget_lakhs"):
+                    profile["budget_max"] = float(nlu["budget_lakhs"])
+                    profile["budget_min"] = profile["budget_max"] * 0.85
+                if nlu.get("financing"):
+                    profile["financing"] = True
         elapsed_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
 
         # Cache matched properties in context

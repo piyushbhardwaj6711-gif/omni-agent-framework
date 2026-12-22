@@ -104,6 +104,7 @@ class WhatsAppBridgeInboundRequest(BaseModel):
     messageId: str
     fromPhone: str
     remoteJid: Optional[str] = None
+    quotedId: Optional[str] = None
     contactName: str = ""
     text: str
     timestamp: Optional[str] = None
@@ -204,3 +205,10 @@ class WhatsAppScheduledTaskCreateRequest(BaseModel):
     agent_id: Optional[str] = None
     deal_id: Optional[str] = None
     deal_payload: Optional[dict[str, Any]] = None
+
+
+class BridgeReceipt(BaseModel):
+    workspaceId: str
+    messageId: str = Field(min_length=1, max_length=128)
+    status: str
+    error: Optional[str] = None

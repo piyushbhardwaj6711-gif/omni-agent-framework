@@ -13,7 +13,7 @@ interface NextActionItem {
 
 interface NextActionCardProps {
   actionItem: NextActionItem;
-  onExecute?: (action: string) => void;
+  onExecute?: (action: string, leadId?: string) => void;
 }
 
 export default function NextActionCard({ actionItem, onExecute }: NextActionCardProps) {
@@ -33,7 +33,7 @@ export default function NextActionCard({ actionItem, onExecute }: NextActionCard
             {actionItem.priority.toUpperCase()} PRIORITY
           </Badge>
           {actionItem.deadline && (
-            <span className="flex items-center gap-1 text-[11px] font-medium text-danger-400 bg-danger-100 px-2 py-0.5 rounded">
+            <span className="flex items-center gap-1 text-xs font-semibold text-danger-700 bg-danger-100 px-2 py-0.5 rounded">
               <Clock className="w-3 h-3" />
               {actionItem.deadline}
             </span>
@@ -51,14 +51,14 @@ export default function NextActionCard({ actionItem, onExecute }: NextActionCard
         )}
 
         <div className="flex items-start gap-1.5 mt-2 text-xs text-ivory-muted">
-          <AlertCircle className="w-3.5 h-3.5 text-ivory-faint shrink-0 mt-0.5" />
+          <AlertCircle className="w-3.5 h-3.5 text-ivory-muted shrink-0 mt-0.5" />
           <p className="line-clamp-2">{actionItem.reason}</p>
         </div>
       </div>
 
       <div className="mt-2 flex items-center justify-end">
         <button
-          onClick={() => onExecute && onExecute(actionItem.action)}
+          onClick={() => onExecute && onExecute(actionItem.action, actionItem.lead_id)}
           className="inline-flex items-center gap-1 text-xs font-semibold text-brand-800 hover:text-brand-900 transition-colors"
         >
           Take Action

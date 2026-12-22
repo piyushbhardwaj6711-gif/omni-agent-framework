@@ -1,0 +1,360 @@
+"""One durable, exact-message decision per personal WhatsApp outreach."""
+import logging
+import re
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, StrictBool
+from sqlalchemy import case, select, update
+from sqlalchemy.orm import Session
+
+from ai import whatsapp_voice as voice
+from connectors.dependencies import ConnectorActor, require_connector_permission
+from db.base import get_db, utcnow
+from db.models import (WhatsAppConnection as Connection, WhatsAppConversation as Thread,
+                       WhatsAppCustomer as Customer, WhatsAppDeal as Deal,
+                       WhatsAppMessage as Message, WhatsAppScheduledTask as Task)
+from db.whatsapp import Batch, ContactStop, FollowUp, Recipient
+from . import bridge, imports, inbox, queue
+from .client import WhatsAppApiError, accepted_id, actionable_error
+from .phones import stored_phone
+
+router = APIRouter(prefix="/whatsapp/reviews")
+READ = Depends(require_connector_permission("conversations:read"))
+WRITE = Depends(require_connector_permission("conversations:write"))
+log = logging.getLogger(__name__)
+
+
+class Draft(BaseModel):
+    batch_id: str
+    row_number: int
+
+
+class Confirmation(BaseModel):
+    confirm: StrictBool
+    phone: str
+    body: str
+
+
+def describe(item):
+    return {k: getattr(item, k) for k in (
+        "id", "phone", "body", "state", "reason", "task_id", "batch_id", "row_number",
+        "created_at", "decided_at", "message_id", "reviewer_id", "conversation_id")}
+
+
+def lock_contact(db, customer):
+    # A write obtains a row lock on SQL Server/Postgres and a writer lock on SQLite.
+    db.execute(update(Customer).where(Customer.id == customer.id, Customer.workspace_id == customer.workspace_id)
+               .values(last_seen_at=Customer.last_seen_at))
+    db.refresh(customer)
+
+
+def stopped(db, customer):
+    return bool(db.get(ContactStop, (customer.workspace_id, stored_phone(customer.phone))) or
+                (customer.extra_data or {}).get("contact_memory", {}).get("contact_permission"))
+
+
+def latest(db, thread, direction=None):
+    # Old databases may already contain duplicate threads for one phone.
+    threads = select(Thread.id).where(Thread.workspace_id == thread.workspace_id,
+                                      Thread.customer_id == thread.customer_id)
+    q = select(Message).where(Message.workspace_id == thread.workspace_id, Message.conversation_id.in_(threads))
+    if direction:
+        q = q.where(Message.direction == direction)
+    return db.scalar(q.order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+
+
+def _finish(db, item, state, reason):
+    from .scheduler import _compute_next_run
+
+    item.state, item.reason = state, reason
+    item.decided_at = item.decided_at or utcnow()
+    if item.batch_id:
+        row = db.get(Recipient, (item.batch_id, item.row_number))
+        if row and row.state == "review":
+            row.state, row.error, row.message_id = state, reason, item.message_id
+    if item.task_id:
+        task = db.get(Task, item.task_id)
+        if (task and task.workspace_id == item.workspace_id and task.customer_id == item.customer_id
+                and task.status == "awaiting_review"):
+            task.last_result = reason or "Approved and sent."
+            if state == "sent":
+                task.run_count += 1
+                task.last_message_id, task.last_run_at = item.message_id, utcnow()
+                next_run = _compute_next_run(task, task.last_run_at)
+                task.status = "scheduled" if next_run else "completed"
+                if next_run:
+                    task.next_run_at = next_run
+            else:
+                task.status = "failed" if state == "failed" else "cancelled"
+    if item.deal_id:
+        deal = db.scalar(select(Deal).filter_by(id=item.deal_id, workspace_id=item.workspace_id))
+        if deal and stored_phone(deal.customer_phone) == item.phone:
+            if state == "sent" and deal.status == "pending":
+                deal.customer_id, deal.conversation_id = item.customer_id, item.conversation_id
+                deal.connection_id, deal.status = item.connection_id, "negotiating"
+            elif state != "sent" and deal.status == "pending":
+                deal.status = "paused"
+                deal.last_note = reason or "Opening message was not approved."
+
+
+def cancel_open(db, customer, reason):
+    for item in db.scalars(select(FollowUp).where(
+            FollowUp.workspace_id == customer.workspace_id, FollowUp.customer_id == customer.id,
+            FollowUp.state.in_(("pending", "sending"))).execution_options(populate_existing=True)):
+        _finish(db, item, "cancelled", reason)
+
+
+def on_inbound(db, conn, customer, message):
+    """Run under the contact lock, in the transaction recording the inbound message."""
+    phone = stored_phone(customer.phone)
+    wid = conn.workspace_id
+    stop = bool(voice.STOP.search(message.body) or stopped(db, customer))
+    reason = "Contact opted out." if stop else "Customer replied. Review the latest conversation."
+    if stop and not db.get(ContactStop, (wid, phone)):
+        db.add(ContactStop(workspace_id=wid, phone=phone, message_id=message.id))
+    cancel_open(db, customer, reason)
+    if stop or bridge.is_bridge_connection(conn):
+        db.execute(update(Task).where(Task.workspace_id == wid, Task.status.in_(("scheduled", "paused", "running")),
+            Task.customer_phone.in_((phone, phone[1:]))).values(status="cancelled", last_result=reason))
+        batches = select(Batch.id).where(Batch.workspace_id == wid, Batch.state.in_(("running", "paused")))
+        db.execute(update(Recipient).where(Recipient.batch_id.in_(batches), Recipient.phone == phone,
+            Recipient.state.in_(("pending", "sending"))).values(state="cancelled", error=reason)
+            .execution_options(synchronize_session=False))
+    if stop:
+        db.execute(update(Deal).where(Deal.workspace_id == wid, Deal.customer_id == customer.id,
+            Deal.status.in_(("negotiating", "pending"))).values(status="paused"))
+    return stop
+
+
+def suggest(db, customer, thread):
+    extra = customer.extra_data or {}
+    data = extra.get("import_context", {})
+    facts = {**imports.preferences(data), **(extra.get("contact_memory") or {})}
+    prior = latest(db, thread, "inbound")
+    tone = voice.style(prior.body if prior else "")
+    if not prior:
+        lang = data.get("language", "").lower()
+        tone["language_code"] = {"hindi": "hi_devanagari", "hi": "hi_devanagari"}.get(lang, lang)
+    known = voice.preference(facts)
+    if known:
+        return voice.localized(tone, f"Are you still looking for {known}, or have your plans changed?",
+            f"Abhi bhi {known} dekh rahe hain ya plans badal gaye?",
+            f"क्या आप अभी भी {known} देख रहे हैं या आपकी ज़रूरत बदल गई है?")
+    return voice.localized(tone, "Did you get a chance to look at my last message? Happy to clarify anything.",
+        "Pichhla message dekhne ka mauka mila? Koi sawaal ho toh bataiye.",
+        "क्या आपको मेरा पिछला संदेश देखने का समय मिला? कोई सवाल हो तो बताइए।")
+
+
+def propose(db, conn, customer, thread, key, body, *, task=None, deal=None, row=None, expected=None):
+    lock_contact(db, customer)
+    db.refresh(thread)
+    wid = conn.workspace_id
+    existing = db.scalar(select(FollowUp).filter_by(workspace_id=wid, source_key=key))
+    if existing:
+        return existing
+    last = latest(db, thread)
+    if stopped(db, customer):
+        raise ValueError("Contact opted out. No message was sent.")
+    if thread.status in ("paused", "closed", "human_handling") or thread.handler_type in ("human", "paused"):
+        raise ValueError("Conversation is paused or handled by a human.")
+    if not body.strip() or len(body.strip()) > 4096 or voice.FALSE_IDENTITY.search(body):
+        raise ValueError("Check the proposed text, length and AI identity.")
+    if expected and (not last or last.id != expected):
+        raise ValueError("This conversation changed. Read the latest message first.")
+    if row:
+        db.refresh(row)
+        if row.state != "sending":
+            raise ValueError(row.error or "This row has been cancelled.")
+        row.state = "review"
+    if task:
+        db.flush()
+        db.refresh(task)
+        inbound = latest(db, thread, "inbound")
+        if task.status != "running" or (inbound and inbound.created_at > (task.last_run_at or task.created_at)):
+            raise ValueError("The task was cancelled or the customer replied.")
+        task.status, task.last_result = "awaiting_review", "Review this message in WhatsApp Inbox before sending."
+        task.last_error = None
+    item = FollowUp(id=uuid.uuid4().hex, workspace_id=wid, customer_id=customer.id,
+        conversation_id=thread.id, connection_id=conn.id, sender=queue.sender_key(conn),
+        phone=stored_phone(customer.phone), source_key=key, source_message_id=last.id if last else None,
+        body=body.strip(), task_id=task.id if task else None, deal_id=deal.id if deal else None,
+        batch_id=row.batch_id if row else None, row_number=row.row_number if row else None)
+    db.add(item)
+    db.flush()
+    return item
+
+
+def check_outreach(db, customer):
+    lock_contact(db, customer)
+    if stopped(db, customer):
+        raise ValueError("Contact opted out. No message was sent.")
+
+
+def check_direct_send(db, conn, customer, thread, body):
+    """Manual and test endpoints are not alternate approval endpoints."""
+    check_outreach(db, customer)
+    db.refresh(conn)
+    db.refresh(thread)
+    if conn.status != "connected" or thread.connection_id != conn.id or conn.workspace_id != customer.workspace_id:
+        raise ValueError("The WhatsApp connection changed. Reopen this conversation.")
+    prior = select(FollowUp).filter_by(workspace_id=customer.workspace_id, customer_id=customer.id)
+    proposal = db.scalar(prior.order_by(FollowUp.created_at.desc()).limit(1))
+    last = latest(db, thread)
+    if proposal:
+        if (proposal.state in ("pending", "sending") or not last or last.direction != "inbound"
+                or last.created_at <= proposal.created_at
+                or " ".join(body.casefold().split()) == " ".join(proposal.body.casefold().split())):
+            raise ValueError("This contact has a reviewed or pending proposal. Use Review messages for follow-ups.")
+    if bridge.is_bridge_connection(conn) and last and last.direction == "outbound":
+        raise ValueError("Personal WhatsApp follow-ups require a separate proposal and approval.")
+
+
+def review_outreach(db, conn, customer, thread, body, instruction="", deal=None):
+    """Only an explicit first-contact command may bypass the follow-up workflow."""
+    check_outreach(db, customer)
+    db.refresh(thread)
+    db.refresh(conn)
+    reason = queue.unavailable(db, customer.workspace_id, conn)
+    if reason:
+        raise ValueError(reason)
+    if thread.handler_type in ("human", "paused") or thread.status in ("closed", "paused", "human_handling"):
+        raise ValueError("This conversation is paused or with a human.")
+    if voice.FALSE_IDENTITY.search(body):
+        raise ValueError("AI-generated outreach cannot claim to be human.")
+    if not bridge.is_bridge_connection(conn):
+        if db.scalar(select(FollowUp.id).filter_by(workspace_id=conn.workspace_id,
+                customer_id=customer.id).limit(1)):
+            raise ValueError("Reconnect the original personal account to review this outreach.")
+        return None
+    last = latest(db, thread)
+    prior = db.scalar(select(FollowUp.id).filter_by(workspace_id=conn.workspace_id,
+        customer_id=customer.id).limit(1))
+    if deal and db.scalar(select(Task.id).where(Task.workspace_id == conn.workspace_id,
+            Task.deal_id == deal.id, Task.status.in_(("scheduled", "paused", "awaiting_review"))).limit(1)):
+        raise ValueError("Use the existing schedule in Automations or review its pending message in WhatsApp Inbox.")
+    if not (last or prior or re.search(
+            r"\b(?:follow[ -]?up|following up|remind\w*|again|checking in|check in|circle back|nudge|phir|dobara)\b",
+            instruction + " " + body, re.I)):
+        return None
+    key = uuid.uuid5(uuid.NAMESPACE_URL, str((customer.id, last.id if last else None, body, deal.id if deal else None)))
+    item = propose(db, conn, customer, thread, "outreach:" + key.hex, body, deal=deal)
+    if item.state != "pending":
+        raise ValueError("This proposal has already been decided. Check the review history.")
+    db.commit()
+    return item
+
+
+@router.get("")
+def reviews(actor: ConnectorActor = READ, db: Session = Depends(get_db)):
+    # Do not expose drafts created by older versions with foreign deal IDs.
+    local_deals = select(Deal.id).where(Deal.workspace_id == actor.workspace_id)
+    return [describe(r) for r in db.scalars(select(FollowUp).where(FollowUp.workspace_id == actor.workspace_id,
+        FollowUp.deal_id.is_(None) | FollowUp.deal_id.in_(local_deals))
+        .order_by(case((FollowUp.state == "pending", 0), else_=1), FollowUp.created_at.desc()).limit(100))]
+
+
+@router.post("/draft")
+def draft(request: Draft, actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    batch = db.get(Batch, request.batch_id)
+    if not batch or batch.workspace_id != actor.workspace_id:
+        raise HTTPException(404, "Batch not found.")
+    row = db.get(Recipient, (batch.id, request.row_number))
+    if not row or row.state not in ("sent", "delivered", "read"):
+        raise HTTPException(409, "Only unanswered messages can be followed up.")
+    msg = db.get(Message, row.message_id)
+    conn = db.get(Connection, msg.connection_id) if msg and msg.workspace_id == actor.workspace_id else None
+    if not conn or not bridge.is_bridge_connection(conn) or batch.sender != queue.sender_key(conn):
+        raise HTTPException(409, "Reconnect the original personal WhatsApp account.")
+    thread = db.get(Thread, msg.conversation_id)
+    customer = db.get(Customer, thread.customer_id)
+    try:
+        item = propose(db, conn, customer, thread, "reply:" + msg.id, suggest(db, customer, thread), expected=msg.id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    db.commit()
+    return describe(item)
+
+
+def _decide(db, actor, review_id, confirmation=None):
+    if not actor.user_id:
+        raise HTTPException(403, "Sign in as a workspace operator to review messages.")
+    item = db.scalar(select(FollowUp).filter_by(id=review_id, workspace_id=actor.workspace_id))
+    if not item:
+        raise HTTPException(404, "Proposal not found.")
+    if confirmation and (not confirmation.confirm or confirmation.phone != item.phone or confirmation.body != item.body):
+        raise HTTPException(409, "Review the exact number and message before approving.")
+    customer = db.get(Customer, item.customer_id)
+    lock_contact(db, customer)
+    if not db.execute(update(FollowUp).where(FollowUp.id == review_id, FollowUp.state == "pending")
+            .values(state="sending" if confirmation else "rejected", reviewer_id=actor.user_id,
+                    decided_at=utcnow())).rowcount:
+        raise HTTPException(409, "This proposal is no longer pending. Refresh the review list.")
+    db.refresh(item)
+    if not confirmation:
+        _finish(db, item, "rejected", "Rejected by operator.")
+    db.commit()
+    return item
+
+
+@router.post("/{review_id}/reject")
+def reject(review_id: str, actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    return describe(_decide(db, actor, review_id))
+
+
+def _send_reviewed(db, item):
+    # Reservation is already durable. Never retry an interrupted provider call on restart.
+    customer = db.get(Customer, item.customer_id)
+    lock_contact(db, customer)
+    db.expire_all()
+    if item.state != "sending":
+        raise HTTPException(409, "Proposal cancelled before dispatch.")
+    conn = db.get(Connection, item.connection_id)
+    thread = db.get(Thread, item.conversation_id)
+    task = db.scalar(select(Task).filter_by(id=item.task_id, workspace_id=item.workspace_id)) if item.task_id else None
+    deal = db.scalar(select(Deal).filter_by(id=item.deal_id, workspace_id=item.workspace_id)) if item.deal_id else None
+    last = latest(db, thread) if thread else None
+    reason = queue.unavailable(db, item.workspace_id, conn, item.sender)
+    if not reason and item.batch_id:
+        batch = db.get(Batch, item.batch_id)
+        row = db.get(Recipient, (item.batch_id, item.row_number))
+        if not batch or batch.state == "paused" or not row or row.state != "review":
+            reason = "Batch paused or recipient changed."
+    if not reason and (not bridge.is_bridge_connection(conn) or conn.workspace_id != item.workspace_id
+            or not thread or thread.customer_id != customer.id or thread.connection_id != conn.id
+            or thread.status in ("paused", "closed", "human_handling") or thread.handler_type in ("human", "paused")
+            or stopped(db, customer) or stored_phone(customer.phone) != item.phone
+            or (last.id if last else None) != item.source_message_id
+            or (item.task_id and (not task or task.status != "awaiting_review" or task.customer_id != customer.id
+                or task.sender_key != item.sender or task.connection_id != conn.id))
+            or (item.deal_id and (not deal or deal.status not in ("pending", "negotiating")
+                or stored_phone(deal.customer_phone) != item.phone or deal.customer_id not in (None, customer.id)))):
+        reason = "Conversation, task or consent changed. Check the latest messages."
+    if reason:
+        _finish(db, item, "cancelled", reason)
+        db.commit()
+        raise HTTPException(409, reason)
+    try:
+        response = bridge.dispatch_whatsapp_text(conn, to_phone=item.phone, message=item.body)
+        item.message_id = accepted_id(response)
+    except Exception as exc:
+        log.exception("Personal WhatsApp dispatch failed review=%s workspace=%s", item.id, item.workspace_id)
+        reason = actionable_error(exc) if isinstance(exc, WhatsAppApiError) else queue.UNCERTAIN
+        _finish(db, item, "failed", reason)
+        db.commit()
+        raise HTTPException(502, reason) from exc
+    msg = Message(id=item.message_id, workspace_id=item.workspace_id, connection_id=conn.id,
+        conversation_id=thread.id, direction="outbound", body=item.body, status="sent",
+        from_phone=conn.display_phone_number or conn.phone_number_id, to_phone=item.phone, message_type="text",
+        extra_data={"sender_type": "human", "review_id": item.id, "reviewer_id": item.reviewer_id,
+                    "batch_id": item.batch_id, "task_id": item.task_id}, created_at=utcnow())
+    db.add(msg)
+    inbox.update_conversation_on_message(db, thread, msg, commit=False)
+    _finish(db, item, "sent", None)
+    db.commit()
+    return describe(item)
+
+
+@router.post("/{review_id}/approve")
+def approve(review_id: str, confirmation: Confirmation, actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    return _send_reviewed(db, _decide(db, actor, review_id, confirmation))

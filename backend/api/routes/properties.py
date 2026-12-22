@@ -20,6 +20,7 @@ def list_properties(
     budget_min: Optional[float] = Query(None, description="Min budget in Lakhs"),
     budget_max: Optional[float] = Query(None, description="Max budget in Lakhs"),
     limit: int = Query(10, ge=1, le=50),
+    city: Optional[str] = Query(None, min_length=1, description="City to search"),
 ) -> list[dict[str, Any]]:
     props = property_service.search_properties(
         location=location,

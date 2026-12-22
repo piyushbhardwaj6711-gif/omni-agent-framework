@@ -1,0 +1,194 @@
+"""Authenticated preview, enqueue, monitoring and export endpoints."""
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+from sqlalchemy import func, insert, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from connectors.dependencies import ConnectorActor, require_connector_permission
+from db.base import get_db, utcnow
+from db.models import WhatsAppConnection
+from db.whatsapp import Batch, ImportedContact, Recipient, SendSlot
+from . import bridge, imports, queue, sheets
+
+router = APIRouter(prefix="/whatsapp/batches")
+READ = Depends(require_connector_permission("conversations:read"))
+WRITE = Depends(require_connector_permission("conversations:write"))
+
+
+class Enqueue(BaseModel):
+    pattern: str = Field(max_length=4096)
+    template: Optional[str] = Field(None, pattern=r"^[a-zA-Z0-9_]{1,128}$")
+    language: str = Field("en_US", pattern=r"^[a-zA-Z_]{2,16}$")
+    consent: bool
+
+
+def find(db, actor, batch_id):
+    batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.workspace_id == actor.workspace_id))
+    if not batch:
+        raise HTTPException(404, "Batch not found.")
+    return batch
+
+
+def describe(batch):
+    return dict(id=batch.id, filename=batch.filename, state=batch.state, created_at=batch.created_at,
+                phone_column=batch.phone_column, local_india=batch.local_india, reason=batch.reason)
+
+
+def _import(db, workspace, data, filename, phone_column, local_india):
+    try:
+        headers, column, records = sheets.parse(data, filename, phone_column, local_india)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    batch = Batch(id=uuid.uuid4().hex, workspace_id=workspace, filename=filename,
+                  headers=headers, phone_column=column, local_india=local_india)
+    db.add(batch)
+    db.flush()
+    db.execute(insert(Recipient), [dict(batch_id=batch.id, **row) for row in records])
+    db.commit()
+    return describe(batch)
+
+
+@router.post("/preview", status_code=201)
+async def preview(request: Request, filename: str = Query(min_length=1, max_length=180),
+                  phone_column: str = Query("", max_length=100), local_india: bool = False,
+                  actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > sheets.MAX_BYTES:
+            raise HTTPException(413, "Choose a spreadsheet of 5 MB or less.")
+        data.extend(chunk)
+    return await run_in_threadpool(_import, db, actor.workspace_id, bytes(data), filename, phone_column, local_india)
+
+
+@router.get("")
+def batches(actor: ConnectorActor = READ, db: Session = Depends(get_db)):
+    query = select(Batch).where(Batch.workspace_id == actor.workspace_id).order_by(Batch.created_at.desc())
+    return [describe(b) for b in db.scalars(query.limit(100))]
+
+
+@router.get("/{batch_id}")
+def detail(batch_id: str, status: str = "", offset: int = Query(0, ge=0),
+           limit: int = Query(50, ge=1, le=100), actor: ConnectorActor = READ, db: Session = Depends(get_db)):
+    batch = find(db, actor, batch_id)
+    counts = dict(db.execute(select(Recipient.state, func.count()).where(
+        Recipient.batch_id == batch.id).group_by(Recipient.state)).all())
+    if "sending" in counts:
+        counts["pending"] = counts.get("pending", 0) + counts.pop("sending")
+    query = select(Recipient).where(Recipient.batch_id == batch.id)
+    saved = dict(db.execute(select(ImportedContact.created, func.count()).where(
+        ImportedContact.batch_id == batch.id).group_by(ImportedContact.created)).all())
+    unanswered = ("sent", "delivered", "read")
+    if status == "no_reply":
+        query = query.where(Recipient.state.in_(unanswered))
+    elif status:
+        query = query.where(Recipient.state.in_(["pending", "sending"] if status == "pending" else [status]))
+    rows = db.scalars(query.order_by(Recipient.row_number).offset(offset).limit(limit))
+    return {**describe(batch), "headers": batch.headers, "counts": counts,
+            "created": saved.get(True, 0), "existing": saved.get(False, 0),
+            "no_reply": sum(counts.get(key, 0) for key in unanswered),
+            "personal": (batch.sender or "").startswith("bridge:"),
+            "pattern": batch.pattern, "template": batch.template, "language": batch.language,
+            "rows": [dict(row_number=r.row_number, phone=r.phone, fields=r.fields, error=r.error,
+                          no_reply=r.state in unanswered, status="pending" if r.state == "sending" else r.state,
+                          message_id=r.message_id, updated_at=r.updated_at) for r in rows]}
+
+
+def _ready(db, batch):
+    conn = db.scalar(select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == batch.workspace_id))
+    reason = queue.unavailable(db, batch.workspace_id, conn, batch.sender)
+    if reason:
+        raise HTTPException(409, reason)
+    return conn
+
+
+@router.post("/{batch_id}/import")
+def save_contacts(batch_id: str, actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    batch = find(db, actor, batch_id)
+    imports.save(db, batch)
+    db.commit()
+    return describe(batch)
+
+
+@router.post("/{batch_id}/start", status_code=202)
+def start(batch_id: str, payload: Enqueue, actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    batch = find(db, actor, batch_id)
+    if batch.state not in ("preview", "imported"):
+        return describe(batch)  # Replayed confirmation cannot create duplicate work.
+    if not payload.consent:
+        raise HTTPException(422, "Confirm that recipients opted in to WhatsApp messages.")
+    conn = _ready(db, batch)
+    if payload.template and bridge.is_bridge_connection(conn):
+        raise HTTPException(422, "Approved templates require the Meta connector.")
+    # Validate the complete sheet before enqueuing any contact.
+    valid = select(Recipient.row_number, Recipient.fields).where(Recipient.batch_id == batch.id,
+                                                                Recipient.state == "valid")
+    count = 0
+    with db.execute(valid.execution_options(yield_per=250)) as records:
+        for line, fields in records:
+            try:
+                sheets.render(payload.pattern, fields, bool(payload.template))
+            except ValueError as exc:
+                raise HTTPException(422, f"Row {line} — {exc}") from exc
+            count += 1
+    if not count:
+        raise HTTPException(422, "This sheet has no valid contacts.")
+    imports.save(db, batch)
+    if not db.get(SendSlot, batch.workspace_id):
+        try:
+            with db.begin_nested():
+                db.add(SendSlot(workspace_id=batch.workspace_id))
+                db.flush()
+        except IntegrityError:
+            if not db.get(SendSlot, batch.workspace_id):
+                raise
+    claimed = db.execute(update(Batch).where(Batch.id == batch.id, Batch.state == "imported").values(
+        state="running", pattern=payload.pattern, template=payload.template, language=payload.language,
+        started_at=utcnow(), sender=queue.sender_key(conn)))
+    if claimed.rowcount:
+        db.execute(update(Recipient).where(Recipient.batch_id == batch.id, Recipient.state == "valid")
+                   .values(state="pending"))
+    db.commit()
+    db.refresh(batch)
+    return describe(batch)
+
+
+@router.post("/{batch_id}/{action}")
+def control(batch_id: str, action: str, actor: ConnectorActor = WRITE, db: Session = Depends(get_db)):
+    batch = find(db, actor, batch_id)
+    if action == "pause" and batch.state == "running":
+        batch.state, batch.reason = "paused", "Paused by an operator. A send already in progress may finish."
+    elif action == "resume" and batch.state == "paused":
+        _ready(db, batch)
+        batch.state, batch.reason = "running", None
+    else:
+        raise HTTPException(409, "Refresh this batch to check its current state.")
+    db.commit()
+    return describe(batch)
+
+
+@router.get("/{batch_id}/export")
+def export(batch_id: str, actor: ConnectorActor = READ, db: Session = Depends(get_db)):
+    batch = find(db, actor, batch_id)
+    headers = batch.headers
+    bind = db.get_bind()
+
+    def lines():
+        yield "\ufeff" + sheets.csv_line([*headers, "E.164", "Status", "Error", "Message ID", "Updated UTC", "Response"])
+        query = select(Recipient).where(Recipient.batch_id == batch_id).order_by(Recipient.row_number)
+        # FastAPI may close request dependencies before the response is streamed.
+        with Session(bind) as stream_db:
+            for row in stream_db.scalars(query.execution_options(yield_per=250)):
+                state = "pending" if row.state == "sending" else row.state
+                yield sheets.csv_line([*(row.fields.get(h) for h in headers), row.phone, state.title(),
+                                       row.error, row.message_id, row.updated_at.isoformat(),
+                                       "No reply yet" if state in ("sent", "delivered", "read") else
+                                       "Replied" if state == "replied" else ""])
+
+    return StreamingResponse(lines(), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="whatsapp-{batch.id}.csv"', "Cache-Control": "no-store"})

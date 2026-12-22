@@ -93,6 +93,8 @@ def parse_webhook_payload(
                 body = ""
                 if msg_type == "text":
                     body = msg.get("text", {}).get("body", "")
+                elif msg_type in ("image", "video", "document"):
+                    body = (msg.get(msg_type) or {}).get("caption", "")
                 elif msg_type == "button":
                     body = msg.get("button", {}).get("text", "")
                 elif msg_type == "interactive":
@@ -129,7 +131,8 @@ def parse_webhook_payload(
                 errors = st.get("errors", [])
                 if errors:
                     err_code = str(errors[0].get("code", ""))
-                    err_msg = errors[0].get("message") or errors[0].get("title")
+                    err_msg = ((errors[0].get("error_data") or {}).get("details")
+                               or errors[0].get("message") or errors[0].get("title"))
 
                 if s_id and status_str:
                     statuses.append(

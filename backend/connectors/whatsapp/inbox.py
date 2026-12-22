@@ -10,7 +10,8 @@ import uuid
 import logging
 from typing import Any, Optional
 
-from sqlalchemy import func, select, or_, desc
+from sqlalchemy import func, select, or_, desc, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db.base import utcnow
@@ -251,11 +252,15 @@ def get_conversation_messages(
         )
     )
 
-    messages = list(
-        db.scalars(
-            query.order_by(WhatsAppMessage.created_at.asc()).limit(limit)
-        )
-    )
+    if before:
+        cursor = db.scalar(query.where(WhatsAppMessage.id == before))
+        if cursor:
+            query = query.where((WhatsAppMessage.created_at < cursor.created_at) |
+                                ((WhatsAppMessage.created_at == cursor.created_at) & (WhatsAppMessage.id < before)))
+    messages = list(db.scalars(query.order_by(
+        WhatsAppMessage.created_at.desc(), WhatsAppMessage.id.desc()
+    ).limit(limit)))
+    messages.reverse()
 
     return {
         "messages": [_msg_to_dict(m) for m in messages],
@@ -335,16 +340,12 @@ def update_customer(
 
 
 def normalize_phone_digits(phone: str) -> str:
-    """Canonicalize WhatsApp / phone formats (+91 98..., 9198...:9@s.whatsapp.net -> 9198...)."""
+    """Canonicalize a stored phone or phone-addressed WhatsApp JID."""
+    from .phones import stored_phone
     raw = str(phone or "").strip()
-    if "@" in raw:
-        raw = raw.split("@", 1)[0]
-    if ":" in raw:
-        raw = raw.split(":", 1)[0]
-    digits = "".join(c for c in raw if c.isdigit())
-    if len(digits) == 10 and digits[0] in "6789":
-        return f"91{digits}"
-    return digits
+    if raw.endswith("@s.whatsapp.net"):
+        raw = raw.split("@", 1)[0].split(":", 1)[0]
+    return stored_phone(raw)[1:]
 
 
 def get_or_create_customer(
@@ -352,8 +353,7 @@ def get_or_create_customer(
 ) -> WhatsAppCustomer:
     """Find or create a single customer per canonical phone number within a workspace."""
     canonical = normalize_phone_digits(phone)
-    raw_digits = "".join(c for c in (phone or "") if c.isdigit())
-    candidates = [p for p in dict.fromkeys([canonical, raw_digits, phone.strip()]) if p]
+    candidates = [canonical, "+" + canonical, phone.strip()]
 
     customer = db.scalar(
         select(WhatsAppCustomer).where(
@@ -361,16 +361,6 @@ def get_or_create_customer(
             WhatsAppCustomer.phone.in_(candidates),
         )
     )
-    if customer is None and len(canonical) >= 10:
-        tail10 = canonical[-10:]
-        for row in db.scalars(
-            select(WhatsAppCustomer).where(WhatsAppCustomer.workspace_id == workspace_id)
-        ):
-            row_digits = "".join(c for c in (row.phone or "") if c.isdigit())
-            if len(row_digits) >= 10 and row_digits[-10:] == tail10:
-                customer = row
-                break
-
     if customer is not None:
         customer.last_seen_at = utcnow()
         if canonical and customer.phone != canonical:
@@ -389,17 +379,24 @@ def get_or_create_customer(
         db.commit()
         return customer
 
-    stored_phone = canonical or raw_digits or phone.strip()
     customer = WhatsAppCustomer(
         id=f"wcust-{uuid.uuid4().hex[:12]}",
         workspace_id=workspace_id,
-        phone=stored_phone,
-        name=name or f"WhatsApp {stored_phone[-4:]}",
+        phone=canonical,
+        name=name or f"WhatsApp {canonical[-4:]}",
         first_seen_at=utcnow(),
         last_seen_at=utcnow(),
     )
     db.add(customer)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # An inbound webhook can win the same workspace/phone insert during outreach.
+        db.rollback()
+        winner = db.scalar(select(WhatsAppCustomer).filter_by(workspace_id=workspace_id, phone=canonical))
+        if winner is None:
+            raise
+        return winner
     db.refresh(customer)
     return customer
 
@@ -410,9 +407,10 @@ def get_or_create_conversation(
     connection_id: str,
     customer_id: str,
     agent_id: Optional[str] = None,
+    *, reopen: bool = True,
 ) -> WhatsAppConversation:
     """Enforce strictly ONE WhatsApp conversation per customer/number within a workspace."""
-    conv = db.scalar(
+    lookup = (
         select(WhatsAppConversation)
         .where(
             WhatsAppConversation.workspace_id == workspace_id,
@@ -420,12 +418,21 @@ def get_or_create_conversation(
         )
         .order_by(desc(WhatsAppConversation.updated_at), desc(WhatsAppConversation.created_at))
     )
+    conv = db.scalar(lookup)
+    if conv is None:
+        # Lock the existing parent, not the missing thread. Two first messages
+        # can both observe no conversation before one transaction inserts it.
+        if not db.execute(update(WhatsAppCustomer).where(
+                WhatsAppCustomer.id == customer_id, WhatsAppCustomer.workspace_id == workspace_id
+        ).values(last_seen_at=WhatsAppCustomer.last_seen_at)).rowcount:
+            raise ValueError("Contact does not belong to this workspace.")
+        conv = db.scalar(lookup)
     if conv is not None:
         changed = False
         if connection_id and conv.connection_id != connection_id:
             conv.connection_id = connection_id
             changed = True
-        if conv.status == "closed":
+        if reopen and conv.status == "closed":
             conv.status = "active"
             conv.handler_type = "ai"
             changed = True
@@ -452,7 +459,7 @@ def get_or_create_conversation(
 
 
 def update_conversation_on_message(
-    db: Session, conv: WhatsAppConversation, msg: WhatsAppMessage
+    db: Session, conv: WhatsAppConversation, msg: WhatsAppMessage, *, commit: bool = True
 ) -> None:
     """Update conversation metadata after a new message."""
     conv.message_count = (conv.message_count or 0) + 1
@@ -462,7 +469,8 @@ def update_conversation_on_message(
     if msg.direction == "inbound":
         conv.unread_count = (conv.unread_count or 0) + 1
     conv.updated_at = utcnow()
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def mark_conversation_read(

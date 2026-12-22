@@ -13,9 +13,9 @@ interface BadgeProps {
 const variantClasses: Record<BadgeVariant, string> = {
   default: 'bg-canvas-raised text-ivory-muted border border-bronze',
   success: 'bg-success-100 text-success-700 border border-success-200',
-  warning: 'bg-warning-100 text-warning-400 border border-warning-200',
-  danger: 'bg-danger-100 text-danger-400 border border-danger-200',
-  info: 'bg-peach-500/10 text-brand-800 border border-peach-500/20',
+  warning: 'bg-warning-100 text-warning-700 border border-warning-200',
+  danger: 'bg-danger-100 text-danger-700 border border-danger-200',
+  info: 'bg-brand-100 text-brand-800 border border-brand-200',
 };
 
 const sizeClasses: Record<BadgeSize, string> = {

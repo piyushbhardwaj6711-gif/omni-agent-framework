@@ -29,7 +29,7 @@ export default function LeadsView() {
       setLeads(Array.isArray(res) ? res : []);
     } catch {
       setError(
-        'Could not load leads. Please make sure the backend is running at http://localhost:8000 and try again.',
+        'Could not load leads. Check that the backend server is reachable and try again.',
       );
     } finally {
       setLoading(false);
@@ -50,15 +50,15 @@ export default function LeadsView() {
     return <ViewSkeleton view="leads" />;
   }
 
-  if (error) {
+  if (error && leads.length === 0) {
     return (
       <div className="space-y-4 pb-12">
         <LeadsHeader onRefresh={handleRefresh} refreshing={refreshing} />
         <Card className="p-10 text-center">
-          <p className="text-sm text-danger-400 font-medium">{error}</p>
+          <p role="alert" className="text-sm text-danger-700 font-medium">{error}</p>
           <button
             onClick={handleRefresh}
-            className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 transition-colors"
+            className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-hover transition-colors"
           >
             <RefreshCw className="w-4 h-4" />
             Retry
@@ -71,19 +71,25 @@ export default function LeadsView() {
   const hotCount = leads.filter((l) => l.temperature === 'HOT').length;
   const warmCount = leads.filter((l) => l.temperature === 'WARM').length;
   const coldCount = leads.filter(
-    (l) => l.temperature && l.temperature !== 'HOT' && l.temperature !== 'WARM',
+    (l) => l.temperature !== 'HOT' && l.temperature !== 'WARM',
   ).length;
 
   return (
     <div className="space-y-6 pb-12">
       <LeadsHeader onRefresh={handleRefresh} refreshing={refreshing} />
 
+      {error && (
+        <div role="alert" className="rounded-xl border border-danger-600/45 bg-danger-100 px-4 py-3 text-xs font-medium text-danger-700">
+          {error}
+        </div>
+      )}
+
       {/* Temperature summary — computed from the real lead list */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
             <span className="text-xs font-bold uppercase tracking-wider">All Leads</span>
-            <Users className="w-4 h-4 text-brand-400" />
+            <Users className="w-4 h-4 text-brand-700" />
           </div>
           <div className="mt-2 text-2xl font-bold text-ivory">
             <CountUp value={leads.length} />
@@ -91,28 +97,28 @@ export default function LeadsView() {
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-danger-400">Hot</span>
-            <Flame className="w-4 h-4 text-danger-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-danger-700">Hot</span>
+            <Flame className="w-4 h-4 text-danger-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-danger-400">
+          <div className="mt-2 text-2xl font-bold text-danger-700">
             <CountUp value={hotCount} />
           </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-warning-400">Warm</span>
-            <Sun className="w-4 h-4 text-warning-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-warning-700">Warm</span>
+            <Sun className="w-4 h-4 text-warning-700" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-warning-400">
+          <div className="mt-2 text-2xl font-bold text-warning-700">
             <CountUp value={warmCount} />
           </div>
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between text-ivory-muted">
-            <span className="text-xs font-bold uppercase tracking-wider text-brand-700">Cold</span>
-            <Snowflake className="w-4 h-4 text-brand-700" />
+            <span className="text-xs font-bold uppercase tracking-wider text-brand-800">Cold</span>
+            <Snowflake className="w-4 h-4 text-brand-800" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-brand-700">
+          <div className="mt-2 text-2xl font-bold text-brand-800">
             <CountUp value={coldCount} />
           </div>
         </Card>

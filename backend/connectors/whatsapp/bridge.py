@@ -11,15 +11,18 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 import httpx
 
 from config.settings import settings
-from .client import WhatsAppApiError, whatsapp_client
-from .crypto import decrypt_secret
+from .client import WhatsAppApiError, accepted_id, whatsapp_client
+from .crypto import TokenCryptoError, decrypt_secret
+from .phones import stored_phone
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +31,9 @@ _bridge_process: Optional[subprocess.Popen[Any]] = None
 
 
 class WhatsAppBridgeError(Exception):
-    """Raised when the local WhatsApp Web bridge is unavailable or returns an error."""
+    def __init__(self, message: str, status: int = 503):
+        super().__init__(message)
+        self.status = status
 
 
 def is_bridge_connection(conn: Any) -> bool:
@@ -60,7 +65,23 @@ def _check_health(timeout: float = 1.5) -> bool:
         return False
 
 
+_startup_lock = threading.Lock()
+
+
+def _require_bridge_auth() -> None:
+    if settings.is_production and not (settings.whatsapp_bridge_secret or "").strip():
+        raise WhatsAppBridgeError("Configure personal WhatsApp bridge authentication before connecting.")
+
+
 def ensure_bridge_running() -> None:
+    _require_bridge_auth()
+    if _check_health():
+        return
+    with _startup_lock:
+        _start_if_needed()
+
+
+def _start_if_needed() -> None:
     """Start the local Node Baileys bridge on demand in dev when not already running."""
     global _bridge_process
 
@@ -114,6 +135,7 @@ def _request(
     timeout: float = 15.0,
     autostart: bool = False,
 ) -> dict[str, Any]:
+    _require_bridge_auth()
     if autostart:
         ensure_bridge_running()
 
@@ -133,12 +155,14 @@ def _request(
 
     try:
         data = res.json()
-    except Exception:
-        data = {"error": res.text}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
 
     if res.status_code >= 400:
         raise WhatsAppBridgeError(
-            str(data.get("error") or f"Bridge HTTP {res.status_code}")
+            str(data.get("error") or f"Bridge HTTP {res.status_code}"), res.status_code
         )
     return data
 
@@ -169,18 +193,25 @@ def get_session_status(workspace_id: str) -> dict[str, Any]:
 
 
 def send_text_message(workspace_id: str, *, to_phone: str, message: str) -> dict[str, Any]:
-    res = _request(
-        "POST",
-        f"/sessions/{workspace_id}/send",
-        json_body={"toPhone": to_phone, "message": message},
-        timeout=15.0,
-        autostart=True,
-    )
-    msg_id = str(res.get("messageId") or "")
-    return {
-        "messaging_product": "wa_web_bridge",
-        "messages": [{"id": msg_id}] if msg_id else [],
-    }
+    request_id = uuid.uuid4().hex
+    for attempt in range(3):
+        try:
+            res = _request(
+                "POST", f"/sessions/{workspace_id}/send",
+                json_body={"toPhone": stored_phone(to_phone)[1:], "message": message, "requestId": request_id},
+                timeout=15.0, autostart=True,
+            )
+            return {"messaging_product": "wa_web_bridge", "messages": [{"id": res.get("messageId")}]}
+        except WhatsAppBridgeError as exc:
+            logger.warning("Bridge send workspace=%s request=%s attempt=%s status=%s cause=%s",
+                           workspace_id, request_id, attempt+1, exc.status, type(exc.__cause__).__name__)
+            if exc.status == 409:
+                raise WhatsAppApiError("WhatsApp session disconnected. Relink your phone in Connectors.", 409) from exc
+            if exc.status not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise WhatsAppApiError("Bridge could not confirm the send. Check the chat and reconnect your phone.",
+                                        exc.status) from exc
+            time.sleep(0.5 * 2**attempt)
+    raise AssertionError("Unreachable")
 
 
 def disconnect_session(workspace_id: str) -> dict[str, Any]:
@@ -198,25 +229,33 @@ def disconnect_session(workspace_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def dispatch_whatsapp_text(conn: Any, *, to_phone: str, message: str) -> dict[str, Any]:
-    """Send an outbound WhatsApp text via the workspace's active transport."""
-    if is_bridge_connection(conn):
-        try:
-            return send_text_message(
-                conn.workspace_id,
-                to_phone=to_phone,
-                message=message,
-            )
-        except WhatsAppBridgeError as exc:
-            raise WhatsAppApiError(str(exc), code=502) from exc
+def _target(phone: str) -> str:
+    try:
+        return stored_phone(phone)[1:]
+    except ValueError as exc:
+        raise WhatsAppApiError(str(exc), 400) from exc
 
-    access_token = decrypt_secret(conn.access_token_encrypted)
-    return whatsapp_client.send_text_message(
-        phone_number_id=conn.phone_number_id,
-        access_token=access_token,
-        to_phone=to_phone,
-        message=message,
-    )
+
+def _token(conn: Any) -> str:
+    try:
+        return decrypt_secret(conn.access_token_encrypted)
+    except (RuntimeError, TokenCryptoError) as exc:
+        raise WhatsAppApiError("Reconnect WhatsApp to refresh credentials.", 401) from exc
+
+
+def dispatch_whatsapp_text(conn: Any, *, to_phone: str, message: str) -> dict[str, Any]:
+    target = _target(to_phone)
+    if not message.strip() or len(message.strip()) > 4096:
+        raise WhatsAppApiError("Enter a message of 1 to 4096 characters.", 400)
+    if is_bridge_connection(conn):
+        resp = send_text_message(conn.workspace_id, to_phone=target, message=message.strip())
+    else:
+        resp = whatsapp_client.send_text_message(
+            phone_number_id=conn.phone_number_id, access_token=_token(conn),
+            to_phone=target, message=message.strip(),
+        )
+    accepted_id(resp)
+    return resp
 
 
 def dispatch_whatsapp_template_or_text(
@@ -226,18 +265,22 @@ def dispatch_whatsapp_template_or_text(
     template_name: str,
     language_code: str,
     fallback_text: str,
+    components: Optional[list[dict[str, Any]]] = None,
 ) -> tuple[dict[str, Any], str]:
     """Send a template on Meta Cloud API, or direct friendly text on Personal Bridge."""
     if is_bridge_connection(conn):
         resp = dispatch_whatsapp_text(conn, to_phone=to_phone, message=fallback_text)
         return resp, "text"
 
-    access_token = decrypt_secret(conn.access_token_encrypted)
+    target = _target(to_phone)
+    access_token = _token(conn)
     resp = whatsapp_client.send_template_message(
         phone_number_id=conn.phone_number_id,
         access_token=access_token,
-        to_phone=to_phone,
+        to_phone=target,
         template_name=template_name,
         language_code=language_code,
+        components=components,
     )
+    accepted_id(resp)
     return resp, "template"

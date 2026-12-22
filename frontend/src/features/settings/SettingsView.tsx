@@ -9,9 +9,7 @@ import {
   LogIn,
   LogOut,
   MonitorSmartphone,
-  Route,
   ShieldCheck,
-  Sparkles,
   UserCircle2,
   UserPlus,
 } from 'lucide-react';
@@ -214,7 +212,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
       {/* Account */}
       <Card className="p-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-5">
-          <UserCircle2 className="w-4 h-4 text-brand-400" />
+          <UserCircle2 className="w-4 h-4 text-brand-700" />
           Account
         </div>
         <div className="flex items-start gap-4">
@@ -226,15 +224,15 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               <span className="text-base font-semibold text-ivory">
                 {displayName}
               </span>
-              <span className="inline-flex rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-800">
+              <span className="inline-flex rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-brand-800">
                 {displayRole}
               </span>
               {user && (
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     user.email_verified
                       ? 'bg-success-100 text-success-700'
-                      : 'bg-warning-100 text-warning-400'
+                      : 'bg-warning-100 text-warning-700'
                   }`}
                 >
                   {user.email_verified ? (
@@ -250,13 +248,13 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               {displayEmail}
             </div>
             {user && (
-              <p className="text-[11px] text-ivory-faint mt-1.5">
+              <p className="text-xs text-ivory-muted mt-1.5">
                 Member since {formatTimestamp(user.created_at)}
               </p>
             )}
             {!user && (
               <div className="mt-2 space-y-2.5">
-                <p className="text-[11px] text-ivory-faint">
+                <p className="text-xs text-ivory-muted">
                   This is the built-in demo identity. Sign in or create an account to save workspace sessions.
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -265,13 +263,13 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                     onClick={() => openAuth('signin')}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2 text-xs font-semibold text-ivory hover:bg-canvas-raised transition-colors"
                   >
-                    <LogIn className="w-3.5 h-3.5 text-brand-500" />
+                    <LogIn className="w-3.5 h-3.5 text-brand-700" />
                     Sign in
                   </button>
                   <button
                     type="button"
                     onClick={() => openAuth('signup')}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ink hover:bg-brand-400 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand-500 px-3.5 py-2 text-xs font-semibold text-ink hover:bg-brand-hover transition-colors"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     Sign up
@@ -286,34 +284,34 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
       {/* Workspace */}
       <Card className="p-6">
         <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-5">
-          <Building2 className="w-4 h-4 text-brand-400" />
+          <Building2 className="w-4 h-4 text-brand-700" />
           Workspace
         </div>
         <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-ivory-faint font-semibold">
+            <dt className="text-xs uppercase tracking-wider text-ivory-muted font-semibold">
               Workspace
             </dt>
             <dd className="text-sm text-ivory mt-1">{workspaceName}</dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-ivory-faint font-semibold">
+            <dt className="text-xs uppercase tracking-wider text-ivory-muted font-semibold">
               Workspace ID
             </dt>
             <dd className="text-sm text-ivory mt-1 break-all">{workspaceId}</dd>
           </div>
           <div>
-            <dt className="text-[11px] uppercase tracking-wider text-ivory-faint font-semibold">
+            <dt className="text-xs uppercase tracking-wider text-ivory-muted font-semibold">
               Status
             </dt>
-            <dd className="text-sm mt-1 flex items-center gap-1.5 text-success-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
+            <dd className="text-sm font-semibold mt-1 flex items-center gap-1.5 text-success-700">
+              <span className="w-1.5 h-1.5 rounded-full bg-success-600" />
               {isAuthenticated ? 'Active' : 'Demo mode'}
             </dd>
           </div>
         </dl>
-        <div className="mt-5 pt-4 border-t border-bronze-faint flex items-center gap-2 text-xs text-ivory-faint">
-          <ShieldCheck className="w-3.5 h-3.5 text-success-500 shrink-0" />
+        <div className="mt-5 pt-4 border-t border-bronze-faint flex items-center gap-2 text-xs text-ivory-muted">
+          <ShieldCheck className="w-3.5 h-3.5 text-success-700 shrink-0" />
           {isAuthenticated
             ? 'Workspace isolation is enforced by the server from your signed-in session. Client-supplied tenant IDs are ignored.'
             : 'Demo mode uses a single seeded workspace. Enable authentication to enforce workspace isolation.'}
@@ -324,28 +322,28 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
       {isAuthenticated ? (
         <Card className="p-6">
           <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-5">
-            <ShieldCheck className="w-4 h-4 text-brand-400" />
+            <ShieldCheck className="w-4 h-4 text-brand-700" />
             Security
           </div>
 
           {/* Password */}
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-ivory-muted uppercase tracking-wider">
-              <KeyRound className="w-3.5 h-3.5 text-ivory-faint" />
+              <KeyRound className="w-3.5 h-3.5 text-ivory-muted" />
               Change password
             </div>
 
             {passwordError && (
               <div
                 role="alert"
-                className="mt-3 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3 py-2.5 text-xs text-danger-400"
+                className="mt-3 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100 px-3 py-2.5 text-xs font-medium text-danger-700"
               >
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{passwordError}</span>
               </div>
             )}
             {passwordSuccess && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs text-success-700">
+              <div role="status" aria-live="polite" className="mt-3 flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs text-success-700">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{passwordSuccess}</span>
               </div>
@@ -361,7 +359,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                   value={currentPassword}
                   onChange={(event) => setCurrentPassword(event.target.value)}
                   placeholder="Current password"
-                  className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                  className="form-control py-2.5"
                 />
                 {passwordFields.message('security-current')}
               </div>
@@ -375,7 +373,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                     value={newPassword}
                     onChange={(event) => setNewPassword(event.target.value)}
                     placeholder="New password (10+ characters)"
-                    className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                    className="form-control py-2.5"
                   />
                   {passwordFields.message('security-new')}
                 </div>
@@ -388,7 +386,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                     value={confirmPassword}
                     onChange={(event) => setConfirmPassword(event.target.value)}
                     placeholder="Confirm new password"
-                    className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-base sm:text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                    className="form-control py-2.5"
                   />
                   {passwordFields.message('security-confirm')}
                 </div>
@@ -396,7 +394,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
               <button
                 type="submit"
                 disabled={passwordBusy}
-                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {passwordBusy && <Loader2 className="w-4 h-4 animate-spin" />}
                 {passwordBusy ? 'Updating…' : 'Update password'}
@@ -408,32 +406,32 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
           <div className="mt-7 pt-6 border-t border-bronze-faint">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs font-semibold text-ivory-muted uppercase tracking-wider">
-                <MonitorSmartphone className="w-3.5 h-3.5 text-ivory-faint" />
+                <MonitorSmartphone className="w-3.5 h-3.5 text-ivory-muted" />
                 Active sessions
               </div>
               <button
                 onClick={loadSessions}
                 disabled={sessionsLoading}
-                className="text-[11px] font-medium text-brand-800 hover:text-brand-900 disabled:opacity-50 transition-colors"
+                className="text-xs font-semibold text-brand-800 hover:text-brand-900 disabled:opacity-50 transition-colors"
               >
                 Refresh
               </button>
             </div>
 
             {sessionsError && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3 py-2.5 text-xs text-danger-400">
+              <div role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100 px-3 py-2.5 text-xs font-medium text-danger-700">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{sessionsError}</span>
               </div>
             )}
 
             {sessionsLoading ? (
-              <div className="flex items-center gap-2 py-5 text-xs text-ivory-faint">
-                <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
+              <div className="flex items-center gap-2 py-5 text-xs text-ivory-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-brand-700" />
                 Loading sessions…
               </div>
             ) : sessions.length === 0 ? (
-              <p className="py-5 text-xs text-ivory-faint">
+              <p className="py-5 text-xs text-ivory-muted">
                 No active sessions recorded.
               </p>
             ) : (
@@ -445,22 +443,22 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                   >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm text-ivory">
+                        <span className="text-sm font-medium text-ivory">
                           {describeDevice(session.user_agent)}
                         </span>
                         {session.current && (
-                          <span className="rounded-full bg-success-100 px-2 py-0.5 text-[10px] font-semibold text-success-400">
+                          <span className="rounded-full bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700">
                             This device
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-ivory-faint mt-1">
+                      <div className="text-xs text-ivory-muted mt-1">
                         Signed in {formatTimestamp(session.created_at)}
                         {session.last_used_at
                           ? ` · Last used ${formatTimestamp(session.last_used_at)}`
                           : ''}
                       </div>
-                      <div className="text-[11px] text-ivory-faint">
+                      <div className="text-xs text-ivory-muted">
                         Expires {formatTimestamp(session.expires_at)}
                         {session.ip_address ? ` · ${session.ip_address}` : ''}
                       </div>
@@ -469,7 +467,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
                       <button
                         onClick={() => handleRevoke(session.id)}
                         disabled={revokingId === session.id}
-                        className="shrink-0 rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] font-medium text-ivory-muted hover:text-danger-400 hover:border-danger-700/60 disabled:opacity-50 transition-colors"
+                        className="shrink-0 rounded-lg border border-bronze px-3 py-1.5 text-xs font-medium text-ivory-muted hover:text-danger-700 hover:border-danger-700/60 disabled:opacity-50 transition-colors"
                       >
                         {revokingId === session.id ? 'Revoking…' : 'Revoke'}
                       </button>
@@ -485,7 +483,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
             <button
               onClick={handleSignOut}
               disabled={signingOut}
-              className="inline-flex items-center gap-2 rounded-xl border border-bronze px-4 py-2.5 text-sm font-medium text-ivory-muted hover:text-danger-400 hover:border-danger-700/60 disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-2 rounded-xl border border-bronze px-4 py-2.5 text-sm font-medium text-ivory hover:text-danger-700 hover:border-danger-700/60 disabled:opacity-50 transition-colors"
             >
               {signingOut ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -499,7 +497,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
       ) : (
         <Card className="p-6">
           <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-2">
-            <ShieldCheck className="w-4 h-4 text-brand-400" />
+            <ShieldCheck className="w-4 h-4 text-brand-700" />
             Security
           </div>
           <p className="text-sm text-ivory-muted leading-relaxed">
@@ -512,33 +510,14 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
       {/* Team */}
       {isAuthenticated && hasPermission('members:read') && <TeamCard />}
 
-      {/* Product Roadmap */}
-      <Card className="p-6">
-        <div className="flex items-center gap-2 text-sm font-semibold text-ivory mb-2">
-          <Sparkles className="w-4 h-4 text-brand-400" />
-          Product Roadmap
-        </div>
-        <p className="text-sm text-ivory-muted leading-relaxed">
-          Explore the planned evolution of PONDO — from the current vertical demo
-          to the full multi-industry AI operating layer.
-        </p>
-        <button
-          onClick={() => onNavigate('vision')}
-          className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 transition-colors"
-        >
-          <Route className="w-4 h-4" />
-          View Roadmap
-        </button>
-      </Card>
-
       {/* About */}
       <Card className="p-6">
         <div className="flex items-center gap-3">
           <PondoMark size="sm" />
           <div>
             <div className="text-sm font-semibold text-ivory">PONDO</div>
-            <div className="text-xs text-ivory-faint">
-              AI Business Operating Platform • V0
+            <div className="text-xs text-ivory-muted">
+              AI Business Operating Platform · Workspace Preview
             </div>
           </div>
         </div>

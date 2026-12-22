@@ -15,9 +15,9 @@ const sizeClasses: Record<NonNullable<PondoMarkProps['size']>, string> = {
 
 const variantClasses: Record<NonNullable<PondoMarkProps['variant']>, string> = {
   solid:
-    'bg-gradient-to-br from-[#F0C273] via-[#DBA345] to-[#B77B1F] ring-1 ring-inset ring-white/30 shadow-[0_10px_30px_-12px_rgba(151,99,22,0.55)]',
+    'bg-[#DFAA45] bg-gradient-to-br from-[#F2CA7E] via-[#E2AC4B] to-[#C88D2A] ring-1 ring-inset ring-black/10 shadow-[0_10px_28px_-12px_rgba(120,76,12,0.45)]',
   cream:
-    'bg-gradient-to-br from-white via-[#FFFAF1] to-[#FAEBD4] ring-1 ring-[#EFD8B4] shadow-[0_18px_50px_-20px_rgba(151,99,22,0.45)]',
+    'bg-[#FFFAF1] bg-gradient-to-br from-white via-[#FFFAF1] to-[#FAEBD4] ring-1 ring-[#EFD8B4] shadow-[0_18px_50px_-20px_rgba(151,99,22,0.45)]',
 };
 
 /**
@@ -33,7 +33,7 @@ export default function PondoMark({
     >
       <span
         className={`font-black leading-none select-none -mt-1 ${
-          variant === 'cream' ? 'text-brand-500' : 'text-white'
+          variant === 'cream' ? 'text-brand-800' : 'text-ink'
         }`}
       >
         p

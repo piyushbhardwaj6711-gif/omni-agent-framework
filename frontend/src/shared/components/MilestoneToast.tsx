@@ -58,7 +58,7 @@ export default function MilestoneToast({
                 {title}
               </span>
               {description && (
-                <span className="block text-[11px] text-ivory-muted">
+                <span className="block text-xs text-ivory-muted">
                   {description}
                 </span>
               )}

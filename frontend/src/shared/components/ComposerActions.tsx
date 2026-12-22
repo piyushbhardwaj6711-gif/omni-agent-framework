@@ -144,7 +144,7 @@ export default function ComposerActions({
             : `p-2.5 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                 open
                   ? 'text-ivory bg-canvas-raised'
-                  : 'text-ivory-faint hover:text-ivory hover:bg-canvas-raised'
+                  : 'text-ivory-muted hover:text-ivory hover:bg-canvas-raised'
               }`
         }
       >
@@ -178,7 +178,7 @@ export default function ComposerActions({
               variant === 'pill' ? 'top-full mt-2' : 'bottom-full mb-2'
             }`}
           >
-            <div className="px-3 pt-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ivory-faint">
+            <div className="px-3 pt-2.5 pb-1.5 text-xs font-semibold uppercase tracking-wider text-ivory-muted">
               Add to this conversation
             </div>
             <ul role="none" className="pb-1.5">
@@ -196,32 +196,32 @@ export default function ComposerActions({
                       className={`w-full flex items-start gap-3 px-3 py-2.5 text-left transition-colors ${
                         entry.available
                           ? 'hover:bg-canvas-raised focus-visible:bg-canvas-raised focus-visible:outline-none'
-                          : 'opacity-45 cursor-not-allowed'
+                          : 'opacity-55 cursor-not-allowed'
                       }`}
                     >
-                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-canvas-raised border border-bronze-faint flex items-center justify-center shrink-0">
-                        <Icon className="w-3.5 h-3.5 text-brand-400" />
+                      <span className="mt-0.5 w-7 h-7 rounded-lg bg-canvas-raised border border-bronze flex items-center justify-center shrink-0">
+                        <Icon className="w-3.5 h-3.5 text-brand-700" />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-medium text-ivory">
                           {entry.label}
                         </span>
-                        <span className="block text-[11px] leading-snug text-ivory-faint mt-0.5">
+                        <span className="block text-xs leading-snug text-ivory-muted mt-0.5">
                           {entry.description}
                         </span>
                       </span>
                       {entry.available && (
-                        <ChevronRight className="w-3.5 h-3.5 text-ivory-faint mt-2 shrink-0" />
+                        <ChevronRight className="w-3.5 h-3.5 text-ivory-muted mt-2 shrink-0" />
                       )}
                       {entry.key === 'existing-agent' && agentsLoading && (
-                        <Loader2 className="w-3.5 h-3.5 text-ivory-faint mt-2 shrink-0 animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 text-ivory-muted mt-2 shrink-0 animate-spin" />
                       )}
                     </button>
                   </li>
                 );
               })}
             </ul>
-            <div className="border-t border-bronze-faint px-3 py-2 text-[10px] leading-relaxed text-ivory-faint">
+            <div className="border-t border-bronze-faint px-3 py-2 text-xs leading-relaxed text-ivory-muted">
               Unavailable actions stay disabled until their backend exists.
             </div>
           </motion.div>

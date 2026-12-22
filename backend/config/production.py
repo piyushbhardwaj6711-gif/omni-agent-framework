@@ -8,6 +8,8 @@ turns those defaults into an explicit startup failure with actionable text.
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from config.settings import settings
 
 
@@ -68,10 +70,19 @@ def production_configuration_problems() -> list[str]:
         problems.append("ESTATEIQ_CORS_ORIGINS must list the frontend origin.")
     if any("*" in origin for origin in origins):
         problems.append("Wildcard CORS origins are not allowed in production.")
-    if any(origin.lower().startswith("http://") for origin in origins):
-        problems.append("Production CORS origins must use https://.")
+    for origin in origins:
+        try:
+            parsed = urlsplit(origin)
+            if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                    or parsed.path or parsed.query or parsed.fragment or parsed.port == 0):
+                raise ValueError
+        except ValueError:
+            problems.append("Production CORS origins must be HTTPS origins without paths or credentials.")
+            break
 
-    if settings.database_url.strip().lower().startswith("sqlite"):
+    if not settings.database_url.strip():
+        problems.append("ESTATEIQ_DATABASE_URL must point to a persistent database.")
+    elif settings.database_url.strip().lower().startswith("sqlite"):
         if not settings.allow_sqlite_in_production:
             problems.append(
                 "Use PostgreSQL in production (ESTATEIQ_DATABASE_URL). SQLite is "

@@ -9,15 +9,13 @@ interface ChatMessageProps {
 }
 
 function formatTimestamp(ts: string): string {
-  try {
-    const date = new Date(ts);
-    return date.toLocaleTimeString('en-IN', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return '';
-  }
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(ts);
+  const date = new Date(hasZone ? ts : `${ts}Z`);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function renderContent(content: string): React.ReactNode {
@@ -78,7 +76,7 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
         <div className="mb-3 flex items-center gap-2 font-semibold text-brand-800">
           <Bot aria-hidden className="h-5 w-5" /> Start a conversation
         </div>
-        <div className="max-w-prose break-words text-sm leading-relaxed text-ivory-muted">
+        <div className="max-w-prose break-words text-[15px] leading-relaxed text-ivory-muted">
           {renderContent(message.content)}
         </div>
       </div>
@@ -115,11 +113,11 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
         </div>
       )}
 
-      <div className={`flex min-w-0 max-w-[86%] flex-col sm:max-w-[80%] ${isUser ? 'items-end' : 'items-start'}`}>
+      <div className={`flex min-w-0 max-w-[90%] flex-col sm:max-w-[82%] ${isUser ? 'items-end' : 'items-start'}`}>
         <div
-          className={`min-w-0 max-w-full px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${
+          className={`min-w-0 max-w-[68ch] px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${
             isUser
-              ? 'border border-brand-200 bg-brand-100 text-ink rounded-2xl rounded-br-sm'
+              ? 'border border-brand-500/45 bg-[#F7E8C8] text-ink rounded-2xl rounded-br-sm'
               : 'bg-canvas-overlay border border-bronze text-ivory rounded-2xl rounded-tl-sm shadow-pill'
           }`}
         >
@@ -128,7 +126,7 @@ export default function ChatMessage({ message, children }: ChatMessageProps) {
 
         {children && <div className="mt-2 w-full">{children}</div>}
 
-        <span className="mt-1 px-1 text-[11px] tabular-nums text-ivory-faint">
+        <span className="mt-1 px-1 text-xs tabular-nums text-ivory-muted">
           {formatTimestamp(message.timestamp)}
         </span>
       </div>

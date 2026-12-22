@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Menu,
   ChevronRight,
-  Bell,
   ChevronDown,
   Route,
   LogIn,
@@ -55,7 +54,6 @@ const SEARCH_TARGETS: SearchTarget[] = [
   { view: 'agents', label: 'AI Agents', description: 'Build and manage agents' },
   { view: 'connectors', label: 'Connectors', description: 'WhatsApp and integrations' },
   { view: 'automations', label: 'Automations', description: 'Workflow engine' },
-  { view: 'templates', label: 'Templates', description: 'Playbooks and presets' },
   { view: 'settings', label: 'Settings', description: 'Account and workspace' },
   { view: 'vision', label: 'Product Roadmap', description: 'Architecture blueprint' },
 ];
@@ -71,7 +69,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
   const [killSwitch, setKillSwitch] = useState<KillSwitchStatus | null>(null);
   const [confirmKillOpen, setConfirmKillOpen] = useState(false);
   const [killBusy, setKillBusy] = useState(false);
-  const [killSummaryToast, setKillSummaryToast] = useState<string | null>(null);
+  const [killSummaryToast, setKillSummaryToast] = useState<{ error?: boolean; text: string } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { user, workspace, role, logout, openAuth } = useAuth();
 
@@ -122,10 +120,16 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
       setKillSwitch(res);
       setConfirmKillOpen(false);
       window.dispatchEvent(new CustomEvent('pondo-kill-switch-changed', { detail: res }));
-      setKillSummaryToast(
-        `AI Kill Switch ON — halted ${res.agents_killed ?? 0} agents, ${res.tasks_killed ?? 0} tasks, ${res.deals_paused ?? 0} deals.`,
-      );
+      setKillSummaryToast({
+        text: `AI Kill Switch ON — halted ${res.agents_killed ?? 0} agents, ${res.tasks_killed ?? 0} tasks, ${res.deals_paused ?? 0} deals.`,
+      });
       setTimeout(() => setKillSummaryToast(null), 5000);
+    } catch (err) {
+      setKillSummaryToast({
+        error: true,
+        text: err instanceof Error ? err.message : 'Failed to activate AI Kill Switch — agents may still be active.',
+      });
+      setTimeout(() => setKillSummaryToast(null), 6000);
     } finally {
       setKillBusy(false);
     }
@@ -137,8 +141,14 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
       const res = await api.deactivateKillSwitch();
       setKillSwitch(res);
       window.dispatchEvent(new CustomEvent('pondo-kill-switch-changed', { detail: res }));
-      setKillSummaryToast('AI Kill Switch OFF — workspace ready for new tasks.');
+      setKillSummaryToast({ text: 'AI Kill Switch OFF — workspace ready for new tasks.' });
       setTimeout(() => setKillSummaryToast(null), 3500);
+    } catch (err) {
+      setKillSummaryToast({
+        error: true,
+        text: err instanceof Error ? err.message : 'Failed to deactivate AI Kill Switch.',
+      });
+      setTimeout(() => setKillSummaryToast(null), 5000);
     } finally {
       setKillBusy(false);
     }
@@ -216,11 +226,11 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
       <div className={`mr-auto flex min-w-0 items-center gap-2 text-sm ${user ? '' : 'max-[359px]:col-span-full max-[359px]:row-start-2 max-[359px]:pb-1'}`}>
         <span className="hidden max-w-40 truncate text-ivory-muted 2xl:inline">{workspaceName}</span>
         <ChevronRight aria-hidden className="hidden h-3.5 w-3.5 shrink-0 text-ivory-faint 2xl:block" />
-        <span className="truncate font-semibold max-[439px]:whitespace-normal max-[439px]:text-xs">{SEARCH_TARGETS.find((target) => target.view === activeView)?.label}</span>
+        <span className="truncate whitespace-nowrap font-semibold text-sm sm:text-base text-ivory">{SEARCH_TARGETS.find((target) => target.view === activeView)?.label}</span>
       </div>
 
       {/* Search */}
-      <div className="relative hidden w-[clamp(11rem,21vw,22rem)] min-w-[10.5rem] md:block">
+      <div className="relative hidden w-[clamp(10.75rem,18vw,22rem)] min-w-[10.75rem] xl:w-[clamp(16rem,20vw,23rem)] md:block">
         <div
           className={`page-search flex items-center gap-2 rounded-xl border bg-canvas-soft px-3 transition-colors ${
             searchOpen
@@ -259,9 +269,9 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
             aria-label="Search pages"
             aria-expanded={searchOpen}
             aria-controls={searchOpen ? 'topbar-search-results' : undefined}
-            className="flex-1 min-w-0 rounded-lg bg-transparent text-sm text-ivory placeholder-ivory-faint focus:outline-none"
+          className="flex-1 min-w-0 rounded-lg bg-transparent text-sm text-ivory placeholder:text-ivory-muted focus:outline-none"
           />
-          <kbd className="hidden xl:inline-flex items-center rounded-lg border border-bronze bg-canvas-raised px-2 py-1 text-[10px] font-semibold text-ivory-faint">
+          <kbd className="hidden xl:inline-flex items-center rounded-lg border border-bronze bg-canvas-raised px-2 py-1 text-xs font-semibold text-ivory-muted">
             Ctrl + K
           </kbd>
         </div>
@@ -275,7 +285,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
               transition={{ duration: 0.16, ease: 'easeOut' }}
               className="absolute right-0 top-full mt-2 z-50 w-full min-w-64 overflow-hidden rounded-2xl border border-bronze bg-canvas-overlay shadow-card"
             >
-              <div className="px-4 pt-3 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-ivory-faint">
+              <div className="px-4 pt-3 pb-1.5 text-xs font-semibold uppercase tracking-wider text-ivory-muted">
                 {query ? 'Matching pages' : 'Jump to'}
               </div>
               <ul
@@ -297,19 +307,19 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                       index === activeIndex ? 'bg-canvas-raised' : ''
                     }`}
                   >
-                    <span className="w-8 h-8 rounded-lg bg-brand-100/70 border border-brand-200/60 flex items-center justify-center shrink-0">
-                      <Route className="w-3.5 h-3.5 text-brand-600" />
+                    <span className="w-8 h-8 rounded-lg bg-brand-100 border border-brand-200 flex items-center justify-center shrink-0">
+                      <Route className="w-3.5 h-3.5 text-brand-700" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-medium text-ivory">
                         {target.label}
                       </span>
-                      <span className="block text-[11px] text-ivory-faint truncate">
+                      <span className="block text-xs text-ivory-muted truncate">
                         {target.description}
                       </span>
                     </span>
                     {index === activeIndex && (
-                      <CornerDownLeft className="w-3.5 h-3.5 text-ivory-faint shrink-0" />
+                      <CornerDownLeft className="w-3.5 h-3.5 text-ivory-muted shrink-0" />
                     )}
                   </li>
                 ))}
@@ -350,8 +360,9 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
               className="inline-flex items-center justify-center gap-1.5 rounded-full border border-danger-500/60 bg-danger-100/90 px-3 py-1.5 text-xs font-bold text-danger-700 shadow-sm hover:bg-danger-100 transition-colors"
             >
               <ShieldAlert className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+              <span className="sm:hidden">Kill ON</span>
               <span className="hidden sm:inline">Kill Switch ON</span>
-              <span className="text-[10px] underline ml-1">Resume AI</span>
+              <span className="text-xs underline ml-0.5">Resume</span>
             </motion.button>
           ) : (
             <motion.button
@@ -364,9 +375,10 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
               aria-label="Emergency AI Kill Switch"
               onClick={() => setConfirmKillOpen((o) => !o)}
               title="Emergency AI Kill Switch — stop EVERY AI agent & task immediately"
-              className="inline-flex items-center justify-center gap-1.5 rounded-full border border-danger-500/35 bg-canvas-overlay px-3 py-1.5 text-xs font-semibold text-danger-700 hover:bg-danger-100/40 hover:border-danger-500/60 transition-colors"
+              className="inline-flex items-center justify-center gap-1 rounded-full border border-danger-500/35 bg-canvas-overlay px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-danger-700 hover:bg-danger-100/40 hover:border-danger-500/60 transition-colors"
             >
               <OctagonX className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Kill</span>
               <span className="hidden sm:inline">Kill AI</span>
             </motion.button>
           )}
@@ -392,12 +404,12 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                   className="absolute right-3 top-full z-50 mt-2 max-h-[calc(100dvh-6rem)] w-72 overflow-y-auto max-w-[calc(100vw-1.5rem)] space-y-3 whitespace-normal rounded-2xl border border-danger-500/40 bg-canvas-overlay p-4 shadow-card sm:right-0"
                 >
                   <div className="flex items-start gap-2.5">
-                    <OctagonX className="w-5 h-5 text-danger-500 shrink-0 mt-0.5" />
+                    <OctagonX className="w-5 h-5 text-danger-700 shrink-0 mt-0.5" />
                     <div>
-                      <h3 id="stop-ai-title" className="text-xs font-bold text-ivory">
+                      <h3 id="stop-ai-title" className="text-sm font-bold text-ivory">
                         Activate Emergency AI Kill Switch?
                       </h3>
-                      <p id="stop-ai-description" className="text-[11px] text-ivory-muted mt-1 leading-relaxed">
+                      <p id="stop-ai-description" className="text-xs text-ivory-muted mt-1 leading-relaxed">
                         Stops every AI agent, cancels all scheduled follow-ups &amp; self-reminders, pauses active deals, and blocks all auto-replies across every condition.
                       </p>
                     </div>
@@ -410,7 +422,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                         setConfirmKillOpen(false);
                         killTrigger.current?.focus();
                       }}
-                      className="rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] text-ivory-muted hover:text-ivory"
+                      className="rounded-lg border border-bronze px-3 py-1.5 text-xs font-medium text-ivory hover:bg-canvas-raised"
                     >
                       Cancel
                     </button>
@@ -418,7 +430,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                       type="button"
                       disabled={killBusy}
                       onClick={() => void handleActivateKillSwitch()}
-                      className="rounded-lg bg-danger-700 px-3 py-1.5 text-[11px] font-bold text-white hover:opacity-90 disabled:opacity-50"
+                      className="rounded-lg bg-danger-700 px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
                     >
                       {killBusy ? 'Stopping All…' : 'Kill All AI & Tasks'}
                     </button>
@@ -433,17 +445,6 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
         <span className="hidden xl:block">
           <SimulatedBanner />
         </span>
-
-        {/* Notifications — no notification service exists yet; control is
-            intentionally disabled rather than faked. */}
-        <button
-          disabled
-          title="Notifications coming soon"
-          aria-label="Notifications (unavailable)"
-          className="relative hidden cursor-not-allowed rounded-full border border-bronze bg-canvas-overlay p-2.5 text-ivory-muted opacity-60 sm:block"
-        >
-          <Bell className="w-[18px] h-[18px]" />
-        </button>
 
         <span aria-hidden className="hidden sm:block h-8 w-px bg-bronze" />
 
@@ -487,25 +488,25 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                     <div className="text-sm font-semibold text-ivory">
                       {displayName}
                     </div>
-                    <div className="text-xs text-ivory-faint mt-0.5 truncate">
+                    <div className="text-xs text-ivory-muted mt-0.5 truncate">
                       {user?.email ?? 'Demo workspace'}
                     </div>
-                    <span className="inline-flex mt-2 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-800">
+                    <span className="inline-flex mt-2 rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-brand-800">
                       {displayRole}
                     </span>
                   </div>
                   <div className="px-4 py-3 border-b border-bronze-faint">
-                    <div className="text-xs text-ivory-faint">Workspace</div>
+                    <div className="text-xs font-medium text-ivory-muted">Workspace</div>
                     <div className="flex items-center gap-2 mt-1">
                       <span className="text-sm font-medium text-ivory truncate">
                         {workspaceName}
                       </span>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-success-400 font-medium shrink-0">
-                        <span className="w-1.5 h-1.5 rounded-full bg-success-500" />
+                      <span className="inline-flex items-center gap-1 text-xs text-success-700 font-semibold shrink-0">
+                        <span className="w-1.5 h-1.5 rounded-full bg-success-600" />
                         {workspaceStatus}
                       </span>
                     </div>
-                    <div className="text-[10px] text-ivory-faint mt-0.5 truncate">
+                    <div className="text-xs text-ivory-muted mt-0.5 truncate">
                       Workspace {workspaceId}
                     </div>
                   </div>
@@ -518,7 +519,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                     }}
                     className="w-full flex items-center gap-2.5 px-4 py-3 text-sm text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors text-left"
                   >
-                    <Route className="w-4 h-4 text-ivory-faint" />
+                    <Route className="w-4 h-4 text-ivory-muted" />
                     Product Roadmap
                   </button>
                   {!user && (
@@ -530,9 +531,9 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                           setMenuOpen(false);
                           openAuth('signin');
                         }}
-                        className="w-full flex items-center gap-2.5 px-4 py-3 text-sm font-medium text-brand-700 hover:text-ivory hover:bg-canvas-raised border-t border-bronze-faint transition-colors text-left"
+                        className="w-full flex items-center gap-2.5 px-4 py-3 text-sm font-medium text-brand-800 hover:text-ivory hover:bg-canvas-raised border-t border-bronze-faint transition-colors text-left"
                       >
-                        <LogIn className="w-4 h-4 text-brand-600" />
+                        <LogIn className="w-4 h-4 text-brand-700" />
                         Sign in
                       </button>
                       <button
@@ -544,7 +545,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                         }}
                         className="w-full flex items-center gap-2.5 px-4 py-3 text-sm font-medium text-ivory hover:bg-canvas-raised border-t border-bronze-faint transition-colors text-left"
                       >
-                        <UserPlus className="w-4 h-4 text-brand-600" />
+                        <UserPlus className="w-4 h-4 text-brand-700" />
                         Sign up
                       </button>
                     </>
@@ -555,7 +556,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                       tabIndex={-1}
                       onClick={handleSignOut}
                       disabled={signingOut}
-                      className="w-full flex items-center gap-2.5 px-4 py-3 text-sm text-danger-400 hover:text-danger-400 hover:bg-danger-100/60 border-t border-bronze-faint transition-colors text-left disabled:opacity-60"
+                      className="w-full flex items-center gap-2.5 px-4 py-3 text-sm font-medium text-danger-700 hover:bg-danger-100/70 border-t border-bronze-faint transition-colors text-left disabled:opacity-60"
                     >
                       {signingOut ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -572,24 +573,31 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
       </div>
 
       {/* Global Kill Switch Feedback Toast */}
-      <AnimatePresence>
-        {killSummaryToast && (
-          <motion.div
-            initial={{ opacity: 0, y: -12, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.97 }}
-            transition={{ duration: 0.18 }}
-            className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] rounded-xl border border-danger-500/40 bg-canvas-overlay px-4 py-2.5 shadow-card flex items-center gap-2 text-xs font-semibold text-ivory"
-          >
-            {killSwitch?.active ? (
-              <ShieldAlert className="w-4 h-4 text-danger-500 shrink-0" />
-            ) : (
-              <ShieldCheck className="w-4 h-4 text-success-500 shrink-0" />
-            )}
-            <span>{killSummaryToast}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <div className="pointer-events-none fixed inset-x-0 top-20 z-50 flex justify-center px-4">
+        <AnimatePresence>
+          {killSummaryToast && (
+            <motion.div
+              role={killSummaryToast.error ? 'alert' : 'status'}
+              initial={{ opacity: 0, y: -12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.97 }}
+              transition={{ duration: 0.18 }}
+              className={`pointer-events-auto max-w-md rounded-xl border px-4 py-2.5 shadow-card flex items-center gap-2 text-xs font-semibold ${
+                killSummaryToast.error
+                  ? 'border-danger-600/45 bg-danger-100 text-danger-700'
+                  : 'border-danger-500/40 bg-canvas-overlay text-ivory'
+              }`}
+            >
+              {killSummaryToast.error || killSwitch?.active ? (
+                <ShieldAlert className="w-4 h-4 text-danger-700 shrink-0" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-success-700 shrink-0" />
+              )}
+              <span>{killSummaryToast.text}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </header>
   );
 }

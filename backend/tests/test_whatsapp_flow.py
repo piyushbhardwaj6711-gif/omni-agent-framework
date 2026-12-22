@@ -187,6 +187,8 @@ def test_whatsapp_end_to_end_flow():
                     )
                 )
 
+        # Flush parent rows before adding an agent with a workspace foreign key.
+        session.flush()
         # Clean old test records
         session.query(AgentExecution).filter_by(workspace_id=ws_id).delete()
         session.query(WhatsAppDeal).filter_by(workspace_id=ws_id).delete()
@@ -950,8 +952,29 @@ def test_chat_agent_whatsapp_commander():
                 headers=headers,
             )
             assert msg_res.status_code == 200
-            assert msg_res.json()["metadata"].get("whatsapp_action") == "SEND_WHATSAPP_MESSAGE", msg_res.json()
+            # This is further outreach on an existing personal thread. The original
+            # two calls belong to the opening and answer to the customer's question.
+            meta = msg_res.json()["metadata"]
+            assert meta.get("whatsapp_action") == "REVIEW", meta
+            assert len(sent_log) == 2, "No follow-up transport before review"
+            base = "/api/connectors/whatsapp/reviews"
+            pending = client.get(base, headers=headers).json()
+            proposal = next(p for p in pending if p["id"] == meta["review_id"])
+            assert proposal["state"] == "pending"
+            assert proposal["phone"] == "+919855443322"
+            assert proposal["body"] == "We also include 1 covered parking free", proposal
+            endpoint = f"{base}/{proposal['id']}/approve"
+            payload = {"phone": proposal["phone"], "body": proposal["body"], "confirm": True}
+            assert client.post(endpoint, headers=headers, json={**payload, "confirm": False}).status_code == 409
+            assert len(sent_log) == 2
+            approved = client.post(endpoint, headers=headers, json=payload)
+            assert approved.status_code == 200, approved.text
+            assert approved.json()["state"] == "sent"
             assert len(sent_log) == 3
+            assert sent_log[-1]["to"] == "919855443322" and sent_log[-1]["msg"] == proposal["body"]
+            assert client.post(endpoint, headers=headers, json=payload).status_code == 409
+            assert len(sent_log) == 3, "Approval replay must not resend"
+            print("  [CHAT-WA] Follow-up mock calls: 0 before review, 1 after approval, 1 after replay")
 
             client.post("/api/connectors/whatsapp/disconnect", headers=headers)
     finally:
@@ -1139,7 +1162,7 @@ def test_single_thread_task_asking_and_deescalation():
                 headers={"X-Bridge-Secret": "chat_wa_secret_2"},
             )
             assert frust_res.status_code == 200
-            assert len(sent_log) == sent_before_deesc + 1
+            assert len(sent_log) == sent_before_deesc
 
             deals_after = client.get("/api/connectors/whatsapp/deals", headers=headers).json()["deals"]
             amit_deal_after = next(d for d in deals_after if d["id"] == amit_deal_id)
@@ -1276,8 +1299,20 @@ def test_schedules_self_reminders_reports_and_chat_history():
 
             run_res = client.post(f"/api/connectors/whatsapp/schedules/{sched_id}/run-now", headers=headers)
             assert run_res.status_code == 200, run_res.text
-            assert run_res.json()["schedule"]["status"] == "completed"
-            assert run_res.json()["schedule"]["run_count"] == 1
+            def review(task_id, expected_sent):
+                proposals = client.get("/api/connectors/whatsapp/reviews", headers=headers).json()
+                proposal = next(p for p in proposals if p["task_id"] == task_id and p["state"] == "pending")
+                assert len(sent_log) == expected_sent
+                result = client.post(f"/api/connectors/whatsapp/reviews/{proposal['id']}/approve",
+                    headers=headers, json={"confirm": True, "body": proposal["body"], "phone": proposal["phone"]})
+                assert result.status_code == 200, result.text
+                tasks = client.get("/api/connectors/whatsapp/schedules", headers=headers).json()["schedules"]
+                return next(t for t in tasks if t["id"] == task_id)
+
+            assert run_res.json()["schedule"]["status"] == "awaiting_review"
+            assert run_res.json()["schedule"]["run_count"] == 0
+            approved = review(sched_id, 0)
+            assert approved["status"] == "completed" and approved["run_count"] == 1
             assert len(sent_log) == 1
             assert sent_log[0]["to"] == "919844455566"
 
@@ -1302,8 +1337,9 @@ def test_schedules_self_reminders_reports_and_chat_history():
 
             rec_run = client.post(f"/api/connectors/whatsapp/schedules/{rec_id}/run-now", headers=headers)
             assert rec_run.status_code == 200
-            assert rec_run.json()["schedule"]["run_count"] == 1
-            assert rec_run.json()["schedule"]["status"] == "scheduled"
+            assert rec_run.json()["schedule"]["status"] == "awaiting_review"
+            approved = review(rec_id, 1)
+            assert approved["run_count"] == 1 and approved["status"] == "scheduled"
             assert len(sent_log) == 2
 
             assert client.post(f"/api/connectors/whatsapp/schedules/{rec_id}/pause", headers=headers).json()["schedule"]["status"] == "paused"

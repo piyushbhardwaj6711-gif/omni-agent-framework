@@ -12,19 +12,27 @@ import {
   PauseCircle,
   Play,
   Send,
+  ShieldAlert,
   UserCheck,
   XCircle,
 } from 'lucide-react';
 import type {
+  AgentExecutionRecord,
+  CustomerIntelligenceReport,
   WhatsAppConversation,
   WhatsAppMessageItem,
   WhatsAppTemplateItem,
 } from '../../services/connectorTypes';
+import { getConversationComplianceState } from './optOutHelpers';
+import { formatDealPrice } from '../../domains/real-estate/utils';
 
 interface MessageViewProps {
   conversation: WhatsAppConversation | null;
+  report?: CustomerIntelligenceReport | null;
   messages: WhatsAppMessageItem[];
+  executions?: AgentExecutionRecord[];
   templates: WhatsAppTemplateItem[];
+  allowTemplates: boolean;
   loading: boolean;
   sending: boolean;
   /** Returns to the conversation list on phones. */
@@ -40,22 +48,25 @@ interface MessageViewProps {
 }
 
 function DeliveryIcon({ status }: { status: string }) {
-  if (status === 'read') {
-    return <CheckCheck className="w-3 h-3 text-sky-400" aria-label="Read" />;
+  if (status === 'read' || status === 'replied') {
+    return <CheckCheck className="w-3.5 h-3.5 text-sky-700" aria-label="Read" />;
   }
   if (status === 'delivered') {
-    return <CheckCheck className="w-3 h-3 text-ivory-faint" aria-label="Delivered" />;
+    return <CheckCheck className="w-3.5 h-3.5 text-ivory-muted" aria-label="Delivered" />;
   }
   if (status === 'failed') {
-    return <AlertCircle className="w-3 h-3 text-danger-400" aria-label="Failed" />;
+    return <AlertCircle className="w-3.5 h-3.5 text-danger-700" aria-label="Failed" />;
   }
-  return <Check className="w-3 h-3 text-ivory-faint" aria-label="Sent" />;
+  return <Check className="w-3.5 h-3.5 text-ivory-muted" aria-label="Sent" />;
 }
 
 export default function MessageView({
   conversation,
+  report,
   messages,
+  executions,
   templates,
+  allowTemplates,
   loading,
   sending,
   onBack,
@@ -71,12 +82,16 @@ export default function MessageView({
   const [showTemplates, setShowTemplates] = useState(false);
   const [selectedTpl, setSelectedTpl] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const streamRef = useRef<HTMLDivElement>(null);
+  const inFlight = useRef(false);
+  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
 
   useEffect(() => {
+    const el = streamRef.current;
+    if (!el) return;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    bottomRef.current?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth' });
-  }, [messages.length, conversation?.id]);
+    el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? 'instant' : 'smooth' });
+  }, [messages[messages.length - 1]?.id, conversation?.id]);
 
   if (!conversation) {
     return (
@@ -95,38 +110,61 @@ export default function MessageView({
     );
   }
 
-  const handleSend = async () => {
+  const send = async (template: boolean) => {
     const trimmed = draft.trim();
-    if (!trimmed || sending) return;
-    setDraft('');
-    await onSendMessage(trimmed);
-  };
-
-  const handleSendTemplate = async () => {
-    if (!selectedTpl || sending) return;
-    const tpl = templates.find((t) => t.name === selectedTpl);
-    await onSendTemplate(selectedTpl, tpl?.language || 'en_US');
-    setShowTemplates(false);
-    setSelectedTpl('');
+    if (sending || inFlight.current || !(template ? selectedTpl : trimmed)) return;
+    inFlight.current = true;
+    setNotice(null);
+    try {
+      if (template) {
+        const tpl = templates.find(t => t.name + '/' + t.language === selectedTpl);
+        await onSendTemplate(tpl?.name ?? selectedTpl, tpl?.language || 'en_US');
+        setShowTemplates(false);
+        setSelectedTpl('');
+      } else {
+        await onSendMessage(trimmed);
+        setDraft('');
+      }
+      setNotice({ error: false, text: template ? 'Template sent.' : 'Message sent.' });
+    } catch (error) {
+      setNotice({ error: true, text: error instanceof Error ? error.message : 'Check your WhatsApp connection and try again.' });
+    } finally {
+      inFlight.current = false;
+    }
   };
 
   const runAction = async (fn: () => Promise<void>) => {
     setActionBusy(true);
+    setNotice(null);
     try {
       await fn();
+    } catch (error) {
+      setNotice({
+        error: true,
+        text: error instanceof Error ? error.message : 'Unable to update conversation state.',
+      });
     } finally {
       setActionBusy(false);
     }
   };
 
-  const isHuman = conversation.handler_type === 'human';
-  const isPaused = conversation.handler_type === 'paused' || conversation.status === 'closed';
+  const compliance = getConversationComplianceState(conversation, report, messages, executions);
+  const isClosed = conversation.status === 'closed';
+  const isHuman =
+    conversation.handler_type === 'human' &&
+    !compliance.isOptedOut &&
+    !compliance.isServerPaused &&
+    !isClosed;
+  const isPaused =
+    !isClosed &&
+    !compliance.isOptedOut &&
+    (compliance.isServerPaused || conversation.handler_type === 'paused');
 
   return (
     <section className="flex-1 flex flex-col min-w-0 h-full bg-canvas-overlay/30">
       {/* Header + Handoff Controls */}
-      <header className="px-3 sm:px-4 py-2 sm:py-3 border-b border-bronze-faint bg-canvas-soft/80 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+      <header className="px-3 sm:px-4 py-2 border-b border-bronze-faint bg-canvas-soft/90 flex flex-col gap-1.5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex min-w-0 items-start gap-2">
           <button
             type="button"
             onClick={onBack}
@@ -136,80 +174,107 @@ export default function MessageView({
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-ivory truncate">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h2 className="text-base font-semibold text-ivory break-words">
                 {conversation.customer_name || conversation.customer_phone}
               </h2>
               <motion.span
-                key={`${conversation.id}-${conversation.handler_type}-${conversation.status}`}
+                key={`${conversation.id}-${conversation.handler_type}-${conversation.status}-${compliance.isOptedOut}`}
                 initial={{ opacity: 0, scale: 0.97 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
-                  isHuman
-                    ? 'border-warning-600/40 bg-warning-100/50 text-warning-400'
-                    : isPaused
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
+                  compliance.isOptedOut
+                    ? 'border-danger-600/50 bg-danger-100 text-danger-700'
+                    : isClosed
                       ? 'border-bronze bg-canvas-raised text-ivory-muted'
-                      : 'border-success-600/40 bg-success-100/50 text-success-400'
+                      : isPaused
+                        ? 'border-warning-600/45 bg-warning-100 text-warning-700'
+                        : isHuman
+                          ? 'border-warning-600/45 bg-warning-100 text-warning-700'
+                          : 'border-success-600/45 bg-success-100 text-success-700'
                 }`}
               >
-                {isHuman ? (
+                {compliance.isOptedOut ? (
                   <>
-                    <UserCheck className="w-3 h-3" />
-                    Human Handling
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    Opted Out (STOP)
                   </>
-                ) : conversation.status === 'closed' ? (
+                ) : isClosed ? (
                   'Closed'
                 ) : isPaused ? (
-                  'AI Paused'
+                  <>
+                    <PauseCircle className="w-3.5 h-3.5" />
+                    AI Paused
+                  </>
+                ) : isHuman ? (
+                  <>
+                    <UserCheck className="w-3.5 h-3.5" />
+                    Human Handling
+                  </>
                 ) : (
                   <>
-                    <Bot className="w-3 h-3" />
+                    <Bot className="w-3.5 h-3.5" />
                     AI Active
                   </>
                 )}
               </motion.span>
+              {(compliance.isOptedOut || compliance.isServerPaused) && (
+                <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-bronze bg-canvas-raised px-2.5 py-0.5 text-xs font-medium text-ivory-muted">
+                  Server: {conversation.status} · {conversation.handler_type}
+                </span>
+              )}
             </div>
-            <p className="text-[11px] text-ivory-faint mt-0.5 break-words">
-              +{conversation.customer_phone.replace(/^\+/, '')} · Agent:{' '}
-              {conversation.agent_name || 'PONDO AI Sales Agent'}
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ivory-muted">
+              <span className="whitespace-nowrap font-mono tabular-nums">
+                +{conversation.customer_phone.replace(/^\+/, '')}
+              </span>
+              <span aria-hidden>·</span>
+              <span>Agent: {conversation.agent_name || 'PONDO AI Sales Agent'}</span>
             </p>
           </div>
         </div>
 
-        {/* Handoff Action Buttons */}
-        <div className="flex w-full flex-wrap items-center gap-1.5 md:w-auto md:justify-end">
-          {!isHuman && (
+        {/* Handoff Action Buttons + Collapsed Profile Trigger */}
+        <div className="flex flex-wrap items-center gap-1.5 xl:shrink-0 xl:justify-end">
+          {!compliance.isOptedOut && !isClosed && !isHuman && !isPaused && (
             <button
               type="button"
               disabled={actionBusy}
+              title="Take over conversation and pause AI"
               onClick={() => void runAction(onHandoffToHuman)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-warning-600/40 bg-warning-100/30 px-2.5 py-1.5 text-[11px] font-medium text-warning-400 hover:bg-warning-100/50 disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-warning-600/45 bg-warning-100/75 px-3 py-1.5 text-xs font-semibold text-warning-700 hover:bg-warning-100 disabled:opacity-40 transition-colors"
             >
               <UserCheck className="w-3.5 h-3.5" />
-              <span className="sm:hidden">Take Over</span>
-              <span className="hidden sm:inline">Take Over (Pause AI)</span>
+              <span>Take Over</span>
             </button>
           )}
 
-          {(isHuman || isPaused) && (
+          {!compliance.isOptedOut && (isHuman || isPaused || isClosed) && (
             <button
               type="button"
               disabled={actionBusy}
               onClick={() => void runAction(onResumeAI)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-success-600/40 bg-success-100/30 px-2.5 py-1.5 text-[11px] font-medium text-success-400 hover:bg-success-100/50 disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-success-600/45 bg-success-100/75 px-3 py-1.5 text-xs font-semibold text-success-700 hover:bg-success-100 disabled:opacity-40 transition-colors"
             >
               <Play className="w-3.5 h-3.5" />
               Return to AI
             </button>
           )}
 
-          {conversation.handler_type === 'ai' && (
+          {compliance.isOptedOut && (
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-danger-500/40 bg-danger-100/70 px-3 py-1.5 text-xs font-semibold text-danger-700">
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              AI resumption blocked (opt-out)
+            </span>
+          )}
+
+          {!compliance.isOptedOut && !isClosed && conversation.handler_type === 'ai' && (
             <button
               type="button"
               disabled={actionBusy}
               onClick={() => void runAction(onPauseAI)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] text-ivory-muted hover:text-ivory hover:border-bronze-light disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-xs font-medium text-ivory-muted hover:text-ivory hover:border-bronze-light disabled:opacity-40 transition-colors"
             >
               <PauseCircle className="w-3.5 h-3.5" />
               Pause AI
@@ -221,52 +286,114 @@ export default function MessageView({
               type="button"
               disabled={actionBusy}
               onClick={() => void runAction(onCloseConversation)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-bronze px-2.5 py-1.5 text-[11px] text-ivory-faint hover:text-ivory hover:border-bronze-light disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-xs font-medium text-ivory-muted hover:text-ivory hover:border-bronze-light disabled:opacity-40 transition-colors"
             >
               <XCircle className="w-3.5 h-3.5" />
               Close
             </button>
           )}
 
-          {onOpenDetails && (
+          {onOpenDetails && (compliance.isOptedOut || (!conversation.active_deal && !report)) && (
             <button
               type="button"
               onClick={onOpenDetails}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-bronze px-2.5 py-1.5 text-xs font-medium text-ivory-muted transition-colors hover:border-bronze-light hover:text-ivory xl:hidden"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-xs font-semibold text-ivory hover:border-brand-600 transition-colors xl:hidden"
             >
-              Details
+              Lead &amp; Deal Context
             </button>
           )}
         </div>
       </header>
 
-      {/* Human handoff banner */}
+      {/* Compliance / Handoff Banner */}
       <AnimatePresence initial={false}>
-        {isHuman && (
+        {compliance.isOptedOut ? (
+          <motion.div
+            role="alert"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="px-3.5 py-2 bg-danger-100/80 border-b border-danger-500/40 flex items-start gap-2 text-xs text-danger-700"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+            <p className="min-w-0 leading-snug">
+              <strong>Customer opted out (STOP)</strong> · Server state ({compliance.rawStateLabel}) — Automated AI, scheduled tasks, and bulk campaigns are suppressed unless customer opts back in.
+            </p>
+          </motion.div>
+        ) : compliance.isServerPaused ? (
+          <motion.div
+            role="status"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="px-4 py-2 bg-warning-100/70 border-b border-warning-600/35 flex items-center justify-between text-xs font-medium text-warning-700"
+          >
+            <span className="min-w-0 break-words">
+              Thread is paused on server ({compliance.rawStateLabel}). Automated AI replies are held until reviewed.
+            </span>
+          </motion.div>
+        ) : isHuman ? (
           <motion.div
             initial={{ opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="px-4 py-2 bg-warning-100/30 border-b border-warning-600/30 flex items-center justify-between text-[11px] text-warning-400"
+            className="px-4 py-2 bg-warning-100/60 border-b border-warning-600/35 flex items-center justify-between text-xs font-medium text-warning-700"
           >
             <span className="min-w-0 break-words">
               AI automation is paused on this thread so your reply won&apos;t
               conflict with automated messages.
             </span>
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
 
+      {/* Compact Lead & Deal Context Strip — keeps deal/intent context concise without crowding message viewport */}
+      {!compliance.isOptedOut && (conversation.active_deal || report) && (
+        <div className="px-3 sm:px-4 py-1.5 border-b border-bronze-faint bg-canvas-raised/70 flex items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+            {report && (
+              <span className="text-ivory-muted truncate">
+                <strong className="text-ivory capitalize">{report.interest_level.replace('_', ' ')}</strong>
+                {' · '}
+                {report.detected_intent}
+                {report.communication_profile?.language ? ` · ${report.communication_profile.language}` : ''}
+              </span>
+            )}
+            {conversation.active_deal && (
+              <span className="font-medium text-brand-800 tabular-nums break-words sm:truncate">
+                {conversation.active_deal.title} ({conversation.active_deal.status})
+                {conversation.active_deal.asking_price != null ? ` · Ask ${formatDealPrice(conversation.active_deal.asking_price, conversation.active_deal.currency)}` : ''}
+                {conversation.active_deal.floor_price != null ? ` · Floor ${formatDealPrice(conversation.active_deal.floor_price, conversation.active_deal.currency)}` : ''}
+              </span>
+            )}
+          </div>
+          {onOpenDetails && (
+            <button
+              type="button"
+              onClick={onOpenDetails}
+              className="shrink-0 whitespace-nowrap font-semibold text-brand-800 underline hover:opacity-80 xl:hidden"
+            >
+              Full profile
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Message Stream */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
+      <div
+        ref={streamRef}
+        className="flex-1 min-h-[120px] overflow-y-auto p-3 sm:p-4 space-y-2.5 bg-canvas/45"
+      >
         {loading && messages.length === 0 ? (
-          <div className="flex items-center justify-center h-full text-xs text-ivory-faint gap-2">
-            <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
+          <div className="flex items-center justify-center h-full text-sm text-ivory-muted gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-brand-700" />
             Loading message history…
           </div>
         ) : messages.length === 0 ? (
-          <div className="text-center text-xs text-ivory-faint py-12">
+          <div className="text-center text-sm text-ivory-muted py-12">
             No messages recorded yet.
           </div>
         ) : (
@@ -278,41 +405,43 @@ export default function MessageView({
                 key={msg.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                 className={`flex flex-col ${outbound ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[85%] sm:max-w-[78%] min-w-0 rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap break-words border ${
+                  className={`max-w-[88%] sm:max-w-[78%] min-w-0 rounded-2xl px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap break-words border shadow-pill ${
                     outbound
-                      ? 'bg-brand-100/80 border-brand-500/30 text-ivory rounded-br-sm'
-                      : 'bg-canvas-overlay border-bronze text-ivory rounded-bl-sm'
+                      ? 'bg-[#F7E8C8] border-brand-500/45 text-ink rounded-br-sm'
+                      : 'bg-canvas-soft border-bronze text-ivory rounded-bl-sm'
                   }`}
                 >
-                  {outbound && (
-                    <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-ivory-faint">
-                      {isAi ? (
+                  <div className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${outbound ? 'text-brand-800' : 'text-ivory-muted'}`}>
+                    {outbound ? (
+                      isAi ? (
                         <>
-                          <Bot className="w-3 h-3 text-brand-500" />
+                          <Bot className="w-3.5 h-3.5 text-brand-800 shrink-0" />
                           <span>{msg.agent_name || 'PONDO AI'}</span>
                         </>
                       ) : (
                         <>
-                          <UserCheck className="w-3 h-3 text-warning-400" />
+                          <UserCheck className="w-3.5 h-3.5 text-warning-700 shrink-0" />
                           <span>Human Operator</span>
                         </>
-                      )}
-                    </div>
-                  )}
+                      )
+                    ) : (
+                      <span>{conversation.customer_name || 'Customer'}</span>
+                    )}
+                  </div>
 
                   <p>{msg.body}</p>
 
                   {msg.status === 'failed' && msg.error_message && (
-                    <p className="mt-1.5 text-[10px] text-danger-400">
+                    <p className="mt-1.5 text-xs font-medium text-danger-700">
                       Delivery error: {msg.error_message}
                     </p>
                   )}
 
-                  <div className="mt-1.5 flex items-center justify-end gap-1.5 text-[10px] text-ivory-faint">
+                  <div className="mt-1.5 flex items-center justify-end gap-1.5 text-xs text-ivory-muted tabular-nums">
                     <span>
                       {msg.created_at
                         ? new Date(msg.created_at).toLocaleTimeString([], {
@@ -328,13 +457,13 @@ export default function MessageView({
             );
           })
         )}
-        <div ref={bottomRef} />
+        <div aria-hidden />
       </div>
 
-      {/* Template Quick-Drawer */}
-      {showTemplates && (
+      {/* Template Quick-Drawer (suppressed when customer opted out) */}
+      {allowTemplates && showTemplates && !compliance.isOptedOut && (
         <div className="px-3 sm:px-4 py-2.5 border-t border-bronze-faint bg-canvas-soft flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium text-ivory-muted">
+          <span className="text-xs font-semibold text-ivory-muted">
             Approved Template:
           </span>
           {templates.length > 0 ? (
@@ -342,11 +471,11 @@ export default function MessageView({
               aria-label="Approved template"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
-              className="min-w-0 max-w-full rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+              className="min-w-0 max-w-full rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-base sm:text-sm text-ivory outline-none focus:border-brand-600"
             >
               <option value="">Choose template…</option>
               {templates.map((t) => (
-                <option key={`${t.name}-${t.language}`} value={t.name}>
+                <option key={`${t.name}-${t.language}`} value={t.name + '/' + t.language}>
                   {t.name} ({t.language}) — {t.status}
                 </option>
               ))}
@@ -367,69 +496,81 @@ export default function MessageView({
               aria-label="Approved template"
               value={selectedTpl}
               onChange={(e) => setSelectedTpl(e.target.value)}
-              className="min-w-0 max-w-full flex-1 rounded-lg border border-bronze bg-canvas-overlay px-2.5 py-1 text-base sm:text-xs text-ivory outline-none focus:border-brand-500"
+              className="min-w-0 max-w-full flex-1 rounded-lg border border-bronze bg-canvas-overlay px-3 py-1.5 text-base sm:text-sm text-ivory outline-none focus:border-brand-600"
             />
           )}
           <button
             type="button"
             disabled={!selectedTpl || sending}
-            onClick={() => void handleSendTemplate()}
-            className="shrink-0 rounded-lg bg-brand-500 px-3 py-1 text-[11px] font-medium text-ivory hover:bg-brand-600 disabled:opacity-40"
+            onClick={() => void send(true)}
+            className="shrink-0 rounded-lg bg-brand-500 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-brand-hover disabled:opacity-50"
           >
-            Send Template
+            {sending ? 'Sending…' : 'Send Template'}
           </button>
         </div>
       )}
 
       {/* Human Operator Composer */}
-      <footer className="p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-bronze-faint bg-canvas-soft/80">
+      <footer className="p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-bronze-faint bg-canvas-soft/90">
+        {compliance.isOptedOut && (
+          <p className="mb-1.5 rounded-lg border border-danger-500/35 bg-danger-100/60 px-2.5 py-1 text-xs font-medium text-danger-700">
+            Opt-out active ({compliance.rawStateLabel}) — AI &amp; schedules blocked. Manual opt-out confirmation only.
+          </p>
+        )}
+        {notice && <p role={notice.error ? 'alert' : 'status'} className={`mb-2 break-words text-xs font-medium ${notice.error ? 'text-danger-700' : 'text-success-700'}`}>{notice.text}</p>}
         <div className="flex items-end gap-2">
-          <button
+          {allowTemplates && !compliance.isOptedOut && <button
             type="button"
+            disabled={sending}
             title="Send approved WhatsApp template"
             aria-expanded={showTemplates}
             onClick={() => setShowTemplates((v) => !v)}
             className={`shrink-0 flex items-center justify-center p-2 rounded-xl border transition-colors ${
               showTemplates
-                ? 'border-brand-500 bg-brand-500/15 text-ivory'
-                : 'border-bronze text-ivory-muted hover:text-ivory'
+                ? 'border-brand-500 bg-brand-100 text-ivory'
+                : 'border-bronze bg-canvas-overlay text-ivory-muted hover:text-ivory'
             }`}
           >
             <FileText className="w-4 h-4" />
-          </button>
+          </button>}
 
           <textarea
             rows={1}
             aria-label="Reply to conversation"
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            disabled={sending}
+            maxLength={4096}
+            onChange={(e) => { setDraft(e.target.value); setNotice(null); }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void handleSend();
+                void send(false);
               }
             }}
             placeholder={
-              isHuman
-                ? 'Reply as human operator…'
-                : 'Write a manual reply…'
+              compliance.isOptedOut
+                ? 'Manual confirmation only'
+                : isHuman
+                  ? 'Reply as human operator…'
+                  : 'Write a manual reply…'
             }
-            className="min-w-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 sm:py-2 text-base sm:text-xs text-ivory placeholder:text-ivory-faint outline-none focus:border-brand-500 transition-colors"
+            className="min-w-0 flex-1 resize-none rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 sm:py-2 text-base sm:text-sm leading-snug text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 transition-colors"
           />
 
           <button
             type="button"
             disabled={!draft.trim() || sending}
-            onClick={() => void handleSend()}
-            aria-label="Send message"
-            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 sm:px-4 py-2 text-xs font-medium text-ivory hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            onClick={() => void send(false)}
+            aria-busy={sending}
+            aria-label={sending ? 'Sending message' : 'Send message'}
+            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3.5 sm:px-4 py-2 text-xs font-semibold text-ink hover:bg-brand-hover disabled:opacity-55 disabled:cursor-not-allowed transition-colors"
           >
             {sending ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <Send className="w-3.5 h-3.5" />
+              <Send className="w-4 h-4" />
             )}
-            <span className="hidden sm:inline">Send</span>
+            <span className="hidden sm:inline">{sending ? 'Sending…' : 'Send'}</span>
           </button>
         </div>
       </footer>

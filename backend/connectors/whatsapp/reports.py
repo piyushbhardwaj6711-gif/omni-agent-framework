@@ -316,10 +316,11 @@ def refresh_customer_report(
                     WhatsAppMessage.workspace_id == workspace_id,
                     WhatsAppMessage.conversation_id == conv.id,
                 )
-                .order_by(WhatsAppMessage.created_at.asc())
+                .order_by(WhatsAppMessage.created_at.desc(), WhatsAppMessage.id.desc())
                 .limit(60)
             )
         )
+        msgs.reverse()
         executions = list(
             db.scalars(
                 select(AgentExecution)

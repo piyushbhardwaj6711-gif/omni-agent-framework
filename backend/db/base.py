@@ -1,7 +1,8 @@
 """Database engine, declarative base, session factory, and startup helpers.
 
-SQLite is the default for local development; the same schema runs on
-PostgreSQL by pointing ``ESTATEIQ_DATABASE_URL`` at a Postgres URL.
+SQLite is the fallback for zero-setup tests; the same schema runs natively on
+Microsoft SQL Server (SSMS / pyodbc) and PostgreSQL by pointing
+``ESTATEIQ_DATABASE_URL`` at the target connection URL.
 """
 
 from __future__ import annotations
@@ -134,40 +135,46 @@ def _ensure_additive_columns(engine: Engine) -> None:
     """Idempotently add additive columns to existing tables for local upgrades."""
     from sqlalchemy import inspect, text
 
+    dialect = engine.dialect.name
     inspector = inspect(engine)
+
+    def _add_column_sql(table: str, col_name: str, sqlite_type: str, mssql_type: str) -> str:
+        if dialect == "mssql":
+            return f"ALTER TABLE [{table}] ADD [{col_name}] {mssql_type}"
+        return f"ALTER TABLE {table} ADD COLUMN {col_name} {sqlite_type}"
+
     if "workspaces" in inspector.get_table_names():
         ws_existing = {col["name"] for col in inspector.get_columns("workspaces")}
         ws_additions = {
-            "ai_kill_switch": "BOOLEAN NOT NULL DEFAULT 0",
-            "ai_kill_switch_at": "DATETIME",
-            "ai_kill_switch_by": "VARCHAR(64)",
-            "ai_kill_switch_reason": "VARCHAR(300) NOT NULL DEFAULT ''",
+            "ai_kill_switch": ("BOOLEAN NOT NULL DEFAULT 0", "BIT NOT NULL DEFAULT 0"),
+            "ai_kill_switch_at": ("DATETIME", "DATETIME NULL"),
+            "ai_kill_switch_by": ("VARCHAR(64)", "VARCHAR(64) NULL"),
+            "ai_kill_switch_reason": ("VARCHAR(300) NOT NULL DEFAULT ''", "NVARCHAR(300) NOT NULL DEFAULT ''"),
         }
         with engine.begin() as conn:
-            for col_name, col_type in ws_additions.items():
+            for col_name, (sqlite_type, mssql_type) in ws_additions.items():
                 if col_name not in ws_existing:
-                    conn.execute(
-                        text(
-                            f"ALTER TABLE workspaces ADD COLUMN {col_name} {col_type}"
-                        )
-                    )
+                    conn.execute(text(_add_column_sql("workspaces", col_name, sqlite_type, mssql_type)))
+
+    if "whatsapp_scheduled_tasks" in inspector.get_table_names():
+        if not any(c["name"] == "sender_key" for c in inspector.get_columns("whatsapp_scheduled_tasks")):
+            with engine.begin() as conn:
+                conn.execute(text(_add_column_sql("whatsapp_scheduled_tasks", "sender_key",
+                                                 "VARCHAR(120)", "VARCHAR(120) NULL")))
+
     if "whatsapp_connections" in inspector.get_table_names():
         existing = {col["name"] for col in inspector.get_columns("whatsapp_connections")}
         additions = {
-            "business_account_status": "VARCHAR(64)",
-            "messaging_capability_status": "VARCHAR(64)",
-            "automation_paused": "BOOLEAN NOT NULL DEFAULT 0",
-            "handoff_enabled": "BOOLEAN NOT NULL DEFAULT 1",
-            "connected_at": "DATETIME",
+            "business_account_status": ("VARCHAR(64)", "VARCHAR(64) NULL"),
+            "messaging_capability_status": ("VARCHAR(64)", "VARCHAR(64) NULL"),
+            "automation_paused": ("BOOLEAN NOT NULL DEFAULT 0", "BIT NOT NULL DEFAULT 0"),
+            "handoff_enabled": ("BOOLEAN NOT NULL DEFAULT 1", "BIT NOT NULL DEFAULT 1"),
+            "connected_at": ("DATETIME", "DATETIME NULL"),
         }
         with engine.begin() as conn:
-            for col_name, col_type in additions.items():
+            for col_name, (sqlite_type, mssql_type) in additions.items():
                 if col_name not in existing:
-                    conn.execute(
-                        text(
-                            f"ALTER TABLE whatsapp_connections ADD COLUMN {col_name} {col_type}"
-                        )
-                    )
+                    conn.execute(text(_add_column_sql("whatsapp_connections", col_name, sqlite_type, mssql_type)))
 
 
 def _seed_demo_workspace() -> None:

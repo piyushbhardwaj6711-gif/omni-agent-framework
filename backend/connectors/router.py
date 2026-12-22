@@ -28,11 +28,12 @@ from core.kill_switch import is_kill_switch_active
 from connectors import service
 from connectors.dependencies import ConnectorActor, require_connector_permission
 from connectors.schemas import ConnectorListResponse, ConnectorOut
-from connectors.whatsapp import bridge, deals, inbox, reports, scheduler
+from connectors.whatsapp import batches, bridge, deals, inbox, reports, reviews, scheduler
 from connectors.whatsapp import service as whatsapp_service
 from connectors.whatsapp.client import WhatsAppApiError, whatsapp_client
 from connectors.whatsapp.crypto import decrypt_secret
 from connectors.whatsapp.schemas import (
+    BridgeReceipt,
     ConversationAgentAssignRequest,
     CustomerUpdateRequest,
     SendOperatorMessageRequest,
@@ -62,6 +63,8 @@ from db.models import WhatsAppConnection
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
+router.include_router(batches.router)
+router.include_router(reviews.router)
 
 # Simple thread-safe sliding window rate limiter for public WhatsApp webhook
 _WEBHOOK_WINDOW_LOCK = threading.Lock()
@@ -166,6 +169,17 @@ def get_whatsapp_bridge_status(
         ) from exc
 
 
+def _verify_bridge(request: Request, secret: Optional[str]) -> None:
+    expected = (settings.whatsapp_bridge_secret or "").strip()
+    if not expected and settings.is_production:
+        raise HTTPException(503, "Personal WhatsApp bridge authentication is not configured.")
+    if expected:
+        if expected != secret:
+            raise HTTPException(401, "Invalid bridge secret.")
+    elif not request.client or request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        raise HTTPException(403, "Local bridge access only.")
+
+
 @router.post("/whatsapp/bridge/status-sync")
 def sync_whatsapp_bridge_status(
     payload: WhatsAppBridgeStatusSyncRequest,
@@ -173,19 +187,28 @@ def sync_whatsapp_bridge_status(
     x_bridge_secret: Optional[str] = Header(None, alias="X-Bridge-Secret"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    expected = (settings.whatsapp_bridge_secret or "").strip()
-    if expected:
-        if x_bridge_secret != expected:
-            raise HTTPException(status_code=401, detail="Invalid bridge secret.")
-    else:
-        client_host = request.client.host if request.client else ""
-        if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
-            raise HTTPException(status_code=403, detail="Local bridge access only.")
+    _verify_bridge(request, x_bridge_secret)
     whatsapp_service._sync_bridge_connection_state(
         db,
         workspace_id=payload.workspaceId,
         bridge_snap=payload.model_dump(),
     )
+    return {"ok": True}
+
+
+@router.post("/whatsapp/bridge/receipt")
+def receive_whatsapp_bridge_receipt(
+    payload: BridgeReceipt,
+    request: Request,
+    x_bridge_secret: Optional[str] = Header(None, alias="X-Bridge-Secret"),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from connectors.whatsapp import delivery
+    _verify_bridge(request, x_bridge_secret)
+    conn = whatsapp_service.get_connection(db, payload.workspaceId)
+    if not bridge.is_bridge_connection(conn):
+        raise HTTPException(404, "WhatsApp bridge not linked.")
+    delivery.receive(db, conn, payload.messageId, payload.status, reason=payload.error)
     return {"ok": True}
 
 
@@ -196,14 +219,7 @@ def receive_whatsapp_bridge_inbound(
     x_bridge_secret: Optional[str] = Header(None, alias="X-Bridge-Secret"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    expected = (settings.whatsapp_bridge_secret or "").strip()
-    if expected:
-        if x_bridge_secret != expected:
-            raise HTTPException(status_code=401, detail="Invalid bridge secret.")
-    else:
-        client_host = request.client.host if request.client else ""
-        if client_host not in ("127.0.0.1", "::1", "localhost", "testclient"):
-            raise HTTPException(status_code=403, detail="Local bridge access only.")
+    _verify_bridge(request, x_bridge_secret)
     return whatsapp_service.handle_bridge_inbound(db, payload)
 
 
@@ -360,6 +376,7 @@ def get_whatsapp_conversation(
 def get_whatsapp_conversation_messages(
     conversation_id: str,
     limit: int = Query(100, ge=1, le=500),
+    before: Optional[str] = None,
     actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -367,7 +384,7 @@ def get_whatsapp_conversation_messages(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return inbox.get_conversation_messages(
-        db, actor.workspace_id, conversation_id, limit=limit
+        db, actor.workspace_id, conversation_id, limit=limit, before=before
     )
 
 
@@ -758,25 +775,17 @@ def create_whatsapp_schedule(
         max_runs = payload.max_runs or (5 if mode != "once" else 1)
         run_at_str = None
 
-    task = scheduler.create_scheduled_task(
-        db,
-        workspace_id=actor.workspace_id,
-        customer_phone=payload.customer_phone,
-        customer_name=payload.customer_name,
-        title=payload.title,
-        instructions=payload.instructions or payload.title,
-        task_type=payload.task_type,
-        created_by="owner",
-        next_run_at=dt,
-        schedule_mode=mode,
-        interval_minutes=interval_mins,
-        run_at_time_str=run_at_str,
-        max_runs=max_runs,
-        stop_on_customer_reply=payload.stop_on_customer_reply,
-        deal_id=payload.deal_id,
-        deal_payload=payload.deal_payload,
-        agent_id=payload.agent_id,
-    )
+    try:
+        task = scheduler.create_scheduled_task(
+            db, workspace_id=actor.workspace_id, customer_phone=payload.customer_phone,
+            customer_name=payload.customer_name, title=payload.title,
+            instructions=payload.instructions or payload.title, task_type=payload.task_type,
+            created_by="owner", next_run_at=dt, schedule_mode=mode, interval_minutes=interval_mins,
+            run_at_time_str=run_at_str, max_runs=max_runs, stop_on_customer_reply=payload.stop_on_customer_reply,
+            deal_id=payload.deal_id, deal_payload=payload.deal_payload, agent_id=payload.agent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return {"schedule": task}
 
 

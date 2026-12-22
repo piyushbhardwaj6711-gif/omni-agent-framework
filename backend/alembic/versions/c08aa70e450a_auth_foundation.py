@@ -38,7 +38,7 @@ def upgrade() -> None:
     op.create_table('users',
     sa.Column('id', sa.String(length=64), nullable=False),
     sa.Column('email', sa.String(length=320), nullable=False),
-    sa.Column('name', sa.String(length=160), nullable=False),
+    sa.Column('name', sa.Unicode(length=160), nullable=False),
     sa.Column('password_hash', sa.String(length=512), nullable=False),
     sa.Column('email_verified_at', sa.DateTime(), nullable=True),
     sa.Column('disabled_at', sa.DateTime(), nullable=True),
@@ -51,7 +51,7 @@ def upgrade() -> None:
 
     op.create_table('workspaces',
     sa.Column('id', sa.String(length=64), nullable=False),
-    sa.Column('name', sa.String(length=160), nullable=False),
+    sa.Column('name', sa.Unicode(length=160), nullable=False),
     sa.Column('slug', sa.String(length=160), nullable=False),
     sa.Column('industry', sa.String(length=80), nullable=False),
     sa.Column('created_at', sa.DateTime(), nullable=False),

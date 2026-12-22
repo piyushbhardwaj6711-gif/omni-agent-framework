@@ -218,13 +218,13 @@ export async function updateWhatsAppDeal(
 export function startWhatsAppDeal(
   dealId: string,
   payload?: WhatsAppDealStartPayload,
-): Promise<{ deal: WhatsAppDeal; conversation_id: string; message_id: string }> {
+): Promise<{ deal: WhatsAppDeal; conversation_id: string; message_id: string | null; review_id?: string }> {
   return api.startWhatsAppDeal(dealId, payload);
 }
 
 export function startAllWhatsAppDeals(
   payload?: WhatsAppDealStartPayload,
-): Promise<{ started: Array<{ deal: WhatsAppDeal; conversation_id: string }>; failed: Array<{ deal_id: string; error: string }> }> {
+): Promise<{ started: Array<{ deal: WhatsAppDeal; conversation_id: string; review_id?: string }>; failed: Array<{ deal_id: string; error: string }> }> {
   return api.startAllWhatsAppDeals(payload);
 }
 

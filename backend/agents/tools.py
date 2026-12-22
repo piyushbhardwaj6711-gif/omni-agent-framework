@@ -93,6 +93,7 @@ class PropertySearchTool:
             success=True,
             data={
                 "city": city,
+                "sample_inventory": self._service.uses_sample_inventory,
                 "properties": [p.model_dump(mode="json") for p in results],
                 "count": len(results),
             },

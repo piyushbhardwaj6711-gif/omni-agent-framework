@@ -76,7 +76,7 @@ function Field({
         {label}
       </label>
       <div className="relative">
-        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ivory-faint pointer-events-none">
+        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ivory-muted pointer-events-none">
           {icon}
         </span>
         <input
@@ -122,7 +122,7 @@ function PasswordToggle({
       type="button"
       onClick={onToggle}
       aria-label={visible ? 'Hide password' : 'Show password'}
-      className="flex items-center justify-center p-1.5 rounded-lg text-ivory-faint hover:text-ivory hover:bg-canvas-raised transition-colors"
+      className="flex items-center justify-center p-1.5 rounded-lg text-ivory-muted hover:text-ivory hover:bg-canvas-raised transition-colors"
     >
       {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
     </button>
@@ -133,7 +133,7 @@ function ErrorBanner({ message }: { message: string }) {
   return (
     <div
       role="alert"
-      className="flex items-start gap-2.5 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3.5 py-3 text-xs leading-relaxed text-danger-400"
+      className="flex items-start gap-2.5 rounded-xl border border-danger-700/50 bg-danger-100 px-3.5 py-3 text-xs font-medium leading-relaxed text-danger-700"
     >
       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
       <span>{message}</span>
@@ -163,7 +163,7 @@ function SubmitButton({
     <button
       type="submit"
       disabled={busy}
-      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-400 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-transform inline-flex items-center justify-center gap-2"
+      className="w-full h-11 rounded-xl bg-brand-500 text-ink text-sm font-semibold hover:bg-brand-hover active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-transform inline-flex items-center justify-center gap-2"
     >
       {busy ? (
         <>
@@ -424,11 +424,11 @@ export default function LoginView({
             Back
           </button>
         )}
-        <ShieldCheck className="w-5 h-5 text-brand-500" />
+        <ShieldCheck className="w-5 h-5 text-brand-700" />
       </div>
 
       <div className="mt-4">
-        <AuthModeSwitch active={mode === 'signup' || mode === 'verify' ? 'signup' : 'signin'} onChoose={goTo} disabled={busy} />
+        <AuthModeSwitch active={mode === 'signup' ? 'signup' : mode === 'signin' ? 'signin' : undefined} onChoose={goTo} disabled={busy} />
       </div>
       <section role="tabpanel" id="auth-panel" aria-labelledby={`auth-tab-${mode === 'signup' || mode === 'verify' ? 'signup' : 'signin'}`}>
 
@@ -599,7 +599,7 @@ export default function LoginView({
               autoComplete="new-password"
             />
           </div>
-          <p className="text-[11px] leading-relaxed text-ivory-faint">
+          <p className="text-xs leading-relaxed text-ivory-muted">
             Use at least 10 characters with one letter and one number.
           </p>
           <SubmitButton
@@ -622,7 +622,7 @@ export default function LoginView({
             <button
               type="button"
               onClick={() => goTo('signup')}
-              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ivory-muted hover:text-ivory transition-colors"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-ivory-muted hover:text-ivory transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Change email
@@ -631,7 +631,7 @@ export default function LoginView({
               type="button"
               onClick={handleResend}
               disabled={busy || resendCooldown > 0}
-              className="text-xs font-medium text-brand-800 hover:text-brand-900 disabled:text-ivory-faint disabled:cursor-not-allowed transition-colors"
+              className="text-xs font-medium text-brand-800 hover:text-brand-900 disabled:text-ivory-muted disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
             >
               {resendCooldown > 0
                 ? `Resend code in ${resendCooldown}s`
@@ -675,8 +675,8 @@ export default function LoginView({
             inputMode="numeric"
             maxLength={6}
           />
-          <div className="rounded-xl border border-bronze-faint bg-canvas-deep/40 p-3.5 space-y-3">
-            <p className="text-[11px] leading-relaxed text-ivory-faint">
+          <div className="rounded-xl border border-bronze bg-canvas-deep/50 p-3.5 space-y-3">
+            <p className="text-xs leading-relaxed text-ivory-muted">
               New to PONDO? Add your name and a password. Already have an
               account? Leave both blank — your existing password stays the
               same.
@@ -732,14 +732,14 @@ export default function LoginView({
           <button
             type="button"
             onClick={() => goTo('signin')}
-            className="w-full text-center text-[11px] font-medium text-ivory-muted hover:text-ivory transition-colors"
+            className="w-full text-center text-xs font-medium text-ivory-muted hover:text-ivory transition-colors"
           >
             Back to sign in
           </button>
         </form>
       )}
 
-      <p className="mt-6 pt-5 border-t border-bronze-faint text-[11px] leading-relaxed text-ivory-faint">
+      <p className="mt-6 pt-5 border-t border-bronze-faint text-xs leading-relaxed text-ivory-muted">
         PONDO never stores your password in the browser. Workspace access is
         scoped and enforced by the server.
       </p>

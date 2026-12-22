@@ -22,7 +22,9 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 if not config.get_main_option("sqlalchemy.url"):
-    config.set_main_option("sqlalchemy.url", settings.database_url or "")
+    # Escape '%' because ConfigParser treats single '%' as interpolation syntax.
+    raw_url = settings.database_url or ""
+    config.set_main_option("sqlalchemy.url", raw_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

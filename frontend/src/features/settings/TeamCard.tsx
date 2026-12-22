@@ -138,16 +138,16 @@ export default function TeamCard() {
     <Card className="p-6">
       <div className="flex items-center justify-between gap-3 mb-1">
         <div className="flex items-center gap-2 text-sm font-semibold text-ivory">
-          <Users className="w-4 h-4 text-brand-400" />
+          <Users className="w-4 h-4 text-brand-700" />
           Team
         </div>
         <button
           onClick={() => setReloadKey((key) => key + 1)}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-brand-400 hover:text-brand-300 disabled:opacity-50 transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-800 hover:text-brand-900 disabled:opacity-50 transition-colors"
         >
           <RefreshCw
-            className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`}
+            className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
           />
           Refresh
         </button>
@@ -160,7 +160,7 @@ export default function TeamCard() {
       {loadError && (
         <div
           role="alert"
-          className="mt-4 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3 py-2.5 text-xs text-danger-400"
+          className="mt-4 flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100 px-3 py-2.5 text-xs font-medium text-danger-700"
         >
           <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span>{loadError}</span>
@@ -168,12 +168,12 @@ export default function TeamCard() {
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-6 text-xs text-ivory-faint">
-          <Loader2 className="w-4 h-4 animate-spin text-brand-500" />
+        <div className="flex items-center gap-2 py-6 text-xs text-ivory-muted">
+          <Loader2 className="w-4 h-4 animate-spin text-brand-700" />
           Loading team…
         </div>
       ) : members.length === 0 ? (
-        <p className="py-6 text-xs text-ivory-faint">
+        <p className="py-6 text-xs text-ivory-muted">
           No members recorded for this workspace yet.
         </p>
       ) : (
@@ -185,19 +185,19 @@ export default function TeamCard() {
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm text-ivory truncate">
+                  <span className="text-sm font-medium text-ivory truncate">
                     {member.name}
                     {member.user_id === user?.id && (
-                      <span className="ml-1.5 text-[11px] font-normal text-ivory-faint">
+                      <span className="ml-1.5 text-xs font-normal text-ivory-muted">
                         (you)
                       </span>
                     )}
                   </span>
-                  <span className="rounded-full bg-brand-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-400">
+                  <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-brand-800">
                     {roleLabel(member.role)}
                   </span>
                   {member.status !== 'active' && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-warning-100 px-2 py-0.5 text-[10px] font-semibold text-warning-400">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-warning-100 px-2.5 py-0.5 text-xs font-semibold text-warning-700">
                       <AlertCircle className="w-3 h-3" />
                       {member.status === 'pending'
                         ? 'Awaiting verification'
@@ -205,16 +205,16 @@ export default function TeamCard() {
                     </span>
                   )}
                   {member.status === 'active' && member.email_verified && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success-400">
-                      <CheckCircle2 className="w-3 h-3" />
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-success-700">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
                       Verified
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] text-ivory-faint mt-0.5 truncate">
+                <div className="text-xs text-ivory-muted mt-0.5 truncate">
                   {member.email}
                 </div>
-                <div className="text-[11px] text-ivory-faint mt-0.5">
+                <div className="text-xs text-ivory-muted mt-0.5">
                   {member.status === 'pending' ? 'Invited' : 'Joined'}{' '}
                   {formatDate(member.joined_at)}
                 </div>
@@ -227,12 +227,12 @@ export default function TeamCard() {
       {canManage && (
         <div className="mt-6 pt-5 border-t border-bronze-faint">
           <div className="flex items-center gap-2 text-xs font-semibold text-ivory-muted uppercase tracking-wider">
-            <Mail className="w-3.5 h-3.5 text-ivory-faint" />
+            <Mail className="w-3.5 h-3.5 text-ivory-muted" />
             Pending invitations
           </div>
 
           {loading ? null : invitations.length === 0 ? (
-            <p className="mt-3 text-xs text-ivory-faint">
+            <p className="mt-3 text-xs text-ivory-muted">
               No pending invitations.
             </p>
           ) : (
@@ -246,12 +246,12 @@ export default function TeamCard() {
                     <div className="text-sm text-ivory truncate">
                       {invitation.email}
                     </div>
-                    <div className="text-[11px] text-ivory-faint">
+                    <div className="text-xs text-ivory-muted">
                       {roleLabel(invitation.role)} · Expires{' '}
                       {formatDate(invitation.expires_at)}
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-warning-100 px-2 py-0.5 text-[10px] font-semibold text-warning-400">
+                  <span className="shrink-0 rounded-full bg-warning-100 px-2.5 py-0.5 text-xs font-semibold text-warning-700">
                     Pending
                   </span>
                 </li>
@@ -263,14 +263,14 @@ export default function TeamCard() {
             {inviteError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100/60 px-3 py-2.5 text-xs text-danger-400"
+                className="flex items-start gap-2 rounded-xl border border-danger-700/50 bg-danger-100 px-3 py-2.5 text-xs font-medium text-danger-700"
               >
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{inviteError}</span>
               </div>
             )}
             {inviteSuccess && (
-              <div className="flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs text-success-400">
+              <div role="status" className="flex items-start gap-2 rounded-xl border border-success-700/40 bg-success-100 px-3 py-2.5 text-xs font-medium text-success-700">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span>{inviteSuccess}</span>
               </div>
@@ -284,7 +284,7 @@ export default function TeamCard() {
                 placeholder="teammate@company.com"
                 aria-label="Invite email address"
                 autoComplete="email"
-                className="w-full rounded-xl border border-bronze bg-canvas-deep/70 px-3.5 py-2.5 text-sm text-ivory placeholder-ivory-faint focus:outline-none focus:border-brand-500/60 transition-colors"
+                className="form-control py-2.5"
               />
               <select
                 value={inviteRole}
@@ -292,7 +292,7 @@ export default function TeamCard() {
                   setInviteRole(event.target.value as InvitableRole)
                 }
                 aria-label="Invite role"
-                className="rounded-xl border border-bronze bg-canvas-deep/70 px-3 py-2.5 text-sm text-ivory focus:outline-none focus:border-brand-500/60 transition-colors"
+                className="form-control py-2.5"
               >
                 {inviteRoles.map((inviteOption) => (
                   <option key={inviteOption} value={inviteOption}>
@@ -303,7 +303,7 @@ export default function TeamCard() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-[11px] text-ivory-faint inline-flex items-center gap-1.5">
+              <p className="text-xs text-ivory-muted inline-flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 Only owners and admins can invite. Email delivery must be
                 configured on the server.
@@ -311,7 +311,7 @@ export default function TeamCard() {
               <button
                 type="submit"
                 disabled={inviting}
-                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-hover disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {inviting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -326,7 +326,7 @@ export default function TeamCard() {
       )}
 
       {!canManage && (
-        <p className="mt-5 pt-4 border-t border-bronze-faint text-[11px] text-ivory-faint">
+        <p className="mt-5 pt-4 border-t border-bronze-faint text-xs text-ivory-muted">
           Your role can view the team but cannot send invitations. Ask an owner
           or admin to add someone.
         </p>

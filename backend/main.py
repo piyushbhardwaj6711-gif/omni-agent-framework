@@ -41,12 +41,19 @@ async def lifespan(_app: FastAPI):
         )
     init_db()
     from connectors.whatsapp.scheduler import start_background_scheduler, stop_background_scheduler
+    import asyncio
+    from connectors.whatsapp.queue import worker
     start_background_scheduler(poll_seconds=15.0)
+    batch_worker = asyncio.create_task(worker(), name="whatsapp-batches")
     if not settings.is_production:
         from auth.email import ensure_dev_mail_sink_running
         ensure_dev_mail_sink_running()
-    yield
-    await stop_background_scheduler()
+    try:
+        yield
+    finally:
+        batch_worker.cancel()
+        await asyncio.gather(batch_worker, return_exceptions=True)
+        await stop_background_scheduler()
     if not settings.is_production:
         from auth.email import stop_dev_mail_sink
         stop_dev_mail_sink()

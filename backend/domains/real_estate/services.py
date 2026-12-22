@@ -12,7 +12,7 @@ from domains.real_estate.models import (
     NextBestAction,
     Property,
 )
-from domains.real_estate.providers import ListingProvider, get_provider
+from domains.real_estate.providers import ListingProvider, MockProvider, get_provider
 
 
 # ---------------------------------------------------------------------------
@@ -24,6 +24,10 @@ class PropertyMatchingService:
 
     def __init__(self, provider: ListingProvider | None = None) -> None:
         self._provider = provider or get_provider()
+
+    @property
+    def uses_sample_inventory(self) -> bool:
+        return isinstance(self._provider, MockProvider)
 
     def search(
         self,
