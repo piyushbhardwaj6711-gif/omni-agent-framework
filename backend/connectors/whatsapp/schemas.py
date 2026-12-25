@@ -2,23 +2,40 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
-from typing import Any, Optional
-from pydantic import BaseModel, Field
+from typing import Any, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+_SIMPLE_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+BridgeStatusLiteral = Literal[
+    "initializing",
+    "qr_ready",
+    "pairing_ready",
+    "connecting",
+    "connected",
+    "reconnecting",
+    "disconnected",
+    "expired",
+    "error",
+]
 
 
 class WhatsAppConnectRequest(BaseModel):
-    waba_id: str = Field(..., description="WhatsApp Business Account ID")
-    phone_number_id: str = Field(..., description="Meta Phone Number ID")
-    access_token: str = Field(..., description="Permanent System User Access Token")
+    waba_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="WhatsApp Business Account ID")
+    phone_number_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="Meta Phone Number ID")
+    access_token: str = Field(..., min_length=1, max_length=2048, description="Permanent System User Access Token")
     verify_token: Optional[str] = Field(
-        None, description="Custom Webhook Verify Token (auto-generated if omitted)"
+        None,
+        min_length=24,
+        max_length=128,
+        description="Custom Webhook Verify Token (auto-generated if omitted; min 24 chars)",
     )
     app_secret: Optional[str] = Field(
-        None, description="Meta App Secret for X-Hub-Signature-256 verification"
+        None, max_length=256, description="Meta App Secret for X-Hub-Signature-256 verification"
     )
     agent_id: Optional[str] = Field(
-        None, description="PONDO AI Agent ID to bind for conversation routing"
+        None, max_length=64, description="PONDO AI Agent ID to bind for conversation routing"
     )
 
 
@@ -39,12 +56,13 @@ class WhatsAppEmbeddedSignupStartResponse(BaseModel):
 
 
 class WhatsAppEmbeddedSignupCompleteRequest(BaseModel):
-    code: str = Field(..., description="OAuth authorization code from Meta Embedded Signup")
-    waba_id: str = Field(..., description="Selected WhatsApp Business Account ID")
+    code: str = Field(..., min_length=1, max_length=2048, description="OAuth authorization code from Meta Embedded Signup")
+    waba_id: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="Selected WhatsApp Business Account ID")
     phone_number_id: Optional[str] = Field(
-        None, description="Selected Meta Phone Number ID (auto-discovered if omitted)"
+        None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$", description="Selected Meta Phone Number ID (auto-discovered if omitted)"
     )
-    agent_id: Optional[str] = Field(None, description="PONDO AI Agent ID to bind")
+    agent_id: Optional[str] = Field(None, max_length=64, description="PONDO AI Agent ID to bind")
+    state_nonce: str = Field(..., min_length=16, max_length=128, description="Single-use state nonce issued by embedded-signup/start")
 
 
 class WhatsAppSettingsUpdateRequest(BaseModel):
@@ -82,8 +100,8 @@ class WhatsAppStatusResponse(BaseModel):
 
 class WhatsAppBridgeStartRequest(BaseModel):
     phone_number: str = Field("", max_length=32, description="Personal WhatsApp phone with country code, e.g. +9198xxxxxxxx")
-    mode: str = Field("pairing", description="pairing (8-digit code) or qr")
-    agent_id: Optional[str] = None
+    mode: Literal["pairing", "qr"] = Field("pairing", description="pairing (8-digit code) or qr")
+    agent_id: Optional[str] = Field(None, max_length=64)
     reset: bool = True
 
 
@@ -100,28 +118,30 @@ class WhatsAppBridgeStatusResponse(BaseModel):
 
 
 class WhatsAppBridgeInboundRequest(BaseModel):
-    workspaceId: str
-    messageId: str
-    fromPhone: str
-    remoteJid: Optional[str] = None
-    quotedId: Optional[str] = None
-    contactName: str = ""
-    text: str
-    timestamp: Optional[str] = None
+    workspaceId: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    messageId: str = Field(..., min_length=1, max_length=128)
+    fromPhone: str = Field(..., min_length=1, max_length=64)
+    remoteJid: Optional[str] = Field(None, max_length=128)
+    quotedId: Optional[str] = Field(None, max_length=128)
+    contactName: str = Field("", max_length=200)
+    text: str = Field(..., max_length=8192)
+    timestamp: Optional[str] = Field(None, max_length=32)
 
 
 class WhatsAppBridgeStatusSyncRequest(BaseModel):
-    workspaceId: str
-    status: str
-    displayPhoneNumber: Optional[str] = None
-    jid: Optional[str] = None
-    name: Optional[str] = None
+    workspaceId: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    status: BridgeStatusLiteral
+    displayPhoneNumber: Optional[str] = Field(None, max_length=32)
+    jid: Optional[str] = Field(None, max_length=128)
+    name: Optional[str] = Field(None, max_length=160)
 
 
 class WhatsAppTestMessageRequest(BaseModel):
-    to_phone: str = Field(..., description="Recipient phone number with country code")
+    to_phone: str = Field(..., min_length=8, max_length=32, description="Recipient phone number with country code")
     message: str = Field(
         "Namaste! This is a test message from PONDO WhatsApp AI Connector.",
+        min_length=1,
+        max_length=4096,
         description="Text content to send",
     )
 
@@ -137,8 +157,8 @@ class SendOperatorMessageRequest(BaseModel):
 
 
 class SendTemplateMessageRequest(BaseModel):
-    template_name: str = Field(..., min_length=1, max_length=128)
-    language_code: str = Field("en_US", min_length=2, max_length=16)
+    template_name: str = Field(..., min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_]+$")
+    language_code: str = Field("en_US", min_length=2, max_length=16, pattern=r"^[a-zA-Z_]+$")
 
 
 class CustomerUpdateRequest(BaseModel):
@@ -146,6 +166,22 @@ class CustomerUpdateRequest(BaseModel):
     email: Optional[str] = Field(None, max_length=320)
     notes: Optional[str] = Field(None, max_length=5000)
     tags: Optional[list[str]] = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not _SIMPLE_EMAIL_RE.fullmatch(cleaned):
+            raise ValueError("Enter a valid email address.")
+        return cleaned
+
+
+class ContactReOptInRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=300)
 
 
 class ConversationAgentAssignRequest(BaseModel):
@@ -208,7 +244,7 @@ class WhatsAppScheduledTaskCreateRequest(BaseModel):
 
 
 class BridgeReceipt(BaseModel):
-    workspaceId: str
+    workspaceId: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     messageId: str = Field(min_length=1, max_length=128)
-    status: str
-    error: Optional[str] = None
+    status: Literal["sent", "delivered", "read", "failed"]
+    error: Optional[str] = Field(None, max_length=500)

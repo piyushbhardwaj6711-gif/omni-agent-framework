@@ -17,7 +17,9 @@ from typing import Any, Optional
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from ai import grounding
 from ai.gemini_provider import gemini_provider
+from ai.price_parser import normalize_digits, unit_multiplier
 from db.base import utcnow
 from db.models import (
     Agent,
@@ -33,13 +35,33 @@ logger = logging.getLogger(__name__)
 
 _OFFER_TOKEN_RE = re.compile(
     r"(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*"
-    r"(crores?|cr\b|lakhs?|lacs?|l\b|k\b|thousand\b)?",
+    r"(crores?|cr(?![a-z])|millions?|mn(?![a-z])|m(?![a-z])|lakhs?|lacs?|l(?![a-z])|thousand|hazaar|hazar|k(?![a-z])|"
+    r"करोड़(?![\u0900-\u097f])|करोड(?![\u0900-\u097f])|लाख(?![\u0900-\u097f])|हज़ार(?![\u0900-\u097f])|हजार(?![\u0900-\u097f]))?",
     re.IGNORECASE,
 )
+_ISO_DATE_RE = re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b")
 _NON_PRICE_SUFFIX_RE = re.compile(
-    r"^\s*(?:bhk|%|percent|am\b|pm\b|yrs?\b|years?\b|months?\b|sq\.?\s*ft|sqft|floor|days?)",
+    r"^\s*(?:bhk(?![a-z])|बीएचके|%|percent|am(?![a-z])|pm(?![a-z])|"
+    r"yrs?(?![a-z])|years?(?![a-z])|साल|months?(?![a-z])|महीने|"
+    r"mins?(?![a-z])|minutes?(?![a-z])|मिनट|hrs?(?![a-z])|hours?(?![a-z])|घंटे|"
+    r"sq\.?\s*ft|sqft|वर्ग|"
+    r"floor(?![a-z])(?!\s*(?:price|is|at|of|:|=|₹|\d))|"
+    r"फ्लोर(?!\s*(?:मूल्य|कीमत|है|:|=|₹|\d))|"
+    r"मंज़िल|मंजिल|days?(?![a-z])|दिन)",
     re.IGNORECASE,
 )
+_OFFER_NEG_RE = re.compile(
+    r"\b(?:not|no|never|cannot|can['’]?t|won['’]?t|nahi|mat|don['’]?t|above|over)\b|"
+    r"(?<![\u0900-\u097fA-Za-z])(?:नहीं|मत|बिल्कुल\s+नहीं|कभी\s+नहीं)(?![\u0900-\u097fA-Za-z])",
+    re.I,
+)
+_OFFER_LOAN_RE = re.compile(
+    r"\b(?:emi|loan|mortgage|installment|kist|interest)\b|"
+    r"(?:लोन|ईएमआई|किस्त|ब्याज|कर्ज)",
+    re.I,
+)
+_DEAL_STATUS_ALLOWLIST = frozenset({"pending", "negotiating", "paused", "agreed", "closed_won", "closed_lost", "cancelled"})
+_TERMINAL_DEAL_STATUSES = frozenset({"agreed", "closed_won", "closed_lost", "cancelled"})
 
 
 def _clean_phone(phone: str) -> str:
@@ -86,45 +108,83 @@ def deal_to_dict(deal: WhatsAppDeal, agent_name: Optional[str] = None) -> dict[s
 
 
 def extract_offer_amount(text: str, asking_price: int) -> Optional[int]:
-    """Parse a numeric price offer from customer text relative to asking_price scale."""
+    """Parse a numeric price offer from customer text (EN/Hinglish/Hindi) relative to asking_price scale."""
     if not text:
         return None
+    cleaned = _ISO_DATE_RE.sub(" ", normalize_digits(text))
+    if _OFFER_LOAN_RE.search(cleaned) and not re.search(r"\b(?:offer|pay|settle|bid|counter|quote|budget)\b|(?:ऑफर|दे\s+सकता|दे\s+सकते|लगाऊं)", cleaned, re.I):
+        return None
 
+    # Handle question-pivot rejections like "95L? no way, 85L" cleanly
+    q_parts = [p.strip() for p in re.split(r"(\?)", cleaned) if p and p.strip()]
+    merged_q: list[str] = []
+    idx = 0
+    while idx < len(q_parts):
+        if q_parts[idx] == "?" and merged_q:
+            nxt = q_parts[idx + 1] if idx + 1 < len(q_parts) else ""
+            if nxt and re.match(r"^\s*(?:no\s+way|nope|no|nahi|not|never|actually|wait|नहीं)\b", nxt, re.I):
+                merged_q.pop()
+                nxt_stripped = re.sub(
+                    r"^\s*(?:no\s+way|nope|no|nahi|not|never|actually|wait|नहीं)\b[\s,:\-]*",
+                    "",
+                    nxt,
+                    flags=re.I,
+                ).strip()
+                if nxt_stripped:
+                    merged_q.append(nxt_stripped)
+                idx += 2
+                continue
+            idx += 1
+            continue
+        merged_q.append(q_parts[idx])
+        idx += 1
+    cleaned = ". ".join(merged_q)
+
+    clauses = [
+        c.strip()
+        for c in re.split(
+            r"(?<!\d)[.!;\u0964]|\.(?!\d)|,(?=\s*(?:definitely\s+not\b|no\s+way\b|not\b|no\b|max\b|but\b|lekin\b|magar\b|i\s+(?:meant|can|will|offer|pay)\b|actually\b|just\s+kidding\b|नहीं|लेकिन|मगर))",
+            cleaned,
+            flags=re.I,
+        )
+        if c and c.strip()
+    ]
     best: Optional[int] = None
-    for match in _OFFER_TOKEN_RE.finditer(text):
-        tail = text[match.end() : match.end() + 14]
-        if _NON_PRICE_SUFFIX_RE.match(tail):
+    for clause in clauses:
+        if _OFFER_NEG_RE.search(clause):
             continue
+        if _OFFER_LOAN_RE.search(clause) and not re.search(r"\b(?:offer|settle|bid|counter)\b|ऑफर", clause, re.I):
+            continue
+        for match in _OFFER_TOKEN_RE.finditer(clause):
+            tail = clause[match.end() : match.end() + 16]
+            if _NON_PRICE_SUFFIX_RE.match(tail):
+                continue
 
-        raw_num = match.group(1).replace(",", "")
-        try:
-            val = float(raw_num)
-        except ValueError:
-            continue
-        if val <= 0:
-            continue
+            raw_num = match.group(1).replace(",", "")
+            try:
+                val = float(raw_num)
+            except ValueError:
+                continue
+            if val <= 0:
+                continue
 
-        unit = (match.group(2) or "").lower()
-        if unit.startswith("cr"):
-            amount = int(round(val * 10_000_000))
-            if asking_price < 10_000:
-                amount = int(round(val * 100))
-        elif unit.startswith(("lakh", "lac", "l")):
-            amount = int(round(val * 100_000))
-            if asking_price < 10_000:
-                amount = int(round(val))
-        elif unit.startswith(("k", "thousand")):
-            amount = int(round(val * 1_000))
-        else:
-            # Bare number: match order of magnitude when asking_price is in lakhs+
-            if asking_price >= 100_000 and val < 1_000:
-                amount = int(round(val * 100_000))
+            unit = (match.group(2) or "").lower()
+            mult = unit_multiplier(unit)
+            if mult is not None:
+                if asking_price < 10_000 and mult == 10_000_000:
+                    amount = int(round(val * 100))
+                elif asking_price < 10_000 and mult == 100_000:
+                    amount = int(round(val))
+                else:
+                    amount = int(round(val * mult))
             else:
-                amount = int(round(val))
+                if asking_price >= 100_000 and val < 1_000:
+                    amount = int(round(val * 100_000))
+                else:
+                    amount = int(round(val))
 
-        # Ignore tiny stray numbers (e.g. "2" or "10") that are < 15% of asking_price
-        if amount >= max(1, int(asking_price * 0.15)) and amount <= asking_price * 5:
-            best = amount
+            if amount >= max(1, int(asking_price * 0.15)) and amount <= asking_price * 5:
+                best = amount
 
     return best
 
@@ -243,7 +303,7 @@ def evaluate_deal_offer(
                 f"Approved Counter / Quote Price to State: {counter_str}\n\n"
                 f"Customer Message: {customer_message}\n\n"
                 "CRITICAL RULES:\n"
-                "1. NEVER mention any internal floor price or minimum acceptable price.\n"
+                "1. NEVER mention any internal floor price or minimum acceptable price, and never use 'lowest price', 'lowest quote', or 'minimum' even for the approved counter.\n"
                 "2. LANGUAGE ADAPTATION: Reply in the EXACT same language, script, and tone as the Customer Message (English if they wrote English, Hinglish if Hinglish, Hindi Devanagari if Hindi).\n"
                 "3. EMPATHY & CALMNESS: Never sound pushy, defensive, rigid, or dismissive. Never frustrate the customer. Even when holding price, validate their point first and explore value/flexible terms.\n"
                 "4. Stick strictly to the Backend Negotiation Decision and Approved Counter / Quote Price.\n"
@@ -256,13 +316,19 @@ def evaluate_deal_offer(
                 prompt,
                 {"instructions": agent_instructions},
             )
-            # Hard anti-leak check: never reveal confidential floor_price if decision wasn't ACCEPT
-            floor_digits = str(deal.floor_price)
-            floor_lakhs = f"{deal.floor_price / 100_000:g}" if deal.floor_price >= 100_000 else ""
-            if decision != "ACCEPT" and (
-                (len(floor_digits) >= 4 and floor_digits in candidate and deal.floor_price != recommended_counter)
-                or (floor_lakhs and f"{floor_lakhs}" in candidate and deal.floor_price != recommended_counter)
-            ):
+            # Hard anti-leak + grounding check: never reveal confidential floor_price or unverified facts
+            ok, reason = grounding.validate_ai_reply(
+                candidate,
+                customer_message=customer_message,
+                verified_context=f"deal_title={deal.title} asking={asking_str} counter={counter_str} terms={deal.terms}",
+                allow_booking=False,
+                allow_schedule=False,
+                allow_handoff=escalate,
+                floor_price=deal.floor_price if decision != "ACCEPT" else None,
+                allowed_counter=recommended_counter,
+            )
+            if not ok:
+                logger.warning("Blocked ungrounded/leaking deal reply: reason=%s", reason)
                 reply = None
             else:
                 reply = candidate
@@ -270,8 +336,8 @@ def evaluate_deal_offer(
             logger.warning("Gemini negotiation synthesis fallback: %s", exc)
             reply = None
 
-    if not reply:
-        from ai import whatsapp_voice as voice
+    from ai import whatsapp_voice as voice
+    if not reply or voice.UNVERIFIED_BOOKING.search(reply):
         tone = voice.style(customer_message, (contact_context or {}).get("history") or [])
         if decision == "ACCEPT":
             reply = voice.localized(tone,
@@ -323,7 +389,7 @@ def list_deals(
     agent_ids = list({d.agent_id for d in deals if d.agent_id})
     agents_map: dict[str, str] = {}
     if agent_ids:
-        for ag in db.scalars(select(Agent).where(Agent.id.in_(agent_ids))):
+        for ag in db.scalars(select(Agent).where(Agent.id.in_(agent_ids), Agent.workspace_id == workspace_id)):
             agents_map[ag.id] = ag.name
 
     return [deal_to_dict(d, agents_map.get(d.agent_id) if d.agent_id else None) for d in deals]
@@ -363,10 +429,8 @@ def create_deal(db: Session, workspace_id: str, data: dict[str, Any]) -> dict[st
     asking = int(data["asking_price"])
     floor = int(data["floor_price"])
     target = int(data.get("target_price") or asking)
-    if floor > asking:
-        raise ValueError("floor_price cannot exceed asking_price.")
-    if target < floor:
-        target = floor
+    if not (0 < floor <= target <= asking):
+        raise ValueError("Deal prices must satisfy 0 < floor <= target <= asking.")
 
     clean_phone = _clean_phone(str(data["customer_phone"]))
     if len(clean_phone) < 8:
@@ -416,14 +480,30 @@ def update_deal(
     if not deal:
         return None
 
-    for key in ("title", "customer_name", "terms", "status"):
+    for key in ("title", "customer_name", "terms"):
         if key in updates and updates[key] is not None:
             setattr(deal, key, str(updates[key]).strip())
+    if "status" in updates and updates["status"] is not None:
+        next_status = str(updates["status"]).strip().lower()
+        if next_status not in _DEAL_STATUS_ALLOWLIST:
+            raise ValueError("Invalid deal status.")
+        deal.status = next_status
     for num_key in ("asking_price", "target_price", "floor_price"):
         if num_key in updates and updates[num_key] is not None:
             setattr(deal, num_key, int(updates[num_key]))
+    if not (0 < deal.floor_price <= deal.target_price <= deal.asking_price):
+        db.rollback()
+        raise ValueError("Deal prices must satisfy 0 < floor <= target <= asking.")
     if "agent_id" in updates:
-        deal.agent_id = updates["agent_id"] or None
+        next_agent_id = updates["agent_id"] or None
+        if next_agent_id:
+            ag = db.scalar(
+                select(Agent).where(Agent.id == next_agent_id, Agent.workspace_id == workspace_id)
+            )
+            if ag is None:
+                db.rollback()
+                raise ValueError("Selected agent does not belong to this workspace.")
+        deal.agent_id = next_agent_id
 
     deal.updated_at = utcnow()
     db.commit()
@@ -458,6 +538,8 @@ def start_deal_negotiation(
     )
     if not deal:
         raise ValueError("Deal not found.")
+    if deal.status in _TERMINAL_DEAL_STATUSES:
+        raise ValueError(f"Deal is already {deal.status} and cannot be restarted.")
 
     conn = db.query(WhatsAppConnection).filter_by(workspace_id=workspace_id).first()
     if not conn or conn.status != "connected":
@@ -498,7 +580,7 @@ def start_deal_negotiation(
     agent_name = "PONDO AI Sales Agent"
     agent_instructions = ""
     if assigned_agent_id:
-        ag = db.get(Agent, assigned_agent_id)
+        ag = db.scalar(select(Agent).where(Agent.id == assigned_agent_id, Agent.workspace_id == workspace_id))
         if ag:
             agent_name = ag.name
             agent_instructions = ag.instructions
@@ -517,6 +599,18 @@ def start_deal_negotiation(
                 ),
                 {"instructions": agent_instructions},
             )
+            ok, reason = grounding.validate_ai_reply(
+                opening_text,
+                verified_context=f"deal_title={deal.title} asking={asking_str} terms={deal.terms}",
+                allow_booking=False,
+                allow_schedule=False,
+                allow_handoff=False,
+                floor_price=deal.floor_price,
+                allowed_counter=deal.asking_price,
+                check_language=False,
+            )
+            if not ok:
+                raise ValueError(f"Blocked ungrounded generated opening: {reason}")
         except Exception:
             opening_text = (
                 f"Hi {deal.customer_name or 'there'}! Reaching out regarding *{deal.title}* "
@@ -577,13 +671,24 @@ def start_deal_negotiation(
         },
         created_at=utcnow(),
     )
-    db.add(out_msg)
-    deal.last_note = "Outreach sent from connected WhatsApp number."
-    db.commit()
-    db.refresh(out_msg)
-    inbox.update_conversation_on_message(db, conv, out_msg)
-    from . import reports
-    reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
+    try:
+        db.add(out_msg)
+        deal.last_note = "Outreach sent from connected WhatsApp number."
+        db.commit()
+        db.refresh(out_msg)
+        inbox.update_conversation_on_message(db, conv, out_msg)
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Post-send persist failed deal=%s msg=%s", deal.id, msg_id)
+        raise RuntimeError(
+            "Message was ALREADY sent on WhatsApp, but saving locally failed. Do NOT resend — check your phone chat."
+        ) from exc
+    try:
+        from . import reports
+        reports.refresh_customer_report(db, workspace_id, customer.id, use_llm=False)
+    except Exception:
+        db.rollback()
+        logger.exception("Report refresh failed after deal outreach %s", msg_id)
 
     inbox.log_agent_execution(
         db,

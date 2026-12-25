@@ -124,14 +124,16 @@ def list_conversations(
 
     # For search, join with customer to search by name or phone
     if search_query:
+        q_clean = search_query.strip()[:100]
         query = query.join(
             WhatsAppCustomer,
-            WhatsAppConversation.customer_id == WhatsAppCustomer.id,
+            (WhatsAppConversation.customer_id == WhatsAppCustomer.id)
+            & (WhatsAppCustomer.workspace_id == workspace_id),
         ).where(
             or_(
-                WhatsAppCustomer.name.ilike(f"%{search_query}%"),
-                WhatsAppCustomer.phone.ilike(f"%{search_query}%"),
-                WhatsAppConversation.last_message_preview.ilike(f"%{search_query}%"),
+                WhatsAppCustomer.name.icontains(q_clean, autoescape=True),
+                WhatsAppCustomer.phone.icontains(q_clean, autoescape=True),
+                WhatsAppConversation.last_message_preview.icontains(q_clean, autoescape=True),
             )
         )
 
@@ -156,14 +158,19 @@ def list_conversations(
     customers_map: dict[str, WhatsAppCustomer] = {}
     if customer_ids:
         for cust in db.scalars(
-            select(WhatsAppCustomer).where(WhatsAppCustomer.id.in_(customer_ids))
+            select(WhatsAppCustomer).where(
+                WhatsAppCustomer.id.in_(customer_ids),
+                WhatsAppCustomer.workspace_id == workspace_id,
+            )
         ):
             customers_map[cust.id] = cust
 
     agent_ids = list({c.agent_id for c in conversations if c.agent_id})
     agents_map: dict[str, str] = {}
     if agent_ids:
-        for ag in db.scalars(select(Agent).where(Agent.id.in_(agent_ids))):
+        for ag in db.scalars(
+            select(Agent).where(Agent.id.in_(agent_ids), Agent.workspace_id == workspace_id)
+        ):
             agents_map[ag.id] = ag.name
 
     return {
@@ -295,7 +302,8 @@ def get_customer(
             WhatsAppMessage.workspace_id == workspace_id,
             WhatsAppMessage.conversation_id.in_(
                 select(WhatsAppConversation.id).where(
-                    WhatsAppConversation.customer_id == customer_id
+                    WhatsAppConversation.customer_id == customer_id,
+                    WhatsAppConversation.workspace_id == workspace_id,
                 )
             ),
         )

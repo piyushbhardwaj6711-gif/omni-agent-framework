@@ -71,15 +71,14 @@ def issue_code(
         raise ValueError(f"Unknown verification purpose: {purpose}")
 
     now = utcnow()
-    previous = list(
-        db.scalars(
-            select(EmailVerification).where(
-                EmailVerification.email == email,
-                EmailVerification.purpose == purpose,
-                EmailVerification.consumed_at.is_(None),
-            )
-        )
+    prev_query = select(EmailVerification).where(
+        EmailVerification.email == email,
+        EmailVerification.purpose == purpose,
+        EmailVerification.consumed_at.is_(None),
     )
+    if purpose == PURPOSE_INVITE and invitation_id is not None:
+        prev_query = prev_query.where(EmailVerification.invitation_id == invitation_id)
+    previous = list(db.scalars(prev_query))
     for record in previous:
         record.consumed_at = now
 

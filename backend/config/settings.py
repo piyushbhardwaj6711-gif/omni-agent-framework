@@ -43,6 +43,11 @@ class AppSettings(BaseSettings):
     # ------------------------------------------------------------------
     auth_required: bool = False
     jwt_secret: str = ""
+    encryption_key: str = ""
+    setup_bootstrap_token: str = ""
+    public_base_url: str = ""
+    allow_mock_whatsapp: bool = False
+    platform_operator_emails: str = ""
     jwt_issuer: str = "pondo"
     jwt_audience: str = "pondo-app"
     access_token_minutes: int = 15

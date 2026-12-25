@@ -16,24 +16,24 @@ from connectors.whatsapp.phones import stored_phone
 
 
 _REPLY_TEXT = re.compile(
-    r"\b(?:what did (?:they|he|she|(?:the )?(?:client|customer)) (?:say|reply|respond|write)|"
+    r"\b(?:what did (?:they|he|she|(?:the )?(?:client|customer)|[A-Z][a-z]{1,20}) (?:say|reply|respond|write)|"
+    r"did (?:they|he|she|[A-Z][a-z]{1,20}) (?:reply|respond)(?: on whatsapp)?|"
     r"what was (?:their|his|her) (?:reply|response)|(?:show|read) (?:their|his|her) (?:reply|response)|"
     r"(?:usne|unhone) kya (?:kaha|bola|likha)|kya reply aaya)\b|उन्होंने क्या कहा", re.I)
 
 
 # Questions and ambiguous short prompts must never reach a dispatch-capable planner.
 _STATUS = re.compile(
-    r"^(?:(?:please |pls )?(?:send|sent|message|text|forward|resend)(?: (?:the |a |that |my |last )?"
-    r"(?:msg|message|text|it|them|him|her|whatsapp|that))?(?: please| now| again)?|"
-    r"(?:(?:did|have|has|was|is|were|had) (?:you |u |it |that |the |my |he |she |they |already )*"
-    r"(?:send|sent|deliver|delivered|read|replied|reply|respond|responded|message|msg|text|contact|whatsapp|forward)\b.*)|"
+    r"^(?:(?:did|have|has|was|is|were|had) (?:you |u |it |that |the |my |he |she |they |already )*"
+    r"(?:send|sent|deliver|delivered|read|replied|reply|respond|responded|message|msg|text|contact|forward)\b.*|"
+    r"(?:send|sent|forward|resend) (?:the |that |my |last )?(?:msg|message|text|it)\s*\?+|"
     r"(?:to |from |on |at |in )?(?:which|what|whose|kis|kaunse|konse|kons[ae]|kaunsa) "
     r"(?:phone |mobile |whatsapp |contact )?(?:number|no|recipient|contact|phone|mobile|naam|naam pe|नंबर)\b.*|"
     r"(?:did (?:it|that|the message|the msg) go through|has (?:it|that) gone through|any updates? (?:on|about) (?:the|that|my) (?:msg|message))|"
     r"(?:what (?:was|is) (?:that|the|their|his|her) (?:phone |whatsapp )?number|who received (?:that|it|the message))|"
-    r"(?:who|whom|to whom|where|when|what|why|how).{0,55}\b(?:send|sent|messaged|texted|contacted|delivered|replied|bheja)\b.*|"
+    r"(?:who|whom|to whom|where|when|what|why).{0,55}\b(?:sent|messaged|texted|contacted|delivered|replied|bheja)\b.*|"
     r"(?:what (?:was|is) (?:the |my |your |that )?(?:last )?(?:msg|message|recipient|text)|"
-    r"(?:any |their |client |customer |new )?(?:reply|replies|response|delivered|read|recipient|phone number|number|message status|delivery status))|"
+    r"(?:any |their |client |customer |new )?(?:reply|replies|response|delivered|read|recipient|message status|delivery status))|"
     r"(?:kya |aapne |tumne |usko |message |msg |whatsapp )*(?:bhej diya|bhej di|bheja|bheji|kisko|kise|reply aaya|jawab aaya)\b.*|"
     r"(?:किस|किसे|किसको|भेजा|भेज दिया|मैसेज भेजा|क्या आपने भेजा).*)$", re.I)
 _CLAIM = re.compile(
@@ -42,8 +42,48 @@ _CLAIM = re.compile(
     r"\b(?:bhej|send|forward) (?:diya|di|kar diya|ho gaya|kar di)|भेज (?:दिया|दी|चुका)|मैसेज भेज", re.I)
 
 
+_WORKSPACE_OVERVIEW = re.compile(
+    r"\b(?:prev(?:ious|oius)?|preivous|privious|past|recent|old|earlier|all|history\s+of|latest|unread|new|today'?s|my|show|list|check|summarize)\s+"
+    r"(?:my\s+|the\s+)?(?:whatsapp\s+|wa\s+|client\s+|customer\s+)?(?:messages?|msgs?|chats?|conversations?|threads?|replies|leads?|deals?|reports?|history|contacts?|inbox)\b|"
+    r"\b(?:what\s+are\s+my\s+whatsapp|show\s+my\s+whatsapp|summarize\s+my\s+whatsapp|my\s+whatsapp\s+(?:contacts?|messages?|chats?|inbox|status)|"
+    r"whatsapp\s+status|check\s+(?:the\s+)?status\s+of\s+whatsapp|is\s+(?:my\s+)?whatsapp\s+(?:connected|linked|working)|"
+    r"are\s+we\s+(?:connected|linked)\s+to\s+whatsapp|which\s+whatsapp\s+number\s+is\s+connected|who\s+are\s+my\s+(?:hottest\s+)?buyers?)\b|"
+    r"\b(?:hot|warm|cold|interested|top|priority|best|qualified)\s+(?:leads?|customers?|buyers?|prospects?|deals?|contacts?)\b|"
+    r"\b(?:kaunsi|konsi|kaun\s*si)\s+lead.{0,20}(?:hot|warm|top|best)\b|"
+    r"\b(?:deal|deals|lead|leads).{0,24}(?:ka\s+kya\s+hua|kya\s+status)\b|"
+    r"\bwhich\s+(?:are\s+the\s+|ones?\s+are\s+)?(?:hot|warm|interested|active|pending|best|top|priority|latest|recent|previous|preivous|privious)\b|"
+    r"\b(?:who|which\s+(?:clients?|customers?|leads?|contacts?))\s+(?:all\s+)?(?:replied|messaged|responded|needs?\s+follow[ -]?up|is\s+(?:hot|warm|interested))\b|"
+    r"\b(?:customer\s+(?:intelligence\s+)?reports?|pending\s+(?:approvals?|reviews?|messages?)|awaiting\s+(?:approval|review)|whatsapp\s+inbox|inbox\s+summary|active\s+deals?)\b|"
+    r"(?:मेरे\s+पिछले\s+मैसेज|पिछले\s+मैसेज\s+दिखाओ|कौन\s*सी\s+लीड्स?\s+हॉट)",
+    re.I,
+)
+_CONN_HELP_EXCLUDE = re.compile(
+    r"\b(?:is|are|was)\s+(?:my\s+|we\s+)?(?:whatsapp|wa)\s+(?:connected|linked|working|active|online)\b|"
+    r"\bwhich\s+whatsapp\s+number\s+is\s+connected\b|\bhow\s+do\s+i\s+send\b",
+    re.I,
+)
+_SINGLE_SEND_CHECK = re.compile(
+    r"\b(?:did\s+(?:you|u|it|that|the\s+(?:msg|message))|have\s+you\s+sent|has\s+(?:it|that|the\s+(?:msg|message))\s+(?:been|gone)|"
+    r"was\s+(?:it|that|the\s+(?:msg|message))\s+(?:sent|delivered|read)|what\s+(?:was|is)\s+(?:that|the)\s+(?:phone|number)|"
+    r"kis\s+number|kisko|kise|bhej\s+diya|bheja|did\s+(?:they|he|she)\s+(?:reply|respond)|what\s+did\s+(?:they|he|she)\s+(?:say|reply|respond))\b",
+    re.I,
+)
+
+
+def is_workspace_overview_query(text):
+    q = " ".join((text or "").lower().split())
+    if not q or _SINGLE_SEND_CHECK.search(q):
+        return False
+    return bool(_WORKSPACE_OVERVIEW.search(q))
+
+
 def asks_status(text):
-    question = " ".join(text.lower().split()).strip(" .!?,।")
+    if is_workspace_overview_query(text) or _CONN_HELP_EXCLUDE.search(text or ""):
+        return False
+    raw_q = " ".join(text.lower().split())
+    if re.fullmatch(r"(?:(?:please |pls )?send (?:the |that |my |last )?(?:msg|message|text|it)\s*\?+)", raw_q):
+        return True
+    question = raw_q.strip(" .!?,।")
     if _STATUS.fullmatch(question) or _REPLY_TEXT.search(question):
         return True
     return bool(re.search(
@@ -54,21 +94,41 @@ def asks_status(text):
 
 def recall_preferences(question, context):
     if not re.search(
-        r"\b(?:(?:what (?:was|is|did i say)|do you remember|can you recall) my (?:budget|area|location|bhk|preferences?)|"
-        r"my preferences|mera budget kya)\b|मेरा बजट क्या", question, re.I
+        r"\b(?:(?:what (?:was|is|did i say|did i tell you)|do you remember|can you recall)\b.{0,45}\b(?:budget|area|location|bhk|preferences?|requirements?|wheelchair|ramp|pet|parking|vastu)|"
+        r"(?:tell me about|summarize)\s+(?:our|this)\s+(?:chat|conversation)|"
+        r"what did we (?:discuss|talk about)|humne kya baat ki|"
+        r"did i say\b.{0,40}\bbhk\b|my preferences|mera budget kya)\b|"
+        r"(?:मेरा\s+बजट|याद\s+है|हमने\s+क्या\s+बात\s+की)",
+        question,
+        re.I,
     ):
         return None
     profile = context.get("customer_profile") or {}
     locations = profile.get("preferred_locations") or []
-    facts = {"preferred_budget_lakhs": profile.get("budget_max"),
-             "preferred_location": locations[0] if locations else None, "preferred_bhk": profile.get("bhk")}
+    facts = {
+        "preferred_budget_lakhs": profile.get("budget_max"),
+        "preferred_location": locations[0] if locations else None,
+        "preferred_bhk": profile.get("bhk"),
+        "requirements": profile.get("requirements") or [],
+        "accessibility": profile.get("accessibility") or "",
+    }
     result = voice.contextual(question, voice.style(question), facts, [])
     if result:
         return AgentResponse(message=result, actions_taken=["recalled_chat_preferences"])
 
 
 def unsupported_claim(text):
-    return bool(_CLAIM.search(text or ""))
+    from ai import grounding
+    if _CLAIM.search(text or ""):
+        return True
+    ok, _ = grounding.validate_ai_reply(
+        text or "",
+        allow_booking=False,
+        allow_schedule=False,
+        allow_handoff=False,
+        check_language=False,
+    )
+    return not ok
 
 
 def _last_action(messages):
@@ -148,10 +208,15 @@ def status_answer(workspace, messages, context, question):
             return answer("failed", f"WhatsApp reported a failure for {phone}. Check the inbox before retrying.")
         if status not in ("sent", "delivered", "read", "replied"):
             return unknown
-        incoming = db.scalar(select(Message).filter_by(
-            workspace_id=workspace, connection_id=msg.connection_id, conversation_id=msg.conversation_id,
-            direction="inbound", from_phone=msg.to_phone).where(Message.created_at > msg.created_at)
-            .order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+        plain_to = msg.to_phone.lstrip("+")
+        incoming = db.scalar(select(Message).where(
+            Message.workspace_id == workspace,
+            Message.connection_id == msg.connection_id,
+            Message.conversation_id == msg.conversation_id,
+            Message.direction == "inbound",
+            Message.from_phone.in_((plain_to, "+" + plain_to)),
+            Message.created_at > msg.created_at,
+        ).order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
         replied = status == "replied" or incoming is not None
         result = voice.localized(tone, f"WhatsApp accepted the message to {phone}.",
                                  f"WhatsApp ne {phone} ke liye message accept kiya.",

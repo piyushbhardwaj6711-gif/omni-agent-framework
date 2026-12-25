@@ -25,34 +25,109 @@ SIGNALS = {
     "preference": r"\b(?:prefer|want|need|only|avoid|don't|looking for|pasand|chahiye)\b",
     "timing": r"\b(?:tomorrow|week|month|morning|evening|after|before|deadline|schedule)\b",
     "identity": r"\b(?:my name is|call me|my email|my number)\b|@",
-    "contact_permission": r"\b(?:unsubscribe|stop messaging|do not contact|don't contact|opt out)\b|^stop[.! ]*$",
+    "contact_permission": r"(?<!can i )(?<!may i )(?<!if i )(?<!don't )(?<!do not )(?<!never )\b(?:unsubscribe|stop messaging|do not contact|don't contact|opt out)\b(?!(?:\s+later|\s+anytime|\?))|^stop[.! ]*$",
 }
-REQUEST = re.compile(r"\?|\b(?:please|send|share|show|book|call|visit|remind|can you|could you)\b", re.I)
-STOP_WORDS = set("this what with when that about need from where have please would could remember still were your tell".split())
+REQUEST = re.compile(r"\?|\b(?:please|send|share|show|book|call|visit|remind|can you|could you)\b|(?:कृपया|भेज|दिखा|याद)", re.I)
+STOP_WORDS = set(
+    "this what with when that about need from where have please would could remember still were your tell you request recall "
+    "earlier told again want know does there here some much many just also very then than them they their "
+    "mera meri mere aur wali wala baat yaad hai hain tha thi kya ko se ka ki ke mein par pe bhi aap mujhe main hum nahi"
+    .split()
+)
+_FILLER_TERMS = set("still told earlier flat house home option options thing things detail details info".split())
 
 
 def _short(text, length=180):
     return " ".join(text.split())[:length]
 
 
+REQUIREMENT_RE = re.compile(
+    r"\b(?:wheelchair|ramp|step[- ]free|accessible entrance|accessibility|lift|elevator|"
+    r"pet[- ]friendly|pets?|dogs?|cats?|"
+    r"covered\s+parking|parking|car\s+park|garage|"
+    r"vastu|east[- ]facing|west[- ]facing|north[- ]facing|south[- ]facing|"
+    r"ground\s+floor|lower\s+floor|higher\s+floor|top\s+floor|"
+    r"balcony|terrace|garden|no\s+brokerage|metro|school|hospital|furnished|semi[- ]furnished)\b|"
+    r"(?:व्हीलचेयर|रैंप|लिफ्ट|सुगम|पार्किंग|पालतू|कुत्ता|बिल्ली|वास्तु|बालकनी|ग्राउंड\s*फ्लोर|मेट्रो|स्कूल|अस्पताल|फर्निश्ड)",
+    re.IGNORECASE,
+)
+_NEGATED_REQ_RE = re.compile(
+    r"\b(?:don['’]?t\s+(?:need|want)|do\s+not\s+(?:need|want)|no\s+need\s+for|no\s+longer\s+need|skip|remove)\b|"
+    r"(?:नहीं\s+चाहिए|मत\s+चाहिए|ज़रूरत\s+नहीं|जरूरत\s+नहीं|अब\s+नहीं)",
+    re.I,
+)
+_REQ_GROUPS = (
+    ("wheelchair", re.compile(r"\b(?:wheelchair|ramp|step[- ]free|accessible|accessibility)\b|व्हीलचेयर|रैंप|सुगम", re.I)),
+    ("lift", re.compile(r"\b(?:lift|elevator)\b|लिफ्ट", re.I)),
+    ("pet", re.compile(r"\b(?:pet[- ]friendly|pets?|dogs?|cats?)\b|पालतू|कुत्ता|बिल्ली", re.I)),
+    ("parking", re.compile(r"\b(?:parking|car\s+park|garage)\b|पार्किंग", re.I)),
+    ("vastu", re.compile(r"\b(?:vastu|facing)\b|वास्तु", re.I)),
+    ("ground_floor", re.compile(r"\bground\s+floor\b|ग्राउंड\s*फ्लोर", re.I)),
+    ("balcony", re.compile(r"\b(?:balcony|terrace|garden)\b|बालकनी", re.I)),
+)
+
+
+def extract_requirements(text: str) -> list[str]:
+    if not text or "?" in text:
+        return []
+    found: list[str] = []
+    for clause in re.split(r"[.!।\n]+", text):
+        c = _short(clause, 160)
+        if not c or _NEGATED_REQ_RE.search(c):
+            continue
+        if REQUIREMENT_RE.search(c):
+            found.append(c)
+    return found
+
+
+def _negated_req_groups(text: str) -> list[re.Pattern[str]]:
+    if not text or "?" in text:
+        return []
+    removed: list[re.Pattern[str]] = []
+    for clause in re.split(r"[.!।\n]+", text):
+        if _NEGATED_REQ_RE.search(clause):
+            for _name, pat in _REQ_GROUPS:
+                if pat.search(clause):
+                    removed.append(pat)
+    return removed
+
+
 def _learn(facts, messages):
     facts = dict(facts)
     requests = list(facts.get("requests", []))
+    requirements = list(facts.get("requirements", []))
     for msg in messages:
         if msg.direction != "inbound":
             continue
         note = f"{msg.created_at.date()} {_short(msg.body)}"
         parsed = EXTRACTOR.extract_intent(msg.body, {})
+        for neg_pat in _negated_req_groups(msg.body):
+            requirements = [r for r in requirements if not neg_pat.search(r)]
+            if facts.get("accessibility") and neg_pat.search(str(facts["accessibility"])):
+                facts.pop("accessibility", None)
+        for req_note in extract_requirements(msg.body):
+            if req_note not in requirements:
+                requirements.append(req_note)
+            if re.search(r"\b(?:wheelchair|step[- ]free|accessible entrance|accessibility)\b|व्हीलचेयर|सुगम|रैंप", req_note, re.I):
+                facts["accessibility"] = req_note
         for key in ("location", "bhk", "budget_lakhs"):
             value = parsed.get(key)
             if value and (not isinstance(value, float) or math.isfinite(value)):
                 facts["preferred_" + key] = value
         for key, pattern in SIGNALS.items():
+            if key == "budget" and not parsed.get("budget_lakhs"):
+                continue
+            if key == "contact_permission" and re.search(r"\b(?:don'?t\s+stop|do\s+not\s+stop|can\s+i\s+opt\s+out|later\?)\b", msg.body, re.I):
+                continue
             if re.search(pattern, msg.body, re.I if key != "location" else 0):
                 facts[key] = note
         if REQUEST.search(msg.body) and note not in requests:
             requests.append(note)
-    facts["requests"] = requests[-4:]
+    if requirements:
+        facts["requirements"] = requirements[-10:]
+    else:
+        facts.pop("requirements", None)
+    facts["requests"] = requests[-10:]
     return facts
 
 
@@ -132,7 +207,11 @@ def load(db, customer, conversation, current):
     if partial:
         summaries.append(_summary(partial))
 
-    terms = [t for t in dict.fromkeys(re.findall(r"[^\W_]{3,}", current.body.lower())) if t not in STOP_WORDS][:6]
+    raw_terms = [t for t in dict.fromkeys(re.findall(r"[A-Za-z0-9\u0900-\u097f]{3,}", current.body.lower())) if t not in STOP_WORDS]
+    # Prioritize requirement words & rarer substantive keywords ahead of filler words
+    priority_terms = [t for t in raw_terms if REQUIREMENT_RE.search(t) or t not in _FILLER_TERMS]
+    filler_terms = [t for t in raw_terms if t not in priority_terms]
+    terms = (priority_terms + filler_terms)[:8]
     matches = []
     if terms and (cursor or partial):
         older = query.where(Message.id.not_in([m.id for m in recent]), or_(*[

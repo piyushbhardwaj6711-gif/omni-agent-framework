@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -26,8 +27,8 @@ from connectors.whatsapp.client import WhatsAppApiError, whatsapp_client
 from connectors.whatsapp.crypto import encrypt_secret
 from connectors.whatsapp.phones import e164
 from db.base import Base, get_db, utcnow
-from db.models import Workspace, WhatsAppConnection, WhatsAppMessage, WhatsAppCustomer
-from db.whatsapp import MemoryBlock, SendSlot
+from db.models import Workspace, WhatsAppConnection, WhatsAppMessage, WhatsAppCustomer, WhatsAppScheduledTask
+from db.whatsapp import ContactStop, MemoryBlock, SendSlot
 
 BASE = "/whatsapp/batches"
 NUMBER = "+919876543210"
@@ -36,7 +37,7 @@ SHEET = b"phone,name,city\n+91 98765 43210,Asha,Pune\n919876543210,Copy,Goa\n123
 
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
-        for key, value in [("environment", "test"), ("jwt_secret", "integration-test-key"), ("gemini_api_key", "")]:
+        for key, value in [("environment", "test"), ("jwt_secret", "integration-test-key"), ("gemini_api_key", ""), ("allow_mock_whatsapp", True)]:
             mocked = patch.object(settings, key, value)
             mocked.start()
             self.addCleanup(mocked.stop)
@@ -63,7 +64,7 @@ class DeliveryTests(unittest.TestCase):
             with self.sessions() as db:
                 yield db
         app.dependency_overrides[get_db] = session
-        for dep in (batches.WRITE, batches.READ, reviews.WRITE, reviews.READ):
+        for dep in (batches.WRITE, batches.READ, batches.EXPORT, reviews.WRITE, reviews.READ):
             app.dependency_overrides[dep.dependency] = lambda: self.actor
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
@@ -92,6 +93,81 @@ class DeliveryTests(unittest.TestCase):
         signature = "sha256=" + hmac.new(b"secret", raw, hashlib.sha256).hexdigest()
         with self.sessions() as db:
             service.handle_inbound_webhook(db, raw, data, signature if signed else None)
+
+    def test_ambiguous_columns_require_mapping_before_import_or_send(self):
+        for headers in ("account,name", "contact,number", "phone,mobile"):
+            data = f"{headers}\n919876543210,919822001122".encode()
+            route = BASE + "/preview?filename=x.csv"
+            preview = self.client.post(route, content=data).json()
+            self.assertFalse(preview["phone_column"])
+            url = BASE + "/" + preview["id"]
+            self.assertEqual(self.client.post(url + "/import").status_code, 422)
+            self.assertEqual(self.client.post(url + "/start", json={"pattern": "hi", "consent": True}).status_code, 422)
+            self.assertFalse(self.tick())
+        mapped = self.client.post(route + "&phone_column=mobile", content=data).json()
+        detail = self.client.get(BASE + "/" + mapped["id"]).json()
+        self.assertEqual(detail["counts"], {"valid": 1})
+        self.assertEqual(detail["rows"][0]["phone"], "+919822001122")
+        self.assertEqual(mapped["phone_column"], "mobile")
+
+    def test_signed_stop_suppresses_whole_envelope_and_future_sends(self):
+        messages = [{"id": f"in-{i}", "timestamp": str(int(time.time())),
+                     "from": NUMBER[1:], "type": "text", "text": {"body": text}}
+                    for i, text in enumerate(("Hello", "STOP, thanks"))]
+        data = {"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages",
+            "value": {"metadata": {"phone_number_id": "channel"}, "messages": messages}}]}]}
+        raw = json.dumps(data).encode()
+        signature = "sha256=" + hmac.new(b"secret", raw, hashlib.sha256).hexdigest()
+        with self.sessions() as db, patch.object(bridge, "dispatch_whatsapp_text") as send:
+            for sig, count in [(None, 0), (signature, 2), (signature, 0)]:
+                self.assertEqual(service.handle_inbound_webhook(db, raw, data, sig)["processed"], count)
+                self.assertEqual(db.get(ContactStop, ("one", NUMBER)) is not None, sig is not None)
+            with self.assertRaises(service.WhatsAppConnectorError) as caught:
+                service.send_test_message(db, "one", NUMBER, "later")
+            self.assertEqual(caught.exception.code, "contact_blocked")
+            send.assert_not_called()
+
+    def test_only_requested_reminders_are_scheduled(self):
+        self.personal()
+        for i, text in enumerate(("Are you open tomorrow at 11 am?", "Book a site visit on Tuesday at 4 pm",
+                                  "I am free tomorrow at 3 pm", "Remind me on Wednesday at 2 pm",
+                                  "Remind me at 3 pm if I agree", "Remind me daily at 6 pm",
+                                  "Message me details about the 3 pm tour", "Remind me at 3 pm or 4 pm")):
+            self.inbound(text, mid=f"question-{i}")
+        with self.sessions() as db:
+            self.assertEqual(db.query(WhatsAppScheduledTask).count(), 0)
+        self.inbound("Remind me tomorrow at 11 am")
+        with self.sessions() as db:
+            self.assertEqual(db.query(WhatsAppScheduledTask).one().task_type, "SELF_REMINDER")
+
+    def test_model_cannot_authorize_reminder_or_claim_booking(self):
+        from ai.gemini_provider import gemini_provider
+        self.personal()
+        plan = {"intent": "GENERAL", "draft_reply": "Your site visit is confirmed. I sent it.",
+                "self_reminder": {"needed": True, "time_expression": "tomorrow at 11 am"}}
+        with patch.object(gemini_provider, "is_configured", return_value=True), \
+                patch.object(gemini_provider, "plan_action", return_value=plan) as planner:
+            self.inbound("Are you open tomorrow at 11 am?")
+            planner.assert_called_once()
+            self.assertIn("can’t verify", self.sent[-1][1])
+            self.inbound("Calculate EMI on a 50 lakh loan at 8% for 20 years", mid="loan")
+            self.assertIn("41,822", self.sent[-1][1])
+            planner.assert_called_once()
+        with self.sessions() as db:
+            self.assertEqual(db.query(WhatsAppScheduledTask).count(), 0)
+
+    def test_preferences_survive_correction_and_loan_question(self):
+        self.personal()
+        self.inbound("I want a 2 BHK in Baner for 80 lakh")
+        self.assertIn("sample", self.sent[-1][1].lower())
+        self.inbound("Not 2 BHK in Baner for 80 lakh. I need 3 BHK in Wakad for 95 lakh.", mid="update")
+        self.inbound("Calculate EMI on a 50 lakh loan at 8% for 20 years", mid="emi")
+        self.assertIn("41,822", self.sent[-1][1])
+        self.inbound("What are my preferences?", mid="recall")
+        for fact in ("Wakad", "3 BHK", "95 lakh"):
+            self.assertIn(fact, self.sent[-1][1])
+        self.inbound("Calculate EMI on a 50 lakh loan", mid="missing-rate")
+        self.assertNotIn("/ month", self.sent[-1][1])
 
     def test_formats_missing_code_and_invalid(self):
         self.assertEqual(e164("00 91 98765-43210"), NUMBER)
@@ -186,8 +262,9 @@ class DeliveryTests(unittest.TestCase):
             self.assertRaises(WhatsAppApiError, whatsapp_client._execute_with_retry, "test")
             self.assertEqual(call.call_count, 1)
         with patch("time.sleep"), patch.object(bridge, "_request",
-                side_effect=[bridge.WhatsAppBridgeError("timeout"), {"messageId": "ok"}]) as send:
+                side_effect=[bridge.WhatsAppBridgeError("rate limited", 429), {"messageId": "ok"}]) as send:
             bridge.send_text_message("one", to_phone=NUMBER, message="hi")
+            self.assertEqual(send.call_count, 2)
             self.assertEqual(len({c.kwargs["json_body"]["requestId"] for c in send.call_args_list}), 1)
 
     def test_early_receipt_and_template_parameters(self):
@@ -230,10 +307,17 @@ class DeliveryTests(unittest.TestCase):
 
     def test_meta_timeout_and_expired_credentials(self):
         from urllib.error import URLError
-        with patch("connectors.whatsapp.client.urlopen", side_effect=URLError(TimeoutError())), patch("time.sleep") as sleep:
+        for error in (URLError(TimeoutError()), HTTPError("https://example.invalid", 502, "", {}, io.BytesIO())):
+            with patch("connectors.whatsapp.client.urlopen", side_effect=error) as post, patch("time.sleep") as sleep:
+                with self.assertRaises(WhatsAppApiError) as caught:
+                    whatsapp_client._execute_with_retry("https://example.invalid", method="POST")
+                self.assertFalse(caught.exception.transient)
+                post.assert_called_once()
+                sleep.assert_not_called()
+        with patch.object(bridge, "_request", side_effect=bridge.WhatsAppBridgeError("timeout")) as post:
             with self.assertRaises(WhatsAppApiError):
-                whatsapp_client._execute_with_retry("https://example.invalid", method="POST")
-            self.assertEqual(sleep.call_count, 2)
+                bridge.send_text_message("one", to_phone=NUMBER, message="hi")
+            post.assert_called_once()
         with patch("connectors.whatsapp.client.urlopen", side_effect=TimeoutError()) as post:
             with self.assertRaisesRegex(WhatsAppApiError, "Check the chat"):
                 whatsapp_client._execute_with_retry("https://example.invalid", method="POST")
@@ -377,6 +461,8 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.inbound("Yes please", paused=True), 1)
         self.assertEqual(self.inbound("Yes please", paused=True), 0)
+        with self.sessions() as db:
+            self.assertEqual(db.get(WhatsAppMessage, "mock-2").status, "replied")
         self.receipt("mock-1", "read")
         detail = self.client.get(url).json()
         self.assertEqual((detail["no_reply"], detail["counts"]["replied"]), (0, 1))
@@ -803,11 +889,16 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(self.client.get(url).json()["counts"], {"cancelled": 1})
 
     def test_personal_schedule_visit_language_and_per_occurrence_review(self):
+        from ai.gemini_provider import gemini_provider
         self.personal()
         self.inbound("Mera budget 75 lakh hai, Pune mein 2 BHK chahiye")
         self.assertEqual(len(self.sent), 1)
         tid = self._meta_task(schedule_mode="interval", interval_minutes=60, max_runs=2)
-        self.assertEqual(self._run_task(tid)["status"], "awaiting_review")
+        with patch.object(gemini_provider, "is_configured", return_value=True), \
+                patch.object(gemini_provider, "generate_response",
+                             return_value="Your site visit is confirmed.") as generate:
+            self.assertEqual(self._run_task(tid)["status"], "awaiting_review")
+            generate.assert_called_once()
         proposal = self.proposals()[0]
         self.assertIn("visit", proposal["body"])
         self.assertIn("chahenge", proposal["body"])
@@ -833,6 +924,7 @@ class DeliveryTests(unittest.TestCase):
             deals.start_deal_negotiation(db, workspace_id="one", deal_id=saved["id"])
         self.assertEqual(len(self.sent), 1)
         for idx, (text, fragment) in enumerate([
+                ("Calculate EMI on a 50 lakh loan at 8% for 20 years", "41,822"),
                 ("What is the price?", "1.20 Cr"),
                 ("95 lakh mein ho sakta hai kya?", "theek lagega"),
                 ("क्या 109 लाख चलेगा?", "ठीक रहेगा"),
@@ -845,6 +937,9 @@ class DeliveryTests(unittest.TestCase):
             self.assertNotIn("10500000", reply)
             self.assertNotIn("floor", reply.lower())
             if idx == 0:
+                with self.sessions() as db:
+                    self.assertIsNone(db.get(WhatsAppDeal, saved["id"]).current_offer)
+            if idx == 1:
                 self.assertNotIn("1.12", reply)
         with self.sessions() as db:
             deal = db.get(WhatsAppDeal, saved["id"])

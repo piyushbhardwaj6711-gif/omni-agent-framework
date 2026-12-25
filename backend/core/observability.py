@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -38,8 +39,8 @@ class ActivityLogger:
     auditing.
     """
 
-    def __init__(self) -> None:
-        self._logs: list[ActivityLog] = []
+    def __init__(self, maxlen: int = 1000) -> None:
+        self._logs: deque[ActivityLog] = deque(maxlen=maxlen)
 
     def log(self, activity: ActivityLog) -> None:
         """Append *activity* to the log store."""

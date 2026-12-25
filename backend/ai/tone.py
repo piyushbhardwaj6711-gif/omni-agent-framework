@@ -99,3 +99,61 @@ def detect_user_tone(text: str) -> dict[str, Any]:
         "brief": brief,
         "human_guidance": f"User language: {lang}. Detected tone: {tone.replace('_', ' ')}. {tone_hint} {brevity_hint}",
     }
+
+
+_BEHAVIOR_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
+    (
+        "discount_seeking",
+        re.compile(r"\b(?:discount|bargain|kam\s+kar|less\s+kar|reduce|negotiab\w*|best\s+price|final\s+price|last\s+price|sasta|off\s+mil)\b|छूट|कम\s+कर", re.I),
+        "Customer is negotiating/asking for price flexibility: acknowledge value calmly, never promise unapproved discounts or reveal confidential limits, and invite them to share a realistic offer or priority terms.",
+    ),
+    (
+        "price_sensitive",
+        re.compile(r"\b(?:expensive|costly|over\s*budget|tight\s+budget|stretch|mahanga|mehenga|mehnga|budget\s+se\s+(?:zyada|bahar)|afford|emi)\b|महंगा|महँगा", re.I),
+        "Customer is budget-conscious: validate their budget respectfully without pressure, focus on affordability/trade-offs (area, size, payment structure), and ask what range feels comfortable.",
+    ),
+    (
+        "skeptical",
+        re.compile(r"\b(?:scam|trust|genuine|real\s+or\s+fake|proof|rera|hidden\s+charge|extra\s+charge|guarantee|sure\s+about|doubt|pakka|sach|bharosa)\b|भरोसा|पक्का|गारंटी", re.I),
+        "Customer is cautious/skeptical: be transparent, calm, and factual—never overpromise or claim unverified approvals/guarantees. Offer verified facts only and offer to connect the team for documents.",
+    ),
+    (
+        "comparing_options",
+        re.compile(r"\b(?:compare|comparing|other\s+option|another\s+project|market\s+mein|competitor|better\s+option|alternative|versus|vs\.?|doosr\w*)\b|तुलना|दूसरा", re.I),
+        "Customer is weighing alternatives: avoid bashing competitors; highlight verifiable differentiators and ask what 1-2 criteria matter most (location, carpet area, timeline, or budget).",
+    ),
+    (
+        "ready_to_move",
+        re.compile(r"\b(?:ready\s+to\s+(?:buy|move|book|shift|visit)|this\s+week|this\s+weekend|immediately|soon|asap|jaldi\s+lena|abhi\s+lena|token|book\s+now)\b|जल्दी|तुरंत", re.I),
+        "Customer shows high buying readiness: keep friction low, confirm exact preferences clearly, and gather their preferred slot/contact step without falsely claiming a booking is confirmed.",
+    ),
+    (
+        "indecisive",
+        re.compile(r"\b(?:not\s+sure|maybe|think\s+about|need\s+time|confused|family\s+se\s+puch|wife\s+se|husband\s+se|parents\s+se|soch\s+ke|baad\s+mein)\b|सोच|परिवार", re.I),
+        "Customer is still deciding (often with family): stay warm, patient, and zero-pressure; offer one helpful clarifying point so they feel supported rather than pushed.",
+    ),
+]
+
+
+def detect_behavior_signals(text: str, history: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()) -> dict[str, Any]:
+    """Identify customer buying-behavior cues to guide empathetic, lead-generating responses."""
+    raw = (text or "").strip()
+    signals: list[str] = []
+    tips: list[str] = []
+    for name, pat, tip in _BEHAVIOR_PATTERNS:
+        if pat.search(raw):
+            signals.append(name)
+            tips.append(tip)
+
+    words = raw.split()
+    if 0 < len(words) <= 4 and not re.search(r"[?？]", raw):
+        signals.append("busy_short")
+        tips.append("Customer sent a very brief reply: mirror their brevity (1-2 short natural sentences) with one easy next question.")
+    elif not signals and history:
+        signals.append("warm_engaged")
+        tips.append("Customer is actively engaged: advance the goal naturally by asking at most ONE helpful qualifying question.")
+
+    return {
+        "signals": signals,
+        "guidance": " ".join(tips[:3]),
+    }

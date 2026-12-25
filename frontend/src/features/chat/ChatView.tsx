@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bot,
-  Wifi,
+  Loader2,
+  MessageCircle,
   UserPlus,
   CalendarCheck,
   History,
@@ -19,6 +20,8 @@ import TypingIndicator from './TypingIndicator';
 import ModalSurface from '../../shared/components/ModalSurface';
 import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import { api } from '../../services/api';
+import { getWhatsAppStatus } from '../../services/connectors';
+import type { WhatsAppStatus } from '../../services/connectorTypes';
 import type {
   Message,
   Property,
@@ -71,6 +74,8 @@ export default function ChatView({
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
   const [quickReplies, setQuickReplies] = useState<string[]>(QUICK_REPLIES);
+  const [waStatus, setWaStatus] = useState<WhatsAppStatus | null>(null);
+  const [waStatusLoaded, setWaStatusLoaded] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const initRef = useRef(false);
   const initialPromptRef = useRef<string | null>(initialPrompt ?? null);
@@ -217,6 +222,35 @@ export default function ChatView({
   useEffect(() => {
     scrollToBottom();
   }, [entries, isTyping, scrollToBottom]);
+
+  useEffect(() => {
+    let active = true;
+    const refreshWaStatus = () => {
+      if (document.hidden) return;
+      getWhatsAppStatus()
+        .then((status) => {
+          if (!active) return;
+          setWaStatus(status);
+          setWaStatusLoaded(true);
+        })
+        .catch(() => {
+          if (!active) return;
+          setWaStatus(null);
+          setWaStatusLoaded(true);
+        });
+    };
+    refreshWaStatus();
+    const timer = window.setInterval(refreshWaStatus, 15000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) refreshWaStatus();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   const handleSend = async (text: string) => {
     const userMsg: Message = {
@@ -480,10 +514,46 @@ export default function ChatView({
               New<span className="hidden xl:inline"> Chat</span>
             </span>
           </motion.button>
-          <div title="Online" className="flex items-center gap-1.5 rounded-full border border-success-200 bg-success-100 px-2.5 py-1">
-            <Wifi className="h-3.5 w-3.5 text-success-700" />
-            <span className="sr-only text-xs font-medium text-success-700 xl:not-sr-only">Online</span>
-          </div>
+          {waStatusLoaded && (
+            waStatus?.connected ? (
+              <div
+                title="WhatsApp connected"
+                className="flex max-w-full items-center gap-1.5 rounded-full border border-success-600/40 bg-success-100 px-2.5 py-1 text-xs font-medium text-success-700"
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate tabular-nums">
+                  {waStatus.display_phone_number ? `WhatsApp · ${waStatus.display_phone_number}` : 'WhatsApp'}
+                </span>
+              </div>
+            ) : waStatus?.status === 'reconnecting' ? (
+              <div
+                role="status"
+                title="Reconnecting to WhatsApp…"
+                className="flex max-w-full items-center gap-1.5 rounded-full border border-warning-600/45 bg-warning-100 px-2.5 py-1 text-xs font-medium text-warning-700"
+              >
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                <span className="whitespace-nowrap">Reconnecting…</span>
+              </div>
+            ) : onNavigate ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('connectors')}
+                title="Connect WhatsApp in Connectors"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-bronze bg-canvas-raised px-2.5 py-1 text-xs font-medium text-ivory-muted transition-colors hover:border-brand-600 hover:text-ivory"
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">WhatsApp not connected</span>
+              </button>
+            ) : (
+              <div
+                title="WhatsApp not connected"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-bronze bg-canvas-raised px-2.5 py-1 text-xs font-medium text-ivory-muted"
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">WhatsApp not connected</span>
+              </div>
+            )
+          )}
         </div>
 
         {/* Notification Toast */}

@@ -399,51 +399,81 @@ def refresh_customer_report(
 
     if use_llm and gemini_provider.is_configured() and msgs:
         try:
+            def _mask_pii(raw_text: str) -> str:
+                masked = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b", "[email]", str(raw_text or ""))
+                masked = re.sub(r"(?<!\d)(?:\+?\d[\d\s\-]{8,14}\d)(?!\d)", "[phone]", masked)
+                return masked
+
             transcript = "\n".join(
-                f"{'Customer' if m.direction == 'inbound' else 'PONDO'}: {m.body}"
+                f"{'Customer' if m.direction == 'inbound' else 'PONDO'}: {_mask_pii(m.body)}"
                 for m in msgs[-25:]
             )
+            masked_phone_tail = f"***{str(customer.phone)[-4:]}" if customer.phone else "unknown"
+            report_schema: dict[str, Any] = {
+                "type": "OBJECT",
+                "properties": {
+                    "summary": {"type": "STRING"},
+                    "detected_intent": {"type": "STRING"},
+                    "interest_level": {"type": "STRING", "enum": ["hot", "warm", "cold", "paused", "closed_won"]},
+                    "sentiment": {"type": "STRING", "enum": ["positive", "neutral", "hesitant", "frustrated"]},
+                    "owner_suggestion": {"type": "STRING"},
+                    "pondo_suggestion": {"type": "STRING"},
+                },
+                "required": ["summary", "detected_intent", "interest_level", "sentiment", "owner_suggestion", "pondo_suggestion"],
+            }
             llm_raw = gemini_provider.generate_response(
                 (
-                    "Analyze the overall WhatsApp conversation between PONDO AI and this phone number, "
-                    "and produce a crisp JSON CRM intelligence report for the AI creator.\n"
-                    f"Customer: {display_name} (+{customer.phone})\n"
+                    "Analyze the overall WhatsApp conversation between PONDO AI and this contact, "
+                    "and produce a crisp JSON CRM intelligence report for the AI creator. "
+                    "Only summarize facts explicitly present in the transcript below — never invent numbers, bookings, or promises.\n"
+                    f"Customer: {display_name} ({masked_phone_tail})\n"
                     f"Active Deal: {deals[0].title if deals else 'None'} ({deals[0].status if deals else '-'})\n"
-                    f"Notes: {customer.notes or 'None'}\n\n"
-                    f"Full Conversation Transcript (Customer + PONDO AI):\n{transcript}\n\n"
-                    "Return JSON ONLY with keys: "
-                    '{"summary": string (cover BOTH what PONDO AI discussed AND how the customer responded), '
-                    '"detected_intent": string, '
-                    '"interest_level": "hot"|"warm"|"cold"|"paused"|"closed_won", '
-                    '"sentiment": "positive"|"neutral"|"hesitant"|"frustrated", '
-                    '"communication_adaptation": string, '
-                    '"key_facts": [string], '
-                    '"owner_suggestion": string (what YOU the business owner should do now), '
-                    '"pondo_suggestion": string (what PONDO AI should do next)}'
+                    f"Notes: {_mask_pii(customer.notes or 'None')}\n\n"
+                    f"Full Conversation Transcript (Customer + PONDO AI):\n{transcript}"
                 ),
-                {"instructions": "Output valid JSON only with concise, practical CRM insights covering both sides of the chat."},
+                {"instructions": "Output valid grounded JSON only covering both sides of the chat."},
+                response_mime_type="application/json",
+                response_schema=report_schema,
+                temperature=0.0,
             )
-            cleaned = llm_raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-            llm_data = json.loads(cleaned)
+            llm_data = json.loads(llm_raw.strip())
             if isinstance(llm_data, dict):
-                summary = str(llm_data.get("summary") or summary)
-                detected_intent = str(llm_data.get("detected_intent") or detected_intent)
+                from ai import grounding
+                # Never let unverified LLM text overwrite deterministic key_facts or communication_guidance.
+                cand_summary = str(llm_data.get("summary") or "").strip()
+                if cand_summary:
+                    ok_sum, _ = grounding.validate_ai_reply(
+                        cand_summary,
+                        verified_context=transcript,
+                        allow_booking=False,
+                        allow_schedule=False,
+                        allow_handoff=True,
+                        check_language=False,
+                    )
+                    if ok_sum:
+                        summary = cand_summary
+                detected_intent = str(llm_data.get("detected_intent") or detected_intent)[:120]
                 if llm_data.get("interest_level") in ("hot", "warm", "cold", "paused", "closed_won"):
                     interest_level = llm_data["interest_level"]
                 if llm_data.get("sentiment") in ("positive", "neutral", "hesitant", "frustrated"):
                     sentiment = llm_data["sentiment"]
-                if llm_data.get("communication_adaptation"):
-                    comm_profile["adaptation_guidance"] = str(llm_data["communication_adaptation"])
-                if isinstance(llm_data.get("key_facts"), list) and llm_data["key_facts"]:
-                    key_facts = [str(f) for f in llm_data["key_facts"][:8]]
-                if llm_data.get("owner_suggestion"):
-                    owner_suggestion = str(llm_data["owner_suggestion"])
-                if llm_data.get("pondo_suggestion"):
-                    pondo_suggestion = str(llm_data["pondo_suggestion"])
-                    next_action = pondo_suggestion
-                elif llm_data.get("next_recommended_action"):
-                    pondo_suggestion = str(llm_data["next_recommended_action"])
-                    next_action = pondo_suggestion
+                cand_owner = str(llm_data.get("owner_suggestion") or "").strip()
+                if cand_owner:
+                    ok_o, _ = grounding.validate_ai_reply(
+                        cand_owner, verified_context=transcript, allow_booking=False,
+                        allow_schedule=False, allow_handoff=True, check_language=False,
+                    )
+                    if ok_o:
+                        owner_suggestion = cand_owner
+                cand_pondo = str(llm_data.get("pondo_suggestion") or "").strip()
+                if cand_pondo:
+                    ok_p, _ = grounding.validate_ai_reply(
+                        cand_pondo, verified_context=transcript, allow_booking=False,
+                        allow_schedule=False, allow_handoff=True, check_language=False,
+                    )
+                    if ok_p:
+                        pondo_suggestion = cand_pondo
+                        next_action = pondo_suggestion
         except Exception as exc:
             logger.debug("Gemini deep report refresh skipped (using fast report): %s", exc)
 

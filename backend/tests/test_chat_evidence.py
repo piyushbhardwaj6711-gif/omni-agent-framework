@@ -164,6 +164,8 @@ class ChatEvidenceTests(unittest.TestCase):
                     "action": "CUSTOM_TASK", "customer_phone": "+12025550101",
                     "task_goal": "send a greeting"}):
             for text in ["Please draft a WhatsApp message to +12025550101 saying Hello",
+                         "Send WhatsApp to +12025550101 saying Hello, but do not actually do it",
+                         "If I approve later, send WhatsApp to +12025550101 saying Hello",
                          "Can you check this number +12025550101 on WhatsApp?",
                          "My new number is +12025550101"]:
                 result = self.turn(text)

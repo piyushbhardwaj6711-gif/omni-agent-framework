@@ -52,6 +52,28 @@ def _summarize_chat_preview(messages: list[Message]) -> str:
     return ""
 
 
+def _build_older_history_summary(messages: list[Message], max_chars: int = 1200) -> str:
+    """Compactly capture earlier user turns beyond the 12-message sliding window."""
+    if len(messages) <= 13:
+        return ""
+    older = messages[:-13]
+    snippets: list[str] = []
+    used = 0
+    for msg in older:
+        if msg.role != MessageRole.USER:
+            continue
+        raw = " ".join((msg.content or "").strip().split())
+        if not raw:
+            continue
+        clipped = raw[:140] + ("…" if len(raw) > 140 else "")
+        line = f"- User said: {clipped}"
+        if used + len(line) + 1 > max_chars:
+            break
+        snippets.append(line)
+        used += len(line) + 1
+    return "\n".join(snippets)
+
+
 class ConversationService:
     """Manages conversational sessions between workspace owners/buyers and PONDO AI."""
 
@@ -200,21 +222,24 @@ class ConversationService:
             session.close()
 
     def delete_conversation(self, conversation_id: ConversationId, tenant_id: TenantId) -> bool:
-        """Delete a Web Chat session belonging to the workspace."""
+        """Delete a Web Chat session belonging to the workspace (verify DB ownership first)."""
+        session = open_session()
+        if session is not None:
+            try:
+                row = session.get(ChatSession, str(conversation_id))
+                if row is None or str(row.workspace_id) != str(tenant_id):
+                    return False
+                session.delete(row)
+                session.commit()
+            finally:
+                session.close()
+        else:
+            existing = self._conversations.get(conversation_id)
+            if existing is None or str(existing.tenant_id) != str(tenant_id):
+                return False
         self._conversations.pop(conversation_id, None)
         self._context_store.pop(conversation_id, None)
-        session = open_session()
-        if session is None:
-            return True
-        try:
-            row = session.get(ChatSession, str(conversation_id))
-            if row is None or str(row.workspace_id) != str(tenant_id):
-                return False
-            session.delete(row)
-            session.commit()
-            return True
-        finally:
-            session.close()
+        return True
 
     def start_conversation(self, tenant_id: TenantId = DEMO_TENANT_ID) -> Conversation:
         """Initialize a new conversation with a context-aware welcome prompt."""
@@ -310,6 +335,8 @@ class ConversationService:
         conversation_id: ConversationId,
         message_text: str,
         tenant_id: Optional[TenantId] = None,
+        actor_role: Optional[str] = None,
+        actor_user_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """Process incoming user prompt, invoke WhatsApp Commander or SalesAgent, update CRM lead and audit log."""
         conv = self.get_conversation(conversation_id, tenant_id=tenant_id)
@@ -326,6 +353,9 @@ class ConversationService:
         conv.messages.append(user_msg)
 
         ctx_data = self._context_store.setdefault(conversation_id, {})
+        older_summary = _build_older_history_summary(conv.messages)
+        if older_summary:
+            ctx_data["older_history_summary"] = older_summary
         history = [
             {"role": m.role.value, "content": m.content}
             for m in conv.messages[-13:-1]
@@ -341,7 +371,12 @@ class ConversationService:
             response = chat_activity.status_answer(workspace, conv.messages, ctx_data, message_text)
         else:
             response = execute_whatsapp_command(
-                workspace_id=workspace, message_text=message_text, history=history, ctx_data=ctx_data,
+                workspace_id=workspace,
+                message_text=message_text,
+                history=history,
+                ctx_data=ctx_data,
+                actor_role=actor_role,
+                actor_user_id=actor_user_id,
             )
         if response is None and ks_cmd is None:
             if is_kill_switch_active(None, str(conv.tenant_id)):
@@ -362,6 +397,7 @@ class ConversationService:
                     conversation_history=history,
                     business_context={
                         "last_matched_properties": ctx_data.get("matched_properties", []),
+                        "older_history_summary": ctx_data.get("older_history_summary", ""),
                     },
                 )
 
@@ -374,19 +410,35 @@ class ConversationService:
                     response = AgentResponse(
                         message="I haven’t sent anything in this turn. I can help draft a WhatsApp message or check a previous send.",
                         metadata={"send_status": "unverified"})
-                # The sales agent works on a copy. Keep confirmed preferences
-                # across topic changes and restarts, without copying tool defaults.
+                # Only persist preferences from non-recall turns so "Do you remember my 3BHK...?" never overwrites profile.
                 profile = ctx_data.setdefault("customer_profile", {})
-                nlu = response.metadata.get("nlu") or {}
-                if nlu.get("location"):
-                    profile["preferred_locations"] = [nlu["location"]]
-                if nlu.get("bhk"):
-                    profile["bhk"] = nlu["bhk"]
-                if nlu.get("budget_lakhs"):
-                    profile["budget_max"] = float(nlu["budget_lakhs"])
-                    profile["budget_min"] = profile["budget_max"] * 0.85
-                if nlu.get("financing"):
-                    profile["financing"] = True
+                if not response.metadata.get("is_recall") and "recalled_chat_preferences" not in (response.actions_taken or []):
+                    nlu = response.metadata.get("nlu") or {}
+                    if nlu.get("location"):
+                        profile["preferred_locations"] = [nlu["location"]]
+                    if nlu.get("bhk"):
+                        profile["bhk"] = nlu["bhk"]
+                    if nlu.get("budget_lakhs"):
+                        profile["budget_max"] = float(nlu["budget_lakhs"])
+                        profile["budget_min"] = round(profile["budget_max"] * 0.85, 2)
+                    if nlu.get("financing"):
+                        profile["financing"] = True
+                    from connectors.whatsapp.memory import _negated_req_groups, extract_requirements
+                    import re as _re
+                    reqs = list(profile.get("requirements") or [])
+                    for neg_pat in _negated_req_groups(message_text):
+                        reqs = [r for r in reqs if not neg_pat.search(r)]
+                        if profile.get("accessibility") and neg_pat.search(str(profile["accessibility"])):
+                            profile.pop("accessibility", None)
+                    for req_note in extract_requirements(message_text):
+                        if req_note not in reqs:
+                            reqs.append(req_note)
+                        if _re.search(r"\b(?:wheelchair|step[- ]free|accessible entrance|accessibility)\b|व्हीलचेयर|सुगम|रैंप", req_note, _re.I):
+                            profile["accessibility"] = req_note
+                    if reqs:
+                        profile["requirements"] = reqs[-10:]
+                    else:
+                        profile.pop("requirements", None)
         elapsed_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
 
         # Cache matched properties in context

@@ -385,6 +385,7 @@ export default function BatchPanel({
                 <label className="max-w-full font-medium text-ivory">Phone column
                   <select className={field + ' mt-1'} value={batch.phone_column} disabled={busy || !currentFile.current}
                     onChange={e => currentFile.current && void upload(currentFile.current, e.target.value, batch.local_india)}>
+                    {!batch.phone_column && <option value="" disabled>Choose the phone column</option>}
                     {batch.headers.map(h => <option key={h}>{h}</option>)}
                   </select>
                 </label>
@@ -407,7 +408,10 @@ export default function BatchPanel({
                 </p>
               )}
             </div>
-            {draft && !valid && <p role="status" className="text-sm font-medium text-warning-700 rounded-xl border border-warning-600/35 bg-warning-100/70 p-3">No valid contacts found. Check the phone column, country codes, or row errors below, then re-upload.</p>}
+            {draft && !valid && <p role="status" className="text-sm font-medium text-warning-700 rounded-xl border border-warning-600/35 bg-warning-100/70 p-3">
+              {batch.phone_column ? 'No valid contacts found. Check the phone column, country codes, or row errors below, then re-upload.'
+                : 'Select the column that contains recipients’ WhatsApp numbers before saving or sending.'}
+            </p>}
             {draft && valid > 0 && (
               <div className="space-y-3 rounded-2xl border border-bronze bg-canvas-overlay p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">

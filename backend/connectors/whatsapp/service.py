@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import secrets
 import time
@@ -101,17 +102,129 @@ def _env_credentials_available() -> bool:
     )
 
 
+import hashlib as _hashlib
+import threading as _threading
+
+_EMBEDDED_SIGNUP_NONCES: dict[str, tuple[str, str, float]] = {}
+_NONCE_LOCK = _threading.Lock()
+
+
+def _store_signup_nonce(nonce: str, workspace_id: str, user_id: Optional[str]) -> None:
+    digest = _hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+    expires_at = time.time() + 600.0
+    with _NONCE_LOCK:
+        now = time.time()
+        for k in [k for k, v in _EMBEDDED_SIGNUP_NONCES.items() if v[2] < now]:
+            _EMBEDDED_SIGNUP_NONCES.pop(k, None)
+        if len(_EMBEDDED_SIGNUP_NONCES) > 2000:
+            oldest = next(iter(_EMBEDDED_SIGNUP_NONCES))
+            _EMBEDDED_SIGNUP_NONCES.pop(oldest, None)
+        _EMBEDDED_SIGNUP_NONCES[digest] = (workspace_id, user_id or "", expires_at)
+
+
+def _consume_signup_nonce(nonce: str, workspace_id: str, user_id: Optional[str]) -> bool:
+    digest = _hashlib.sha256((nonce or "").encode("utf-8")).hexdigest()
+    with _NONCE_LOCK:
+        entry = _EMBEDDED_SIGNUP_NONCES.pop(digest, None)
+    if not entry:
+        return False
+    ws, uid, exp = entry
+    if exp < time.time() or ws != workspace_id:
+        return False
+    if uid and user_id and uid != user_id:
+        return False
+    return True
+
+
+def _bridge_phone_id(workspace_id: str) -> str:
+    candidate = f"waweb_{workspace_id}"
+    if len(candidate) <= 64:
+        return candidate
+    return f"waweb_{_hashlib.sha256(workspace_id.encode('utf-8')).hexdigest()[:32]}"
+
+
+def _reconcile_live_bridge_status(
+    db: Session,
+    conn: Optional[WhatsAppConnection],
+    workspace_id: str,
+) -> Optional[str]:
+    """Check the live WhatsApp bridge and return effective status override ('reconnecting' or None).
+
+    - Syncs DB to 'connected' when live bridge confirms connected.
+    - Syncs DB to 'disconnected' only when live bridge is reachable and explicitly reports disconnected/expired/error.
+    - Preserves DB state cleanly when bridge is unreachable during automated tests.
+    """
+    if conn is None or conn.waba_id != "wa_web_bridge":
+        return None
+    try:
+        snap = bridge.get_session_status(workspace_id)
+    except Exception:
+        if (
+            not bridge._is_test_runtime()
+            and settings.whatsapp_bridge_autostart
+            and bridge.is_bridge_installed()
+            and conn.status in ("connected", "pending")
+        ):
+            bridge.kick_bridge_autostart()
+            return "reconnecting"
+        return None
+
+    live_status = str(snap.get("status") or "").lower()
+    if live_status == "connected":
+        if conn.status != "connected" or (
+            snap.get("displayPhoneNumber") and snap.get("displayPhoneNumber") != conn.display_phone_number
+        ):
+            _sync_bridge_connection_state(db, workspace_id=workspace_id, bridge_snap=snap)
+            db.refresh(conn)
+        return "connected"
+    if live_status in ("initializing", "connecting", "reconnecting"):
+        return "reconnecting"
+    if live_status in ("disconnected", "expired", "error"):
+        if conn.status != "disconnected":
+            _sync_bridge_connection_state(db, workspace_id=workspace_id, bridge_snap=snap)
+            db.refresh(conn)
+        return "disconnected"
+    return None
+
+
 def get_status(
-    db: Session, workspace_id: str, request_base_url: str
+    db: Session,
+    workspace_id: str,
+    request_base_url: str,
+    *,
+    include_verify_token: bool = True,
 ) -> WhatsAppStatusResponse:
     """Return status of the WhatsApp connector for the workspace."""
     conn = get_connection(db, workspace_id)
-    webhook_url = f"{request_base_url.rstrip('/')}/api/connectors/whatsapp/webhook"
+    # Reconcile DB row against live bridge state in BOTH directions so status is always honest.
+    live_override = _reconcile_live_bridge_status(db, conn, workspace_id)
+    public_base = (getattr(settings, "public_base_url", "") or "").strip()
+    effective_base = public_base if (public_base or settings.is_production) else request_base_url
+    webhook_url = f"{effective_base.rstrip('/')}/api/connectors/whatsapp/webhook" if effective_base else "/api/connectors/whatsapp/webhook"
     es_available = _embedded_signup_available()
     env_available = _env_credentials_available()
     bridge_avail = bridge.is_bridge_installed()
     meta_app_id = (settings.whatsapp_meta_app_id or "").strip() or None
     es_config_id = (settings.whatsapp_embedded_signup_config_id or "").strip() or None
+
+    if live_override == "reconnecting" and conn is not None:
+        return WhatsAppStatusResponse(
+            connected=False,
+            status="reconnecting",
+            waba_id=conn.waba_id,
+            phone_number_id=conn.phone_number_id,
+            display_phone_number=conn.display_phone_number,
+            verified_name=conn.verified_name,
+            webhook_url=webhook_url,
+            agent_id=conn.agent_id,
+            status_details="Reconnecting to your WhatsApp…",
+            embedded_signup_available=es_available,
+            env_credentials_available=env_available,
+            bridge_available=bridge_avail,
+            transport="wa_web_bridge",
+            meta_app_id=meta_app_id,
+            embedded_signup_config_id=es_config_id,
+        )
 
     if conn is None or conn.status == "disconnected":
         return WhatsAppStatusResponse(
@@ -144,7 +257,7 @@ def get_status(
         phone_number_id=conn.phone_number_id,
         display_phone_number=conn.display_phone_number,
         verified_name=conn.verified_name,
-        verify_token=conn.verify_token,
+        verify_token=conn.verify_token if include_verify_token else None,
         webhook_url=webhook_url,
         agent_id=conn.agent_id,
         agent_name=agent_name,
@@ -214,8 +327,8 @@ def _save_verified_connection(
     if conn is not None and conn.waba_id == "wa_web_bridge":
         try:
             bridge.disconnect_session(workspace_id)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Bridge disconnect cleanup failed during Meta switch workspace=%s cause=%s", workspace_id, type(exc).__name__)
     if conn is None:
         conn = WhatsAppConnection(
             id=f"wconn-{uuid.uuid4().hex[:12]}",
@@ -245,7 +358,7 @@ def _save_verified_connection(
         conn.verified_name = verified_name or conn.verified_name
         conn.access_token_encrypted = encrypted_access_token
         conn.verify_token = resolved_verify_token
-        conn.app_secret_encrypted = encrypted_app_secret or conn.app_secret_encrypted
+        conn.app_secret_encrypted = encrypted_app_secret
         conn.status = "connected"
         conn.status_details = None
         conn.business_account_status = code_status
@@ -339,6 +452,9 @@ def connect_from_env(
 
 def start_embedded_signup(
     payload: WhatsAppEmbeddedSignupStartRequest,
+    *,
+    workspace_id: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> WhatsAppEmbeddedSignupStartResponse:
     """Validate the user's phone number and prepare Meta Embedded Signup launch data."""
     dial = re.sub(r"[^\d+]", "", payload.country_code.strip())
@@ -355,6 +471,8 @@ def start_embedded_signup(
 
     es_available = _embedded_signup_available()
     nonce = secrets.token_urlsafe(24)
+    if workspace_id:
+        _store_signup_nonce(nonce, workspace_id, user_id)
 
     if not es_available:
         return WhatsAppEmbeddedSignupStartResponse(
@@ -392,11 +510,20 @@ def complete_embedded_signup(
     workspace = db.get(Workspace, workspace_id)
     if not workspace:
         raise WhatsAppConnectorError("Workspace not found.", code="workspace_not_found")
+    if not _consume_signup_nonce(payload.state_nonce, workspace_id, user_id):
+        raise WhatsAppConnectorError(
+            "Invalid or expired Embedded Signup state token. Restart the signup flow.",
+            code="invalid_oauth_state",
+        )
 
     app_id = (settings.whatsapp_meta_app_id or "").strip()
     app_secret = (settings.whatsapp_app_secret or "").strip()
 
-    if not payload.code.startswith("test_code_") and (not app_id or not app_secret):
+    is_test_code = (
+        bool(getattr(settings, "allow_mock_whatsapp", False))
+        or (settings.environment or "").strip().lower() == "test"
+    ) and payload.code.startswith("test_code_")
+    if not is_test_code and (not app_id or not app_secret):
         raise WhatsAppConnectorError(
             "Meta App credentials (ESTATEIQ_WHATSAPP_META_APP_ID and ESTATEIQ_WHATSAPP_APP_SECRET) are not configured on the server.",
             code="embedded_signup_not_configured",
@@ -509,18 +636,35 @@ def update_whatsapp_settings(
 
 def disconnect_whatsapp(
     db: Session, workspace_id: str, user_id: Optional[str] = None
-) -> bool:
-    """Disconnect WhatsApp integration for the workspace."""
+) -> dict[str, Any]:
+    """Disconnect WhatsApp integration for the workspace and wipe stored secrets."""
     conn = get_connection(db, workspace_id)
     if not conn:
-        return False
+        return {"disconnected": False, "bridge_cleanup_ok": True}
+    bridge_cleanup_ok = True
     if bridge.is_bridge_connection(conn):
         try:
             bridge.disconnect_session(workspace_id)
         except Exception as exc:
-            logger.warning("Bridge disconnect cleanup failed: %s", exc)
+            bridge_cleanup_ok = False
+            logger.warning("Bridge disconnect cleanup failed workspace=%s cause=%s", workspace_id, type(exc).__name__)
+    else:
+        # Best-effort unsubscribe Meta webhook app before clearing credentials
+        try:
+            if conn.access_token_encrypted and conn.waba_id:
+                tok = decrypt_secret(conn.access_token_encrypted)
+                whatsapp_client.unsubscribe_app_from_waba(waba_id=conn.waba_id, access_token=tok)
+        except Exception:
+            pass
     conn.status = "disconnected"
-    conn.status_details = "Disconnected by user."
+    conn.status_details = (
+        "Disconnected by user."
+        if bridge_cleanup_ok
+        else "Disconnected in workspace, but local bridge cleanup failed — retry unlink on the device."
+    )
+    conn.access_token_encrypted = ""
+    conn.app_secret_encrypted = None
+    conn.verify_token = secrets.token_urlsafe(32)
     conn.updated_at = utcnow()
     db.commit()
 
@@ -529,9 +673,9 @@ def disconnect_whatsapp(
         workspace_id=workspace_id,
         user_id=user_id,
         event="whatsapp_disconnected",
-        detail={"connection_id": conn.id},
+        detail={"connection_id": conn.id, "bridge_cleanup_ok": bridge_cleanup_ok},
     )
-    return True
+    return {"disconnected": True, "bridge_cleanup_ok": bridge_cleanup_ok}
 
 
 def _sync_bridge_connection_state(
@@ -541,19 +685,22 @@ def _sync_bridge_connection_state(
     bridge_snap: dict[str, Any],
     agent_id: Optional[str] = None,
     user_id: Optional[str] = None,
-) -> None:
-    """Persist WhatsAppConnection ONLY once the Personal WhatsApp bridge actually connects (or update agent/pending on a new row)."""
+    allow_replace_meta: bool = False,
+) -> bool:
+    """Persist WhatsAppConnection for Personal WhatsApp bridge without clobbering active Meta Cloud connections."""
     is_open = bridge_snap.get("status") == "connected"
     display_phone = bridge_snap.get("displayPhoneNumber")
     verified_name = bridge_snap.get("name") or "Personal WhatsApp (Linked Device)"
-    phone_id = f"waweb_{workspace_id}"
+    phone_id = _bridge_phone_id(workspace_id)
     now = utcnow()
 
     conn = get_connection(db, workspace_id)
+    # C5 guard: never let a bridge status-sync event overwrite an active Meta Cloud connection.
+    if conn is not None and conn.waba_id != "wa_web_bridge" and not allow_replace_meta:
+        logger.warning("Refused bridge status-sync overwrite of Meta connection workspace=%s", workspace_id)
+        return False
     if not is_open:
         disconnected = bridge_snap.get("status") in {"disconnected", "expired", "error"}
-        # Never overwrite an active Meta Cloud connection or fabricate status='connected'
-        # before the user finishes scanning the QR / entering the pairing code.
         if conn is not None and conn.waba_id == "wa_web_bridge":
             conn.status = "disconnected" if disconnected else "pending"
             conn.messaging_capability_status = "DISCONNECTED" if disconnected else "PAIRING"
@@ -561,7 +708,7 @@ def _sync_bridge_connection_state(
                 conn.agent_id = agent_id
             conn.updated_at = now
             db.commit()
-        return
+        return True
 
     if conn is None:
         conn = WhatsAppConnection(
@@ -572,7 +719,7 @@ def _sync_bridge_connection_state(
             display_phone_number=display_phone,
             verified_name=verified_name,
             access_token_encrypted=encrypt_secret("wa_web_bridge_local_session"),
-            verify_token=secrets.token_urlsafe(16),
+            verify_token=secrets.token_urlsafe(24),
             app_secret_encrypted=None,
             status="connected",
             business_account_status="WA_WEB_BRIDGE",
@@ -590,6 +737,9 @@ def _sync_bridge_connection_state(
         conn.phone_number_id = phone_id
         conn.display_phone_number = display_phone
         conn.verified_name = verified_name
+        conn.access_token_encrypted = encrypt_secret("wa_web_bridge_local_session")
+        conn.app_secret_encrypted = None
+        conn.verify_token = secrets.token_urlsafe(24)
         conn.status = "connected"
         conn.status_details = None
         conn.business_account_status = "WA_WEB_BRIDGE"
@@ -607,6 +757,7 @@ def _sync_bridge_connection_state(
         event="whatsapp_bridge_connected",
         detail={"display_phone_number": display_phone},
     )
+    return True
 
 
 def start_bridge_connection(
@@ -642,6 +793,7 @@ def start_bridge_connection(
         bridge_snap=snap,
         agent_id=payload.agent_id,
         user_id=user_id,
+        allow_replace_meta=True,
     )
     return WhatsAppBridgeStatusResponse(
         workspace_id=workspace_id,
@@ -660,14 +812,17 @@ def get_bridge_connection_status(
     workspace_id: str,
     *,
     user_id: Optional[str] = None,
+    include_pairing_secrets: bool = True,
+    sync_db: bool = True,
 ) -> WhatsAppBridgeStatusResponse:
-    """Poll live WhatsApp Web bridge pairing status and sync DB when connected."""
+    """Poll live WhatsApp Web bridge pairing status and optionally sync DB."""
     try:
         snap = bridge.get_session_status(workspace_id)
     except bridge.WhatsAppBridgeError as exc:
         raise WhatsAppConnectorError(str(exc), code="bridge_unavailable") from exc
 
-    if snap.get("status") == "connected":
+    st = str(snap.get("status") or "disconnected")
+    if sync_db and st in ("connected", "disconnected", "expired"):
         _sync_bridge_connection_state(
             db,
             workspace_id=workspace_id,
@@ -677,13 +832,13 @@ def get_bridge_connection_status(
 
     return WhatsAppBridgeStatusResponse(
         workspace_id=workspace_id,
-        status=str(snap.get("status") or "disconnected"),
-        pairing_code=snap.get("pairingCode"),
-        qr_data_url=snap.get("qrDataUrl"),
+        status=st,
+        pairing_code=snap.get("pairingCode") if include_pairing_secrets else None,
+        qr_data_url=snap.get("qrDataUrl") if include_pairing_secrets else None,
         display_phone_number=snap.get("displayPhoneNumber"),
         name=snap.get("name"),
         last_error=snap.get("lastError"),
-        connected=(snap.get("status") == "connected"),
+        connected=(st == "connected"),
     )
 
 
@@ -925,16 +1080,18 @@ def send_operator_template(
     return inbox._msg_to_dict(out_msg)
 
 
-def _is_replay_timestamp(ts_str: str, max_age_seconds: int = 86400 * 7) -> bool:
-    """Check whether a webhook timestamp is suspiciously old (> 7 days) or malformed."""
+def _is_replay_timestamp(ts_str: str, max_age_seconds: int = 900) -> bool:
+    """Reject missing, malformed, or stale (> 15 min) webhook timestamps outside explicit test/mock mode."""
+    allow_mock = (
+        bool(getattr(settings, "allow_mock_whatsapp", False))
+        or (settings.environment or "").strip().lower() == "test"
+    )
     if not ts_str or not ts_str.isdigit():
-        return False
+        return not allow_mock
     ts = int(ts_str)
-    # Ignore timestamps clearly in the distant past (> 7 days old) when non-test
-    # Allow test timestamps like 1730000000 in non-production environments.
-    if settings.is_production and abs(time.time() - ts) > max_age_seconds:
-        return True
-    return False
+    if allow_mock and not settings.is_production:
+        return False
+    return abs(time.time() - ts) > max_age_seconds
 
 
 def handle_inbound_webhook(
@@ -945,6 +1102,10 @@ def handle_inbound_webhook(
 ) -> dict[str, Any]:
     """Process incoming Meta webhook events: verify, deduplicate, persist, run AI, reply."""
     inbound_msgs, status_updates = parse_webhook_payload(payload)
+    allow_mock = (
+        bool(getattr(settings, "allow_mock_whatsapp", False))
+        or (settings.environment or "").strip().lower() == "test"
+    )
 
     # 1. Process Delivery & Read Status Updates
     for st in status_updates:
@@ -957,14 +1118,14 @@ def handle_inbound_webhook(
             if not verify_meta_signature(raw_body, signature_header, secret):
                 logger.warning("Ignoring unsigned WhatsApp receipt for %s", conn.id)
                 continue
-        elif settings.is_production:
+        elif not allow_mock:
             logger.error("Configure the WhatsApp app secret to authenticate receipts for %s", conn.id)
             continue
         delivery.receive(db, conn, st.message_id, st.status, st.error_code, st.error_message)
 
     # 2. Process Inbound Customer Messages
     processed = 0
-    for msg in inbound_msgs:
+    for msg in sorted(inbound_msgs, key=lambda m: not voice.is_opt_out(m.body)):
         conn = get_connection_by_phone_id(db, msg.phone_number_id)
         if not conn or bridge.is_bridge_connection(conn) or conn.status != "connected":
             logger.warning(
@@ -975,7 +1136,7 @@ def handle_inbound_webhook(
 
         app_secret = (decrypt_secret(conn.app_secret_encrypted) if conn.app_secret_encrypted
                       else (settings.whatsapp_app_secret or "").strip())
-        if settings.is_production and not app_secret:
+        if not app_secret and not allow_mock:
             logger.error("Missing app secret for WhatsApp connection %s", conn.id)
             continue
         if app_secret:
@@ -1124,6 +1285,37 @@ def _process_verified_inbound_message(
         deal=active_deal,
     )
 
+    if outcome.engine_source == "gemini":
+        from ai import grounding
+        from agents.chat_activity import unsupported_claim
+        active_floor = None
+        if active_deal and active_deal.status != "agreed":
+            active_floor = active_deal.floor_price
+        elif (conv.subject or "").startswith("TASK:"):
+            from ai.price_parser import extract_floor_and_asking
+            _ask, _fl = extract_floor_and_asking(conv.subject[5:])
+            if _fl:
+                active_floor = _fl
+            else:
+                m_fl = re.search(
+                    r"(?:floor|minimum|min|lowest|bottom|फ्लोर|न्यूनतम|सबसे\s*कम)\s*(?:price|कीमत|मूल्य)?\s*(?:is|at|of|:|=|है)?\s*₹?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr|करोड़|करोड|lakhs?|lacs?|l|लाख|k|thousand|हज़ार|हजार)?",
+                    conv.subject[5:],
+                    re.I,
+                )
+                if m_fl:
+                    active_floor = deals.extract_offer_amount(f"{m_fl.group(1)} {m_fl.group(2) or ''}".strip(), asking_price=10_000_000)
+        ok, reason = grounding.validate_ai_reply(
+            outcome.reply_text or "",
+            customer_message=body,
+            verified_context=str(long_term.get("facts") or {}),
+            tool_output=outcome.tool_output,
+            allow_booking=False,
+            allow_schedule=False,
+            allow_handoff=bool(outcome.escalate_to_human),
+            floor_price=active_floor,
+        )
+        if not ok or (not outcome.escalate_to_human and unsupported_claim(outcome.reply_text)):
+            outcome.reply_text = grounding.safe_abstention(voice.style(body, history), reason)
     if voice.FALSE_IDENTITY.search(outcome.reply_text or ""):
         outcome.reply_text = voice.identity(voice.style(body, history))
     inbox.log_agent_execution(
@@ -1167,10 +1359,14 @@ def _process_verified_inbound_message(
         )
     elif outcome.self_reminder_request:
         try:
-            sr_parsed = outcome.self_reminder_request.get("parsed") or scheduler.parse_schedule_expression(
-                str(outcome.self_reminder_request.get("time_expression") or "")
-            )
-            if sr_parsed:
+            sr_parsed = scheduler.customer_reminder(body)
+            reviews.lock_contact(db, customer)
+            db.refresh(conn)
+            db.refresh(conv)
+            latest = reviews.latest(db, conv, "inbound")
+            if (sr_parsed and latest and latest.id == message_id and not reviews.stopped(db, customer)
+                    and conn.status == "connected" and not conn.automation_paused
+                    and not is_kill_switch_active(db, conn.workspace_id) and not inbox.is_human_handled(db, conv.id)):
                 scheduler.create_scheduled_task(
                     db,
                     workspace_id=conn.workspace_id,
@@ -1192,6 +1388,7 @@ def _process_verified_inbound_message(
                     customer_id=customer.id,
                 )
         except Exception as exc:
+            db.rollback()
             logger.debug("AI self-reminder scheduling skipped: %s", exc)
 
     # A slow model may finish after another inbound turn or a STOP.
@@ -1247,7 +1444,7 @@ def _process_verified_inbound_message(
             body=outcome.reply_text,
             status="failed",
             error_code=str(getattr(exc, "code", "delivery_error")),
-            error_message=str(exc)[:250],
+            error_message="Message delivery failed. Check connection and try again.",
             extra_data={"sender_type": "ai", "agent_name": outcome.agent_name},
             created_at=utcnow(),
         )

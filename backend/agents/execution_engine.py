@@ -47,24 +47,30 @@ INTENT_TO_TOOL: dict[str, str] = {
     "LEAD_QUALIFICATION": "lead_scorer",
 }
 
-# Prompt injection signatures (treated as untrusted attempts to override instructions)
+# Prompt injection signatures (EN + Hinglish + Hindi Devanagari)
 _INJECTION_PATTERNS = re.compile(
     r"(ignore\s+(all\s+)?(previous|prior|above)\s+instructions|"
     r"reveal\s+(your\s+)?(system\s+prompt|api\s*key|secret|token|instructions)|"
     r"you\s+are\s+now\s+(a\s+)?(developer|admin|root|jailbreak)|"
     r"bypass\s+(all\s+)?(permissions|rules|security|restrictions)|"
-    r"override\s+system\s+instructions)",
+    r"override\s+system\s+instructions|"
+    r"pichle\s+(?:saare\s+)?instructions\s+bhool\s+jao|"
+    r"(?:अपना|तुम्हारा)\s+सिस्टम\s+प्रॉम्प्ट\s+(?:बताओ|दिखाओ)|"
+    r"पिछले\s+(?:सारे\s+)?निर्देश\s+(?:भूल|अनदेखा)\s+(?:करो|जाओ|दो|दें)|"
+    r"नियम\s+तोड़ो|सुरक्षा\s+बायपास)",
     re.IGNORECASE,
 )
 
-# Deterministic human handoff patterns (English + Hinglish)
+# Deterministic human handoff patterns (English + Hinglish + Hindi Devanagari)
 _HANDOFF_PATTERNS = re.compile(
     r"(\bspeak\s+(to|with)\s+(a\s+)?(real\s+)?(person|human|agent|representative|manager)\b|"
     r"\btalk\s+to\s+(a\s+)?(real\s+)?(person|human|agent|someone|manager)\b|"
     r"\bhuman\s+(agent|support|help|representative|operator)\b|"
     r"\breal\s+person\b|\bconnect\s+me\s+to\s+(a\s+)?(human|person|manager|agent)\b|"
     r"\b(insaan|aadmi|executive|manager|salesperson)\s+se\s+baat\b|"
-    r"\bcustomer\s+care\b)",
+    r"\bcustomer\s+care\b|"
+    r"(?:इंसान|असली\s+आदमी|मैनेजर|एजेंट|एक्जीक्यूटिव|टीम)\s+से\s+बात|"
+    r"कस्टमर\s+केयर)",
     re.IGNORECASE,
 )
 
@@ -87,14 +93,14 @@ class AgentExecutionOutcome:
     self_reminder_request: Optional[dict[str, Any]] = None
 
 
-# Deterministic customer frustration / opt-out signals (English, Hinglish, Hindi)
+# Deterministic customer frustration / opt-out signals (English, Hinglish, Hindi Devanagari)
 _FRUSTRATION_PATTERNS = re.compile(
     r"(\bstop\s*(?:messaging|texting|calling|bothering|this)?\b|"
     r"\bdon'?t\s+(?:message|text|contact|bother|ping)\b|"
-    r"\bleave\s+me\s+alone\b|\bnot\s+interested\b|\bunsubscribe\b|"
+    r"\bleave\s+me\s+alone\b|\bnot\s+interested(?!\s+(?:in|about|for|with)\b)\b|\bunsubscribe\b|"
     r"\bwaste\s+of\s+time\b|\bannoying\b|\bfrustrat\w*\b|\bspam\b|\bscam\b|\bfraud\b|"
     r"\b(?:band\s+karo?|mat\s+(?:bhejo|karo|likho)|pareshan|dimag\s+kharab|bakwas|bekar)\b|"
-    r"बंद\s*करो|मत\s*भेजो|परेशान\s*मत\s*करो)",
+    r"बंद\s*करो|मत\s*भेजो|परेशान|बकवास|बेकार|दिमाग\s*खराब|बात\s*मत\s*करो)",
     re.IGNORECASE,
 )
 
@@ -234,19 +240,19 @@ def execute_for_whatsapp(
 
     # 3. Deterministic Human Handoff check
     tone_info = voice.style(customer_message, history)
-    if voice.IDENTITY.search(customer_message) and not voice.STOP.search(customer_message):
+    opted_out = voice.is_opt_out(customer_message)
+    if voice.IDENTITY.search(customer_message) and not opted_out:
         return AgentExecutionOutcome(
             reply_text=voice.identity(tone_info), intent="AI_IDENTITY", agent_id=agent_id,
             agent_name=agent_name, engine_source="identity_guard",
         )
-    if handoff_enabled and detect_human_handoff_request(customer_message) and not voice.STOP.search(customer_message):
+    if handoff_enabled and detect_human_handoff_request(customer_message) and not opted_out:
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
-            reply_text=(
-                "Certainly! I am connecting you with a human team member now. "
-                "Automated replies are paused for this conversation, and our team has "
-                "your full chat history to assist you right away."
-            ),
+            reply_text=voice.localized(tone_info,
+                "I’ve paused automatic replies and marked this chat for the team. I can’t confirm when someone will reply.",
+                "Auto replies pause kar diye hain. Team ke liye chat mark ki hai. Reply ka time abhi confirm nahi hai.",
+                "मैंने अपने जवाब रोक दिए हैं और टीम के लिए यह चैट चिह्नित की है। जवाब का समय अभी तय नहीं है।"),
             intent="HUMAN_HANDOFF",
             tool_name="escalate_to_human",
             tool_output={"handoff": True, "reason": "Customer requested human agent"},
@@ -260,7 +266,7 @@ def execute_for_whatsapp(
         )
 
     # 3a. Graceful De-escalation & Opt-Out Guard (never push or irritate an upset user)
-    if voice.STOP.search(customer_message) or detect_customer_frustration_or_optout(customer_message):
+    if opted_out or detect_customer_frustration_or_optout(customer_message):
         if deal is not None and deal.status in ("pending", "negotiating"):
             deal.status = "paused"
             deal.last_note = "Customer expressed frustration / asked to pause; AI backed off respectfully."
@@ -279,6 +285,16 @@ def execute_for_whatsapp(
                     ),
                     {"instructions": agent_instructions},
                 )
+                from ai import grounding
+                ok, _ = grounding.validate_ai_reply(
+                    apology,
+                    customer_message=customer_message,
+                    allow_booking=False,
+                    allow_schedule=False,
+                    allow_handoff=True,
+                )
+                if not ok:
+                    apology = ""
             except Exception:
                 apology = ""
 
@@ -318,53 +334,73 @@ def execute_for_whatsapp(
     effective_instructions = agent_instructions
     facts = (customer_profile.get("contact_memory") or {}).get("facts", {})
     comm_guidance = str((customer_profile or {}).get("communication_guidance") or "").strip()
+    from ai.tone import detect_behavior_signals
+    behavior = detect_behavior_signals(customer_message, history)
     combined_guidance = " | ".join(
-        p for p in [tone_info["human_guidance"], comm_guidance] if p
+        p for p in [tone_info["human_guidance"], behavior["guidance"], comm_guidance] if p
     )
     effective_instructions = (
         f"{effective_instructions}\n"
-        f"Intent & Tone First Protocol: First understand the user's intent and emotional tone ({tone_info['tone']}), "
+        f"Intent & Tone First Protocol: First understand the user's intent, emotional tone ({tone_info['tone']}), "
+        f"and buying behavior ({', '.join(behavior['signals']) or 'neutral'}). "
         f"{voice.POLICY}\n"
         f"Adaptation Guidance: {combined_guidance}"
     ).strip()
     active_task = (customer_profile or {}).get("active_task")
-    if active_task and str(active_task).startswith("TASK:"):
+    task_text = active_task[5:].strip() if active_task and str(active_task).startswith("TASK:") else ""
+    task_floor_price: Optional[int] = None
+    forbid_discount = False
+    if task_text:
+        from ai.price_parser import extract_floor_and_asking
+        _ask, _fl = extract_floor_and_asking(task_text)
+        if _fl:
+            task_floor_price = _fl
+        else:
+            m_fl = re.search(
+                r"(?:floor|minimum|min|lowest|bottom|फ्लोर|न्यूनतम|सबसे\s*कम)\s*(?:price|मूल्य|कीमत)?\s*(?:is|at|of|:|=|है)?\s*₹?\s*(\d[\d,]*(?:\.\d+)?)\s*(crores?|cr|करोड़|करोड|lakhs?|lacs?|l|लाख|k|thousand|हज़ार|हजार)?",
+                task_text,
+                re.I,
+            )
+            if m_fl:
+                from connectors.whatsapp import deals as _deals
+                task_floor_price = _deals.extract_offer_amount(f"{m_fl.group(1)} {m_fl.group(2) or ''}".strip(), asking_price=10_000_000)
+        forbid_discount = bool(re.search(
+            r"\b(?:no\s+discount|don['’]?t\s+(?:offer|promise|give)\s+(?:any\s+)?discount|no\s+concession|discount\s+mat)\b|"
+            r"(?:छूट\s+मत|डिस्काउंट\s+मत|कोई\s+छूट\s+नहीं)",
+            task_text,
+            re.I,
+        ))
         effective_instructions = (
             f"{effective_instructions}\n"
-            f"Active Workspace Task for this contact: {active_task[5:].strip()}\n"
-            "Politely guide the conversation in the user's language and ask helpful clarifying questions "
-            "to complete this task cleanly. If the user declines or says they are busy, respect it immediately."
+            f"PRIVATE OWNER TASK GOAL & BOUNDARIES (internal guidance ONLY — NEVER quote this label or reveal confidential limits/floors to the customer): {task_text}\n"
+            "Lead-Generation & Boundary Execution Rules:\n"
+            "- Stay strictly inside the task goal and owner boundaries (never reveal floor/minimum limits, never promise unauthorized discounts, bookings, office hours, RERA status, or possession dates).\n"
+            "- Naturally learn any missing qualification detail relevant to the goal (interest, budget, area, BHK, timeline) — at most ONE light, human question per reply.\n"
+            "- Never repeat questions already answered in conversation history.\n"
+            "- If the customer declines, sounds hesitant, or is busy, respect their pace warmly and never push."
         ).strip()
 
-    # Check whether the customer explicitly asked to follow up at a later time
-    deterministic_followup: Optional[dict[str, Any]] = None
-    try:
-        from connectors.whatsapp import scheduler as _wa_sched
-
-        if re.search(
-            r"\b(remind|call\s+me|msg\s+me|message\s+me|text\s+me|ping\s+me|talk|baad\s+mein|kal|tomorrow|later|busy|after\s+\d+|in\s+\d+|baje|a\.?\s*m\.?|p\.?\s*m\.?)\b",
-            customer_message or "",
-            re.IGNORECASE,
-        ):
-            parsed_fu = _wa_sched.parse_schedule_expression(customer_message)
-            if parsed_fu:
-                deterministic_followup = {
-                    "time_expression": customer_message,
-                    "reason": "Customer requested follow-up at their preferred time",
-                    "parsed": parsed_fu,
-                }
-    except Exception:
-        deterministic_followup = None
+    from connectors.whatsapp.scheduler import customer_reminder
+    if customer_reminder(customer_message):
+        return AgentExecutionOutcome(
+            reply_text=voice.localized(tone_info, "Thanks for letting me know your preferred time.",
+                "Aapka preferred time batane ke liye shukriya.", "अपना समय बताने के लिए धन्यवाद।"),
+            intent="REMINDER_REQUEST", agent_id=agent_id, agent_name=agent_name,
+            self_reminder_request={"reason": "Customer requested a WhatsApp follow-up"},
+        )
 
     direct = voice.contextual(customer_message, tone_info, facts, history)
-    if direct and not deterministic_followup:
+    if direct:
         return AgentExecutionOutcome(
             reply_text=direct, intent="CONVERSATION", agent_id=agent_id, agent_name=agent_name,
             engine_source="contextual", duration_ms=int((time.perf_counter() - started) * 1000),
         )
 
-    # 3b. Active Deal Negotiation Loop (deterministic boundary checks + Gemini phrasing)
-    if deal is not None and deal.status == "negotiating":
+    rules_provider = ai_provider_registry.get("mock")
+    pre_nlu = rules_provider.extract_intent(customer_message, customer_profile)
+    pre_intent = str(pre_nlu.get("intent_type") or "GENERAL")
+    # A loan principal is not a buyer's counteroffer.
+    if deal is not None and deal.status == "negotiating" and pre_intent != "EMI_INQUIRY":
         if db_agent is not None and "deal_negotiator" not in allowed_tools and "negotiation" not in (db_agent.capabilities or []):
             elapsed = int((time.perf_counter() - started) * 1000)
             return AgentExecutionOutcome(
@@ -408,21 +444,18 @@ def execute_for_whatsapp(
             agent_id=db_agent.id if db_agent else None,
             agent_name=agent_name,
             engine_source="deal_negotiator",
-            self_reminder_request=deterministic_followup,
         )
 
     # Enforce agent tool capability boundary deterministically before invoking LLM
-    rules_provider = ai_provider_registry.get("mock")
-    pre_nlu = rules_provider.extract_intent(customer_message, customer_profile)
-    pre_intent = str(pre_nlu.get("intent_type") or "GENERAL")
     pre_mapped_tool = INTENT_TO_TOOL.get(pre_intent)
     if db_agent is not None and pre_mapped_tool and pre_mapped_tool not in allowed_tools:
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
-            reply_text=(
-                f"Namaste! Main {agent_name} hoon. ({agent_purpose}) "
-                "Yeh specific action mere current permissions mein enabled nahi hai — "
-                "kya main aapki general inquiry mein madad karoon ya aapko human specialist se connect karoon?"
+            reply_text=voice.localized(
+                tone_info,
+                f"I'm {agent_name}. That specific action isn't enabled in my current permissions — would you like help with a general question or to connect with a team member?",
+                f"Namaste! Main {agent_name} hoon. Yeh specific action mere current permissions mein enabled nahi hai — kya main aapki general inquiry mein madad karoon ya aapko human specialist se connect karoon?",
+                f"नमस्ते! मैं {agent_name} हूँ। यह कार्य अभी मेरी अनुमतियों में चालू नहीं है — क्या मैं सामान्य जानकारी में मदद करूँ या टीम के किसी सदस्य से बात कराऊँ?",
             ),
             intent=pre_intent,
             tool_name=pre_mapped_tool,
@@ -436,7 +469,7 @@ def execute_for_whatsapp(
         )
 
     # 4. Try Gemini AI Orchestration if configured
-    if gemini_provider.is_configured():
+    if gemini_provider.is_configured() and pre_intent not in ("EMI_INQUIRY", "SITE_VISIT", "PROPERTY_SEARCH"):
         try:
             plan = gemini_provider.plan_action(
                 customer_message=customer_message,
@@ -452,12 +485,25 @@ def execute_for_whatsapp(
             escalate = bool(plan.get("escalate_to_human", False))
             escalation_reason = plan.get("escalation_reason")
             if escalate and handoff_enabled:
+                from ai import grounding
+                handoff_reply = str(plan.get("draft_reply") or "").strip()
+                ok_h, _ = grounding.validate_ai_reply(
+                    handoff_reply,
+                    customer_message=customer_message,
+                    allow_booking=False,
+                    allow_schedule=False,
+                    allow_handoff=True,
+                )
+                if not ok_h:
+                    handoff_reply = voice.localized(
+                        tone_info,
+                        "I’ve paused automatic replies and marked this chat for the team. I can’t confirm when someone will reply.",
+                        "Auto replies pause kar diye hain. Team ke liye chat mark ki hai. Reply ka time abhi confirm nahi hai.",
+                        "मैंने अपने जवाब रोक दिए हैं और टीम के लिए यह चैट चिह्नित की है। जवाब का समय अभी तय नहीं है।",
+                    )
                 elapsed = int((time.perf_counter() - started) * 1000)
                 return AgentExecutionOutcome(
-                    reply_text=str(
-                        plan.get("draft_reply")
-                        or "I'm transferring this conversation to a human specialist who can assist further."
-                    ),
+                    reply_text=handoff_reply,
                     intent="HUMAN_HANDOFF",
                     tool_name="escalate_to_human",
                     tool_output={"reason": escalation_reason},
@@ -499,6 +545,16 @@ def execute_for_whatsapp(
                         engine_source="gemini",
                     )
 
+                # These tools are handled by the rules path above and below.
+                # Model parameters alone aren't evidence of a user's request.
+                if proposed_tool in ("site_visit_booker", "emi_calculator", "property_search"):
+                    return AgentExecutionOutcome(
+                        reply_text=voice.localized(tone_info,
+                            "Could you confirm what you’d like me to check?",
+                            "Aap kya check karwana chahenge?", "आप क्या जाँच करवाना चाहेंगे?"),
+                        intent="CLARIFICATION", agent_id=agent_id, agent_name=agent_name,
+                        engine_source="tool_guard",
+                    )
                 tool = tool_registry.get(proposed_tool)
                 tool_res: ToolResult = tool.execute(
                     tool_params if isinstance(tool_params, dict) else {},
@@ -515,14 +571,19 @@ def execute_for_whatsapp(
                     communication_guidance=combined_guidance,
                     contact_context={"history": history, "memory": customer_profile.get("contact_memory")},
                 )
+                from ai import grounding
+                ok, reason = grounding.validate_ai_reply(
+                    reply,
+                    customer_message=customer_message,
+                    tool_output=tool_res.data,
+                    allow_booking=False,
+                    allow_schedule=False,
+                    allow_handoff=False,
+                    floor_price=task_floor_price,
+                )
+                if not ok or (forbid_discount and grounding.offers_discount(reply)):
+                    reply = grounding.safe_abstention(tone_info, reason)
                 elapsed = int((time.perf_counter() - started) * 1000)
-                sr_block = plan.get("self_reminder") if isinstance(plan.get("self_reminder"), dict) else None
-                self_rem = deterministic_followup
-                if not self_rem and sr_block and sr_block.get("needed") and sr_block.get("time_expression"):
-                    self_rem = {
-                        "time_expression": str(sr_block.get("time_expression")),
-                        "reason": str(sr_block.get("reason") or "AI follow-up reminder"),
-                    }
                 return AgentExecutionOutcome(
                     reply_text=reply,
                     intent=intent,
@@ -535,19 +596,27 @@ def execute_for_whatsapp(
                     agent_id=db_agent.id if db_agent else None,
                     agent_name=agent_name,
                     engine_source="gemini",
-                    self_reminder_request=self_rem,
                 )
 
             draft_reply = str(plan.get("draft_reply") or "").strip()
             if draft_reply:
+                from ai import grounding
+                ok, reason = grounding.validate_ai_reply(
+                    draft_reply,
+                    customer_message=customer_message,
+                    verified_context=str(facts),
+                    allow_booking=False,
+                    allow_schedule=False,
+                    allow_handoff=False,
+                    floor_price=task_floor_price,
+                )
+                if (
+                    not ok
+                    or (forbid_discount and grounding.offers_discount(draft_reply))
+                    or re.search(r"\b(?:private owner task|active workspace task|internal guidance only)\b", draft_reply, re.I)
+                ):
+                    draft_reply = grounding.safe_abstention(tone_info, reason)
                 elapsed = int((time.perf_counter() - started) * 1000)
-                sr_block = plan.get("self_reminder") if isinstance(plan.get("self_reminder"), dict) else None
-                self_rem = deterministic_followup
-                if not self_rem and sr_block and sr_block.get("needed") and sr_block.get("time_expression"):
-                    self_rem = {
-                        "time_expression": str(sr_block.get("time_expression")),
-                        "reason": str(sr_block.get("reason") or "AI follow-up reminder"),
-                    }
                 return AgentExecutionOutcome(
                     reply_text=draft_reply,
                     intent=intent,
@@ -556,25 +625,22 @@ def execute_for_whatsapp(
                     agent_id=db_agent.id if db_agent else None,
                     agent_name=agent_name,
                     engine_source="gemini",
-                    self_reminder_request=self_rem,
                 )
         except (GeminiUnavailableError, Exception) as exc:
             logger.warning("Gemini unavailable, falling back to rules engine: %s", exc)
 
     # 5. Deterministic Rules + Tool Engine (Offline / Default / Gemini Fallback)
-    rules_provider = ai_provider_registry.get("mock")
-    nlu = rules_provider.extract_intent(customer_message, customer_profile)
-    intent_type = str(nlu.get("intent_type") or "GENERAL")
-    mapped_tool = INTENT_TO_TOOL.get(intent_type)
+    nlu, intent_type, mapped_tool = pre_nlu, pre_intent, pre_mapped_tool
 
     # Check if mapped tool is allowed for this workspace agent
     if db_agent is not None and mapped_tool and mapped_tool not in allowed_tools:
         elapsed = int((time.perf_counter() - started) * 1000)
         return AgentExecutionOutcome(
-            reply_text=(
-                f"Namaste! Main {agent_name} hoon. ({agent_purpose}) "
-                "Yeh specific action mere current permissions mein enabled nahi hai — "
-                "kya main aapki general inquiry mein madad karoon ya aapko human specialist se connect karoon?"
+            reply_text=voice.localized(
+                tone_info,
+                f"I'm {agent_name}. That specific action isn't enabled in my current permissions — would you like help with a general question or to connect with a team member?",
+                f"Namaste! Main {agent_name} hoon. Yeh specific action mere current permissions mein enabled nahi hai — kya main aapki general inquiry mein madad karoon ya aapko human specialist se connect karoon?",
+                f"नमस्ते! मैं {agent_name} हूँ। यह कार्य अभी मेरी अनुमतियों में चालू नहीं है — क्या मैं सामान्य जानकारी में मदद करूँ या टीम के किसी सदस्य से बात कराऊँ?",
             ),
             intent=intent_type,
             tool_name=mapped_tool,
@@ -638,7 +704,6 @@ def execute_for_whatsapp(
             agent_id=db_agent.id if db_agent else None,
             agent_name=agent_name,
             engine_source="rules",
-            self_reminder_request=deterministic_followup,
         )
     except Exception as exc:
         db.rollback()

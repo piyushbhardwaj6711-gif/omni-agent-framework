@@ -18,7 +18,8 @@ from . import bridge, imports, queue, sheets
 
 router = APIRouter(prefix="/whatsapp/batches")
 READ = Depends(require_connector_permission("conversations:read"))
-WRITE = Depends(require_connector_permission("conversations:write"))
+WRITE = Depends(require_connector_permission("batches:start"))
+EXPORT = Depends(require_connector_permission("batches:export"))
 
 
 class Enqueue(BaseModel):
@@ -173,7 +174,7 @@ def control(batch_id: str, action: str, actor: ConnectorActor = WRITE, db: Sessi
 
 
 @router.get("/{batch_id}/export")
-def export(batch_id: str, actor: ConnectorActor = READ, db: Session = Depends(get_db)):
+def export(batch_id: str, actor: ConnectorActor = EXPORT, db: Session = Depends(get_db)):
     batch = find(db, actor, batch_id)
     headers = batch.headers
     bind = db.get_bind()
@@ -191,4 +192,8 @@ def export(batch_id: str, actor: ConnectorActor = READ, db: Session = Depends(ge
                                        "Replied" if state == "replied" else ""])
 
     return StreamingResponse(lines(), media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="whatsapp-{batch.id}.csv"', "Cache-Control": "no-store"})
+        headers={
+            "Content-Disposition": f'attachment; filename="whatsapp-{batch.id}.csv"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        })

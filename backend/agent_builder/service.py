@@ -488,6 +488,19 @@ def test_agent(agent: Agent, *, message: str) -> dict[str, Any]:
                 ),
                 {"instructions": agent.instructions},
             )
+            from ai import grounding
+            from ai.tone import detect_user_tone
+            ok, reason = grounding.validate_ai_reply(
+                response_preview,
+                customer_message=message,
+                verified_context=f"Agent={agent.name}; Purpose={agent.purpose}; Capabilities={agent.capabilities}",
+                allow_booking=False,
+                allow_schedule=False,
+                allow_handoff=False,
+            )
+            if not ok:
+                response_preview = grounding.safe_abstention(detect_user_tone(message), reason)
+                notes.append(f"Grounding guard replaced unverified Gemini claim ({reason}).")
             source = "gemini"
             notes.append(f"Live preview generated via Gemini ({gemini_provider.model_name}).")
         except Exception as exc:

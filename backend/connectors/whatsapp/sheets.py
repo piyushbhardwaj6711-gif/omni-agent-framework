@@ -11,10 +11,13 @@ from python_calamine import CalamineWorkbook
 from .phones import e164
 
 MAX_BYTES = 5 * 1024 * 1024
+MAX_UNZIPPED_BYTES = 25 * 1024 * 1024
 MAX_ROWS = 10_000
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "|", "＝", "＋", "－", "＠")
+_CSV_DANGER_EMBEDDED_RE = re.compile(r"[\r\n][ \t]*[=+\-@|＝＋－＠]")
 VARIABLE = re.compile(r"{{\s*([^{}]+?)\s*}}")
 PHONE_FIELDS = ("phone", "phonenumber", "whatsapp", "whatsappnumber", "mobile", "mobilenumber",
-                "contactnumber", "number", "tel", "telephone", "contact", "whatsappphone")
+                "contactnumber", "tel", "telephone", "whatsappphone")
 
 
 def _cell(value):
@@ -42,8 +45,19 @@ def _rows(data, suffix):
         return
     if suffix == ".xlsx":
         with ZipFile(io.BytesIO(data)) as archive:
-            if len(archive.infolist()) > 2000 or sum(f.file_size for f in archive.infolist()) > 40*1024*1024:
+            infos = archive.infolist()
+            if len(infos) > 2000:
                 raise ValueError("Workbook is too large when unpacked. Export a smaller CSV.")
+            total_unpacked = 0
+            for info in infos:
+                with archive.open(info, "r") as member:
+                    while True:
+                        chunk = member.read(65536)
+                        if not chunk:
+                            break
+                        total_unpacked += len(chunk)
+                        if total_unpacked > MAX_UNZIPPED_BYTES:
+                            raise ValueError("Workbook is too large when unpacked. Export a smaller CSV.")
             if "xl/workbook.xml" not in archive.namelist():
                 raise ValueError("Invalid Excel workbook.")
     elif suffix != ".xls" or not data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
@@ -76,15 +90,18 @@ def parse(data: bytes, filename: str, phone_column: str = "", local_india: bool 
                     len({h.casefold() for h in headers}) != len(headers)
                 ):
                     raise ValueError("Use unique, non-empty column headers of up to 100 characters without braces.")
-                keys = {re.sub(r"[\W_]", "", h.casefold()): h for h in headers}
-                phone_column = phone_column or next((keys[k] for k in PHONE_FIELDS if k in keys), headers[0])
-                if phone_column not in headers:
+                candidates = [h for h in headers if re.sub(r"[\W_]", "", h.casefold()) in PHONE_FIELDS]
+                if not phone_column and len(candidates) == 1:
+                    phone_column = candidates[0]
+                if phone_column and phone_column not in headers:
                     raise ValueError("Choose a phone column from this sheet.")
                 continue
             if len(cells) > len(headers):
                 raise ValueError(f"Row {line} has more values than headers.")
             fields = dict(zip(headers, cells + [""] * (len(headers) - len(cells))))
             try:
+                if not phone_column:
+                    raise ValueError("Select the phone column before importing contacts.")
                 phone = e164(fields[phone_column], indian_local=local_india)
                 if phone in seen:
                     state, error = "duplicate", f"Same number as row {seen[phone]}."
@@ -129,9 +146,17 @@ def render(pattern, fields, template=False):
 
 def csv_line(values):
     # Prevent formula execution when the exported sheet is opened in Excel.
+    def _escape(v: str) -> str:
+        if (
+            v.lstrip().startswith(_CSV_FORMULA_PREFIXES)
+            or v.startswith(("\t", "\r", "\n"))
+            or _CSV_DANGER_EMBEDDED_RE.search(v)
+        ):
+            return "'" + v
+        return v
+
     stream = io.StringIO()
     csv.writer(stream).writerow(
-        ("'" + v if v.lstrip().startswith(("=", "+", "-", "@")) or v.startswith(("\t", "\r", "\n")) else v)
-        for v in (str(x if x is not None else "") for x in values)
+        _escape(v) for v in (str(x if x is not None else "") for x in values)
     )
     return stream.getvalue()

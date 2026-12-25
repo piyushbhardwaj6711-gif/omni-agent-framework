@@ -53,12 +53,9 @@ class WhatsAppApiError(Exception):
         self.fbtrace_id = fbtrace_id
 
     def __str__(self) -> str:
-        parts = [self.message]
-        if self.code:
-            parts.append(f"(code={self.code})")
-        if self.subcode:
-            parts.append(f"(subcode={self.subcode})")
-        return " ".join(parts)
+        # Keep numeric code/subcode as structured attributes for logging & retries;
+        # never leak raw "(code=503)" developer jargon into user-facing error text.
+        return self.message
 
 
 def _clean_phone(phone: str) -> str:
@@ -89,6 +86,14 @@ def accepted_id(response: dict[str, Any]) -> str:
     return mid.strip()
 
 
+def _allow_mock_shortcuts() -> bool:
+    """Explicit opt-in flag required for offline mock token/code shortcuts."""
+    return bool(
+        not settings.is_production
+        and getattr(settings, "allow_mock_whatsapp", False)
+    )
+
+
 class WhatsAppCloudClient:
     """Official Meta Cloud API HTTP Client."""
 
@@ -101,11 +106,15 @@ class WhatsAppCloudClient:
         method: str = "GET",
         headers: Optional[dict[str, str]] = None,
         data: Optional[dict[str, Any]] = None,
+        form_data: Optional[dict[str, str]] = None,
     ) -> dict[str, Any]:
         req_headers = {"User-Agent": "PONDO-Platform/1.0", **(headers or {})}
         body_bytes: Optional[bytes] = None
 
-        if data is not None:
+        if form_data is not None:
+            body_bytes = urlencode(form_data).encode("utf-8")
+            req_headers["Content-Type"] = "application/x-www-form-urlencoded"
+        elif data is not None:
             body_bytes = json.dumps(data).encode("utf-8")
             req_headers["Content-Type"] = "application/json"
 
@@ -116,6 +125,12 @@ class WhatsAppCloudClient:
                 resp_bytes = resp.read()
                 return json.loads(resp_bytes.decode("utf-8")) if resp_bytes else {}
         except HTTPError as exc:
+            if method == "POST" and (exc.code == 408 or exc.code >= 500):
+                # A gateway may have lost the response after the provider accepted.
+                raise WhatsAppApiError(
+                    "Send unconfirmed. Check the WhatsApp chat before retrying.",
+                    code=502, status=exc.code, transient=False,
+                ) from exc
             error_body = exc.read().decode("utf-8", errors="replace")
             retry_after = (exc.headers or {}).get("Retry-After", "")
             transient = None
@@ -141,7 +156,8 @@ class WhatsAppCloudClient:
         except (OSError, HTTPException, ValueError) as exc:
             # urlopen wraps connection failures in URLError. A read timeout after
             # posting is ambiguous and blindly replaying it could charge twice.
-            ambiguous = method == "POST" and not isinstance(exc, (URLError, ConnectionRefusedError))
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            ambiguous = method == "POST" and not isinstance(cause, ConnectionRefusedError)
             msg = ("WhatsApp did not confirm the send. Check the chat before retrying."
                    if ambiguous else "Cannot reach WhatsApp. Check the connection and try again.")
             raise WhatsAppApiError(msg, transient=not ambiguous) from exc
@@ -152,27 +168,38 @@ class WhatsAppCloudClient:
         method: str = "GET",
         headers: Optional[dict[str, str]] = None,
         data: Optional[dict[str, Any]] = None,
+        form_data: Optional[dict[str, str]] = None,
         max_attempts: int = 3,
     ) -> dict[str, Any]:
-        """Retry transient Meta 429/5xx or network errors with exponential backoff."""
+        """Only retry POST after explicit throttling or a refused connection."""
         last_exc: Optional[WhatsAppApiError] = None
         for attempt in range(max_attempts):
             try:
                 return self._execute_request(
-                    url, method=method, headers=headers, data=data
+                    url, method=method, headers=headers, data=data, form_data=form_data
                 )
             except WhatsAppApiError as exc:
                 last_exc = exc
                 logger.warning("Meta %s attempt=%s/%s status=%s code=%s subcode=%s trace=%s cause=%s",
                                method, attempt+1, max_attempts, exc.status, exc.code, exc.subcode,
                                exc.fbtrace_id, type(exc.__cause__).__name__)
-                if exc.transient and attempt < max_attempts - 1 and exc.retry_after <= 5:
+                safe_retry = (method != "POST" or exc.status == 429 or
+                              isinstance(getattr(exc.__cause__, "reason", exc.__cause__), ConnectionRefusedError))
+                if safe_retry and exc.transient and attempt < max_attempts - 1 and exc.retry_after <= 5:
                     time.sleep(max(exc.retry_after, 0.5 * (2**attempt)))
                     continue
                 raise
         if last_exc:
             raise last_exc
         raise WhatsAppApiError("Request failed after retries")
+
+    @staticmethod
+    def _safe_graph_id(value: str, label: str = "ID") -> str:
+        import re as _re
+        cleaned = str(value or "").strip()
+        if not _re.fullmatch(r"[A-Za-z0-9_-]{1,64}", cleaned):
+            raise ValueError(f"Invalid Meta Graph {label}.")
+        return cleaned
 
     def verify_credentials(
         self, phone_number_id: str, access_token: str
@@ -181,8 +208,8 @@ class WhatsAppCloudClient:
 
         Returns verified phone metadata (display phone number, verified name).
         """
-        # Testing shortcut for mock/offline unit tests
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        phone_number_id = self._safe_graph_id(phone_number_id, "phone_number_id")
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return {
                 "id": phone_number_id,
                 "display_phone_number": "+91 99999 88888",
@@ -202,36 +229,48 @@ class WhatsAppCloudClient:
         app_secret: str,
         redirect_uri: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Exchange Meta Embedded Signup OAuth code for a Business Access Token."""
-        if not settings.is_production and code.startswith("test_code_"):
+        """Exchange Meta Embedded Signup OAuth code via POST form body."""
+        if _allow_mock_shortcuts() and code.startswith("test_code_"):
             return {
                 "access_token": f"test_token_{code}",
                 "token_type": "bearer",
             }
-        params: dict[str, str] = {
+        form: dict[str, str] = {
             "client_id": app_id,
             "client_secret": app_secret,
             "code": code,
         }
         if redirect_uri:
-            params["redirect_uri"] = redirect_uri
-        url = f"{GRAPH_API_BASE}/oauth/access_token?{urlencode(params)}"
-        return self._execute_with_retry(url, method="GET")
+            form["redirect_uri"] = redirect_uri
+        url = f"{GRAPH_API_BASE}/oauth/access_token"
+        return self._execute_with_retry(url, method="POST", form_data=form)
 
     def subscribe_app_to_waba(self, *, waba_id: str, access_token: str) -> bool:
         """Subscribe our Meta App to the WABA's webhook events."""
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        waba_id = self._safe_graph_id(waba_id, "waba_id")
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return True
         url = f"{GRAPH_API_BASE}/{waba_id}/subscribed_apps"
         headers = {"Authorization": f"Bearer {access_token}"}
         res = self._execute_with_retry(url, method="POST", headers=headers, data={})
         return bool(res.get("success", True))
 
+    def unsubscribe_app_from_waba(self, *, waba_id: str, access_token: str) -> bool:
+        """Best-effort unsubscribe of our Meta App from the WABA's webhook events."""
+        waba_id = self._safe_graph_id(waba_id, "waba_id")
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
+            return True
+        url = f"{GRAPH_API_BASE}/{waba_id}/subscribed_apps"
+        headers = {"Authorization": f"Bearer {access_token}"}
+        res = self._execute_with_retry(url, method="DELETE", headers=headers, max_attempts=2)
+        return bool(res.get("success", True))
+
     def fetch_waba_phone_numbers(
         self, *, waba_id: str, access_token: str
     ) -> list[dict[str, Any]]:
         """List WhatsApp Business phone numbers registered under a WABA."""
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        waba_id = self._safe_graph_id(waba_id, "waba_id")
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return [
                 {
                     "id": "PHONE_EMBEDDED_TEST",
@@ -249,7 +288,8 @@ class WhatsAppCloudClient:
         self, *, waba_id: str, access_token: str
     ) -> list[dict[str, Any]]:
         """List approved WhatsApp message templates for this WABA."""
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        waba_id = self._safe_graph_id(waba_id, "waba_id")
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return [
                 {
                     "name": "hello_world",
@@ -272,14 +312,14 @@ class WhatsAppCloudClient:
         message: str,
     ) -> dict[str, Any]:
         """Send a standard text message inside the customer care window."""
+        phone_number_id = self._safe_graph_id(phone_number_id, "phone_number_id")
         target = _clean_phone(to_phone)
         if not target:
             raise ValueError("Recipient phone number cannot be empty.")
         if not message or not message.strip():
             raise ValueError("Message body cannot be empty.")
 
-        # Test shortcut
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return {
                 "messaging_product": "whatsapp",
                 "contacts": [{"input": target, "wa_id": target}],
@@ -313,11 +353,12 @@ class WhatsAppCloudClient:
         components: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """Send an approved WhatsApp template message."""
+        phone_number_id = self._safe_graph_id(phone_number_id, "phone_number_id")
         target = _clean_phone(to_phone)
         if not target:
             raise ValueError("Recipient phone number cannot be empty.")
 
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return {
                 "messaging_product": "whatsapp",
                 "contacts": [{"input": target, "wa_id": target}],
@@ -352,7 +393,8 @@ class WhatsAppCloudClient:
         message_id: str,
     ) -> bool:
         """Mark a received message as read (blue checkmarks)."""
-        if not settings.is_production and (access_token.startswith("test_token_") or access_token == "mock_token"):
+        phone_number_id = self._safe_graph_id(phone_number_id, "phone_number_id")
+        if _allow_mock_shortcuts() and (access_token.startswith("test_token_") or access_token == "mock_token"):
             return True
 
         url = f"{GRAPH_API_BASE}/{phone_number_id}/messages"

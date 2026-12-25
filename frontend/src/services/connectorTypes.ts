@@ -1,6 +1,11 @@
 /** Types mirroring the connectors, Embedded Signup, and WhatsApp Inbox APIs. */
 
-export type ConnectorStatus = 'not_available' | 'not_configured' | 'connected';
+export type ConnectorStatus =
+  | 'not_available'
+  | 'not_configured'
+  | 'connected'
+  | 'reconnecting'
+  | 'error';
 
 export interface Connector {
   id: string;

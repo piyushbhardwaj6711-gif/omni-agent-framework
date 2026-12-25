@@ -20,15 +20,22 @@ UNCERTAIN = "Delivery was interrupted. Check the WhatsApp chat before sending ag
 
 
 def sender_key(conn):
+    if not conn:
+        return None
     if bridge.is_bridge_connection(conn):
-        return "bridge:" + (conn.display_phone_number or "")
-    return "meta:" + conn.phone_number_id
+        phone = (conn.display_phone_number or "").strip()
+        return f"bridge:{phone}" if phone else None
+    phone_number_id = (conn.phone_number_id or "").strip()
+    return f"meta:{phone_number_id}" if phone_number_id else None
 
 
 def unavailable(db, workspace, conn, sender=None):
     if not conn or conn.status != "connected":
         return "Reconnect WhatsApp in Connectors, then resume this batch."
-    if sender and sender_key(conn) != sender:
+    current_key = sender_key(conn)
+    if current_key is None:
+        return "Personal WhatsApp number is not synced yet. Reconnect in Connectors."
+    if sender and current_key != sender:
         return "The linked sender changed. Reconnect the original WhatsApp number."
     if conn.automation_paused or is_kill_switch_active(db, workspace):
         return "Automation is paused. Enable it in the workspace before resuming."

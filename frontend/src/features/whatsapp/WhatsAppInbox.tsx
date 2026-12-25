@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ViewSkeleton from '../../shared/components/ViewSkeleton';
-import { Briefcase, FileBarChart2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
+import { Briefcase, FileBarChart2, Loader2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
 import {
   assignWhatsAppConversationAgent,
   closeWhatsAppConversation,
@@ -203,15 +203,24 @@ export default function WhatsAppInbox({
     getWhatsAppTemplates().then(setTemplates).catch(() => setTemplates([]));
   }, [loadConversations]);
 
-  // Light background poll every 10s so incoming webhook messages appear live
+  // Light background poll every 10s (paused while tab is hidden) so incoming webhook messages appear live
   useEffect(() => {
-    const timer = setInterval(() => {
+    const poll = () => {
+      if (document.hidden) return;
       void loadConversations();
       if (selectedConv) {
         void loadThreadDetails(selectedConv);
       }
-    }, 10000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(poll, 10000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [loadConversations, loadThreadDetails, selectedConv]);
 
   const handleSelectConversation = (conv: WhatsAppConversation) => {
@@ -305,10 +314,35 @@ export default function WhatsAppInbox({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <MessageCircle className="w-4 h-4 shrink-0 text-brand-700" />
             <h1 className="text-base font-semibold text-ivory">WhatsApp</h1>
-            {waStatus?.connected && waStatus?.display_phone_number && (
-              <span className="rounded-full border border-success-600/40 bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700 tabular-nums">
-                {waStatus.display_phone_number}
-              </span>
+            {waStatus && (
+              waStatus.connected ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-success-600/40 bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700 tabular-nums">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current status-dot-live" aria-hidden="true" />
+                  {waStatus.display_phone_number ? `Connected · ${waStatus.display_phone_number}` : 'Connected'}
+                </span>
+              ) : waStatus.status === 'reconnecting' ? (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-warning-600/45 bg-warning-100 px-2.5 py-0.5 text-xs font-semibold text-warning-700"
+                >
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                  Reconnecting…
+                </span>
+              ) : onNavigate ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('connectors')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-raised px-2.5 py-0.5 text-xs font-semibold text-ivory-muted transition-colors hover:border-brand-600 hover:text-ivory"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-current opacity-60" aria-hidden="true" />
+                  Not connected
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-raised px-2.5 py-0.5 text-xs font-semibold text-ivory-muted">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current opacity-60" aria-hidden="true" />
+                  Not connected
+                </span>
+              )
             )}
           </div>
 

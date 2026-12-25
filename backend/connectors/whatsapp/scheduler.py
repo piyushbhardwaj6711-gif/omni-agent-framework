@@ -42,40 +42,78 @@ except Exception:
 
 
 _RECURRENCE_HOURS_RE = re.compile(
-    r"(?:every|har)\s+(\d+)\s*(?:hours?|hrs?|ghante|ghanta)", re.IGNORECASE
+    r"(?:every|har|हर)\s+(\d+)\s*(?:hours?|hrs?|ghante|ghanta|घंटे|घंटा)", re.IGNORECASE
 )
 _RECURRENCE_MINS_RE = re.compile(
-    r"(?:every|har)\s+(\d+)\s*(?:minutes?|mins?|min)", re.IGNORECASE
+    r"(?:every|har|हर)\s+(\d+)\s*(?:minutes?|mins?|min|मिनट)", re.IGNORECASE
 )
 _RECURRENCE_DAYS_RE = re.compile(
-    r"(?:every|har)\s+(\d+)\s*(?:days?|din)", re.IGNORECASE
+    r"(?:every|har|हर)\s+(\d+)\s*(?:days?|din|दिन)", re.IGNORECASE
 )
 _DAILY_RE = re.compile(
-    r"\b(daily|every\s*day|rozana|roz|har\s*roz|each\s*day)\b", re.IGNORECASE
+    r"\b(daily|every\s*day|rozana|roz|har\s*roz|each\s*day)\b|(?:रोज़ाना|रोजाना|रोज़|रोज|हर\s*दिन)", re.IGNORECASE
 )
-_WEEKLY_RE = re.compile(r"\b(weekly|every\s*week|har\s*hafte)\b", re.IGNORECASE)
+_WEEKLY_RE = re.compile(r"\b(weekly|every\s*week|har\s*hafte)\b|(?:साप्ताहिक|हर\s*हफ्ते)", re.IGNORECASE)
 _AGAIN_RE = re.compile(
-    r"\b(again\s*,?\s*again|again\s+and\s+again|repeatedly|keep\s+reminding|follow\s*up\s+until|bar\s+bar)\b",
+    r"\b(again\s*,?\s*again|again\s+and\s+again|repeatedly|keep\s+reminding|follow\s*up\s+until|bar\s+bar)\b|(?:बार\s*बार)",
     re.IGNORECASE,
 )
 
 _REL_HOURS_RE = re.compile(
-    r"(?:in|after)\s+(\d+)\s*(?:hours?|hrs?)|(\d+)\s*(?:ghante|ghanta)\s*(?:baad|mein)",
+    r"(?:in|after)\s+(\d+)\s*(?:hours?|hrs?)|(\d+)\s*(?:ghante|ghanta|घंटे|घंटा)\s*(?:baad|mein|बाद|में)",
     re.IGNORECASE,
 )
 _REL_MINS_RE = re.compile(
-    r"(?:in|after)\s+(\d+)\s*(?:minutes?|mins?)|(\d+)\s*(?:minute|min)\s*(?:baad|mein)",
+    r"(?:in|after)\s+(\d+)\s*(?:minutes?|mins?)|(\d+)\s*(?:minute|min|मिनट)\s*(?:baad|mein|बाद|में)",
     re.IGNORECASE,
 )
 
 _CLOCK_RE = re.compile(
-    r"(?:\b(?:at|on|around|subah|dopahar|shaam|raat|by|for)\s*)?"
-    r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?|am|pm|baje)\b",
+    r"(?:\b(?:at|on|around|subah|dopahar|shaam|raat|by|for)\s*|(?:सुबह|दोपहर|शाम|रात)\s*)?"
+    r"(\d{1,2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?|am|pm|baje|बजे)(?![A-Za-z\u0900-\u097f])",
     re.IGNORECASE,
 )
 _RAILWAY_TIME_RE = re.compile(r"\b(?:at|around|@)\s*([01]?\d|2[0-3]):([0-5]\d)\b", re.IGNORECASE)
-_TOMORROW_RE = re.compile(r"\b(tomorrow|tmrw|kal|next\s+day)\b", re.IGNORECASE)
-_REPEAT_COUNT_RE = re.compile(r"\b(\d+)\s*(?:times|baar)\b", re.IGNORECASE)
+_TOMORROW_RE = re.compile(r"\b(tomorrow|tmrw|kal|next\s+day)\b|(?<![\u0900-\u097f])कल(?![\u0900-\u097f])", re.IGNORECASE)
+_REPEAT_COUNT_RE = re.compile(r"\b(\d+)\s*(?:times|baar)\b|(\d+)\s*बार", re.IGNORECASE)
+
+
+def customer_reminder(text: str) -> Optional[dict[str, Any]]:
+    """A time alone, a visit request, or a model suggestion cannot authorize outreach."""
+    text = " ".join(text.casefold().replace("’", "'").split())
+    if re.search(r"\b(?:never|not|don'?t|cancel|unless|if|mat|nahi|no)\b|मत|नहीं", text):
+        return None
+    request = re.search(
+        r"^(?:(?:please|pls|can you|could you|would you|kindly) )*"
+        r"(?:(?:remind|message|text|ping|msg|whatsapp) me|send me a reminder|follow[ -]?up with me)\b|"
+        r"\b(?:message|msg|ping|whatsapp|remind) (?:karna|karo|kar dena|kar do|kijiye)(?: please)?[.!?]*$|"
+        r"(?:मैसेज|याद) (?:करना|करो|कराना|दिलाना|दिलाएं)", text
+    )
+    if not request:
+        return None
+    # Never turn a vague day or an unsupported weekday into a default time.
+    if re.search(r"\b(?:mon|tue(?:s)?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b|"
+                 r"\b(?:every|daily|weekly|repeat|again|next week|day after tomorrow|until|unless)\b|"
+                 r"\b\d{1,2}[/.-]\d{1,2}\b|\d{6,}", text):
+        return None
+    clocks = list(_CLOCK_RE.finditer(text))
+    railway = [t for t in _RAILWAY_TIME_RE.finditer(text)
+               if not any(c.start() <= t.start() < c.end() for c in clocks)]
+    relative = [*_REL_MINS_RE.finditer(text), *_REL_HOURS_RE.finditer(text)]
+    times = clocks + railway + relative
+    if len(times) != 1:
+        return None
+    # "Message me details of the 3 pm tour" describes a tour, not a send time.
+    if request.end() <= times[0].start() and not re.fullmatch(
+            r"(?:(?:tomorrow|tmrw|kal|please|morning|evening|subah|shaam)\b|[\s,])*",
+            text[request.end():times[0].start()]):
+        return None
+    if clocks and (not 1 <= int(clocks[0][1]) <= 12 or int(clocks[0][2] or 0) >= 60):
+        return None
+    if relative and (not int(relative[0][1] or relative[0][2]) or _TOMORROW_RE.search(text)):
+        return None
+    parsed = parse_schedule_expression(text)
+    return parsed if parsed and parsed["schedule_mode"] == "once" else None
 
 
 def parse_schedule_expression(
@@ -125,7 +163,7 @@ def parse_schedule_expression(
         max_runs = 5
 
     if m_cnt := _REPEAT_COUNT_RE.search(text):
-        cnt = max(1, min(30, int(m_cnt.group(1))))
+        cnt = max(1, min(30, int(m_cnt.group(1) or m_cnt.group(2))))
         max_runs = cnt
         if schedule_mode == "once" and cnt > 1:
             schedule_mode = "daily"
@@ -151,10 +189,15 @@ def parse_schedule_expression(
             hour += 12
         elif "am" in ampm_raw and hour == 12:
             hour = 0
-        elif "baje" in ampm_raw:
-            if any(w in lower for w in ("shaam", "evening", "raat", "night", "dopahar", "afternoon")) and hour < 12:
+        elif "baje" in ampm_raw or "बजे" in ampm_raw:
+            is_night = any(w in lower for w in ("raat", "night", "रात"))
+            is_evening = any(w in lower for w in ("shaam", "evening", "dopahar", "afternoon", "शाम", "दोपहर"))
+            is_morning = any(w in lower for w in ("subah", "morning", "सुबह"))
+            if is_night and hour == 12:
+                hour = 0
+            elif (is_evening or is_night) and hour < 12:
                 hour += 12
-            elif hour < 7 and "subah" not in lower:
+            elif hour < 7 and not is_morning:
                 hour += 12
         hour = min(23, max(0, hour))
         minute = min(59, max(0, minute))
@@ -317,11 +360,17 @@ def create_scheduled_task(
     if schedule_mode != "once" and interval_minutes is None:
         interval_minutes = 7 * 1440 if schedule_mode == "weekly" else 1440
 
+    resolved_sender_key = sender_key(conn) if conn and conn.status == "connected" else None
+    if not resolved_sender_key or resolved_sender_key == "bridge:":
+        raise ValueError(
+            "Connect and sync your WhatsApp number first before scheduling messages."
+        )
+
     task = WhatsAppScheduledTask(
         id=f"wsched-{uuid.uuid4().hex[:12]}",
         workspace_id=workspace_id,
         connection_id=conn.id if conn else None,
-        sender_key=sender_key(conn) if conn and conn.status == "connected" else None,
+        sender_key=resolved_sender_key,
         customer_id=customer_id,
         conversation_id=conversation_id,
         deal_id=deal_id,
@@ -451,8 +500,10 @@ def _compose_followup_message(
     )
     guidance = reports.get_communication_guidance_for_customer(customer)
     attempt_num = task.run_count + 1
+    from ai import whatsapp_voice as voice
 
     if gemini_provider.is_configured():
+        from agents.chat_activity import unsupported_claim
         try:
             prompt = (
                 f"Customer Name: {customer.name or task.customer_name or 'Valued Client'}\n"
@@ -476,12 +527,22 @@ def _compose_followup_message(
                     )
                 },
             )
-            if text and text.strip():
+            from ai import grounding
+            ok, _ = grounding.validate_ai_reply(
+                text or "",
+                verified_context=f"{facts} {summaries} {history_lines}",
+                allow_booking=False,
+                allow_schedule=False,
+                allow_handoff=False,
+                floor_price=deal.floor_price if deal else None,
+                allowed_counter=deal.asking_price if deal else None,
+                check_language=False,
+            )
+            if ok and not unsupported_claim(text):
                 return text.strip()
         except Exception as exc:
             logger.debug("Gemini scheduled message generation failed, using fallback: %s", exc)
 
-    from ai import whatsapp_voice as voice
     from .reviews import suggest
     if re.search(r"\b(?:visit|tour|viewing)\b", task.title + " " + task.instructions, re.I):
         history = [{"role": "user", "content": m.body} for m in msgs if m.direction == "inbound"]
@@ -531,7 +592,7 @@ def _dispatch_guard(db, task, occurrence, conn, customer, conv, deal):
                  or stored_phone(deal.customer_phone) != stored_phone(customer.phone)
                  or deal.customer_id not in (None, customer.id) or deal.status not in ("pending", "negotiating")):
         raise ValueError("This deal is no longer available for this contact.")
-    if bridge.is_bridge_connection(conn) or task.stop_on_customer_reply:
+    if task.stop_on_customer_reply:
         inbound = reviews.latest(db, conv, "inbound")
         if inbound and inbound.created_at > (task.last_run_at or task.created_at):
             raise ValueError("Customer already replied.")
@@ -580,7 +641,7 @@ def execute_single_task(
     if deal and deal.status not in ("pending", "negotiating"):
         return stop("This deal is no longer active.", "completed" if deal.status in ("agreed", "closed_won") else "paused")
     personal = bridge.is_bridge_connection(conn)
-    if personal or task.stop_on_customer_reply:
+    if task.stop_on_customer_reply:
         inbound = reviews.latest(db, conv, "inbound")
         if inbound and inbound.created_at > (task.last_run_at or task.created_at):
             return stop("Customer already replied.", "completed")
@@ -636,7 +697,7 @@ def execute_single_task(
                 raise ValueError("Opening was not dispatched.")
         else:
             check()
-            if task.task_type == "CUSTOM_TASK" and not (conv.subject or "").startswith("TASK:"):
+            if task.task_type == "CUSTOM_TASK":
                 conv.subject = f"TASK: {task.instructions or task.title}"[:250]
             resp = bridge.dispatch_whatsapp_text(conn, to_phone=customer.phone, message=body)
             msg_id = bridge.accepted_id(resp)

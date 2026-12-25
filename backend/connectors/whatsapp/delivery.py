@@ -2,7 +2,7 @@
 import logging
 from datetime import timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from db.base import utcnow
@@ -10,6 +10,8 @@ from db.models import WhatsAppMessage as Message
 from db.whatsapp import Batch, ImportedContact, Receipt, Recipient
 
 logger = logging.getLogger(__name__)
+MAX_EARLY_RECEIPTS = 2000
+VALID_RECEIPT_STATES = ("sent", "delivered", "read", "failed")
 PREVIOUS = {
     "sent": (),
     "failed": ("sent",),
@@ -38,12 +40,43 @@ def _apply(db, workspace, connection, mid, state, code, reason):
     return True
 
 
+def _prune_early_receipts(db) -> None:
+    db.execute(delete(Receipt).where(Receipt.created_at < utcnow() - timedelta(days=1)))
+    total = int(db.scalar(select(func.count()).select_from(Receipt)) or 0)
+    if total >= MAX_EARLY_RECEIPTS:
+        overflow = total - MAX_EARLY_RECEIPTS + 1
+        stale_keys = list(
+            db.execute(
+                select(
+                    Receipt.workspace_id,
+                    Receipt.connection_id,
+                    Receipt.message_id,
+                    Receipt.state,
+                )
+                .order_by(Receipt.created_at.asc())
+                .limit(overflow)
+            ).all()
+        )
+        for ws_id, conn_id, m_id, st in stale_keys:
+            db.execute(
+                delete(Receipt).where(
+                    Receipt.workspace_id == ws_id,
+                    Receipt.connection_id == conn_id,
+                    Receipt.message_id == m_id,
+                    Receipt.state == st,
+                )
+            )
+
+
 def receive(db, conn, mid, state, code=None, reason=None):
-    if state not in ("failed", "delivered", "read") or not mid or len(mid) > 128:
+    if state not in VALID_RECEIPT_STATES or not isinstance(mid, str) or not mid or len(mid) > 128:
+        return
+    if state == "sent":
         return
     code = str(code)[:32] if code else None
     reason = str(reason)[:255] if reason else None
     if not _apply(db, conn.workspace_id, conn.id, mid, state, code, reason):
+        _prune_early_receipts(db)
         db.add(Receipt(workspace_id=conn.workspace_id, connection_id=conn.id, message_id=mid,
                        state=state, code=code, error=reason))
     try:
@@ -74,6 +107,11 @@ def record_reply(db, conn, conversation, quoted_id=None, received_at=None, inbou
     # Distinguish contact response from a receipt on a particular provider ID.
     # A later follow-up can be the quoted message while the original row is still unanswered.
     if inbound_id:
+        answered_ids = list(db.scalars(select(Recipient.message_id).where(
+            Recipient.message_id.in_(query),
+            Recipient.state.in_(("sent", "read", "delivered")),
+            Recipient.batch_id.in_(select(Batch.id).where(Batch.workspace_id == conn.workspace_id)),
+        )))
         answered = select(Recipient.batch_id).where(Recipient.message_id.in_(query),
             Recipient.state.in_(("sent", "read", "delivered")))
         db.execute(update(ImportedContact).where(ImportedContact.customer_id == conversation.customer_id,
@@ -83,9 +121,12 @@ def record_reply(db, conn, conversation, quoted_id=None, received_at=None, inbou
             Recipient.state.in_(("sent", "read", "delivered")),
             Recipient.batch_id.in_(select(Batch.id).where(Batch.workspace_id == conn.workspace_id)))
             .values(state="replied", error=None).execution_options(synchronize_session=False))
+        for batch_mid in dict.fromkeys(answered_ids):
+            if batch_mid:
+                _apply(db, conn.workspace_id, conn.id, batch_mid, "replied", None, None)
     if quoted_id:
         query = query.where(Message.id == quoted_id)
     mid = db.scalar(query.order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    if mid and db.scalar(select(Recipient.batch_id).join(Batch).where(
-            Batch.workspace_id == conn.workspace_id, Recipient.message_id == mid)):
+    # Manual and reviewed follow-ups may have no spreadsheet row.
+    if mid:
         _apply(db, conn.workspace_id, conn.id, mid, "replied", None, None)

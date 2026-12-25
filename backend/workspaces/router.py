@@ -126,12 +126,10 @@ def _resolve_kill_switch_actor(
     request: Request, required_perm: str
 ) -> tuple[str, Optional[str]]:
     if not settings.auth_required:
+        # In demo mode, pin kill switch strictly to DEMO_TENANT_ID (ignore X-Tenant-ID takeover).
         identity = getattr(request.state, "request_identity", None)
         if identity is not None:
             return identity.workspace_id, identity.user_id
-        tctx = getattr(request.state, "tenant_context", None)
-        if tctx is not None:
-            return str(tctx.tenant_id), str(tctx.user_id) if tctx.user_id else None
         return str(DEMO_TENANT_ID), None
 
     identity = getattr(request.state, "request_identity", None)
@@ -168,10 +166,12 @@ def trigger_ai_kill_switch(
     payload: KillSwitchActivateRequest = KillSwitchActivateRequest(),
     db: OrmSession = Depends(get_db),
 ) -> KillSwitchActionResponse:
-    workspace_id, user_id = _resolve_kill_switch_actor(request, "agents:write")
-    return KillSwitchActionResponse(
-        **activate_kill_switch(db, workspace_id, user_id=user_id, reason=payload.reason)
-    )
+    workspace_id, user_id = _resolve_kill_switch_actor(request, "kill_switch:use")
+    try:
+        res = activate_kill_switch(db, workspace_id, user_id=user_id, reason=payload.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return KillSwitchActionResponse(**res)
 
 
 @router.post("/kill-switch/deactivate", response_model=KillSwitchStatusResponse)
@@ -179,7 +179,7 @@ def release_ai_kill_switch(
     request: Request,
     db: OrmSession = Depends(get_db),
 ) -> KillSwitchStatusResponse:
-    workspace_id, user_id = _resolve_kill_switch_actor(request, "agents:write")
+    workspace_id, user_id = _resolve_kill_switch_actor(request, "kill_switch:use")
     return KillSwitchStatusResponse(
         **deactivate_kill_switch(db, workspace_id, user_id=user_id)
     )

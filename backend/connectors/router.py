@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import threading
@@ -24,6 +25,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from config.settings import settings
+from auth.permissions import has_permission
 from core.kill_switch import is_kill_switch_active
 from connectors import service
 from connectors.dependencies import ConnectorActor, require_connector_permission
@@ -85,11 +87,43 @@ def _check_webhook_rate_limit(client_ip: str) -> None:
                 detail="Webhook rate limit exceeded.",
             )
         bucket.append(now)
+        if len(_WEBHOOK_HITS) > 5_000:
+            for stale in [k for k, v in _WEBHOOK_HITS.items() if not v or v[-1] < cutoff]:
+                _WEBHOOK_HITS.pop(stale, None)
 
 
 # ---------------------------------------------------------------------------
 # WhatsApp Business Connector Management & Embedded Signup
 # ---------------------------------------------------------------------------
+
+
+_LLM_RATE_LOCK = threading.Lock()
+_LLM_HITS: dict[str, deque[float]] = defaultdict(deque)
+_MAX_WEBHOOK_BYTES = 2 * 1024 * 1024
+
+
+def _check_llm_rate_limit(key: str, limit: int = 20, window: float = 60.0) -> None:
+    now = time.monotonic()
+    cutoff = now - window
+    with _LLM_RATE_LOCK:
+        bucket = _LLM_HITS[key]
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many AI requests. Please wait a moment and try again.",
+            )
+        bucket.append(now)
+        if len(_LLM_HITS) > 5_000:
+            for stale in [k for k, v in _LLM_HITS.items() if not v or v[-1] < cutoff]:
+                _LLM_HITS.pop(stale, None)
+
+
+def _strip_floor_if_denied(deal_obj: dict[str, Any], role: str) -> dict[str, Any]:
+    if not settings.auth_required or has_permission(role, "deals:read_floor"):
+        return deal_obj
+    return {k: v for k, v in deal_obj.items() if k != "floor_price"}
 
 
 @router.get("/whatsapp/status", response_model=WhatsAppStatusResponse)
@@ -99,7 +133,10 @@ def get_whatsapp_status(
     db: Session = Depends(get_db),
 ) -> WhatsAppStatusResponse:
     base_url = str(request.base_url)
-    return whatsapp_service.get_status(db, actor.workspace_id, base_url)
+    can_manage = (not settings.auth_required) or has_permission(actor.role, "connectors:connect")
+    return whatsapp_service.get_status(
+        db, actor.workspace_id, base_url, include_verify_token=can_manage
+    )
 
 
 @router.post("/whatsapp/connect", response_model=WhatsAppStatusResponse)
@@ -122,9 +159,24 @@ def connect_whatsapp(
 @router.post("/whatsapp/connect-env", response_model=WhatsAppStatusResponse)
 def connect_whatsapp_from_env(
     payload: WhatsAppConnectEnvRequest = WhatsAppConnectEnvRequest(),
-    actor: ConnectorActor = Depends(require_connector_permission("connectors:connect")),
+    actor: ConnectorActor = Depends(require_connector_permission("connectors:connect_env")),
     db: Session = Depends(get_db),
 ) -> WhatsAppStatusResponse:
+    if settings.is_production:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "env_connect_disabled", "message": "Connecting server .env WhatsApp credentials is disabled in production."},
+        )
+    allowlist_raw = (getattr(settings, "platform_operator_emails", "") or "").strip()
+    if allowlist_raw and actor.user_id:
+        from db.models import User
+        allowed = {e.strip().lower() for e in allowlist_raw.split(",") if e.strip()}
+        user = db.get(User, actor.user_id)
+        if not user or user.email.lower() not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "operator_only", "message": "Only platform operators can bind server .env credentials."},
+            )
     try:
         return whatsapp_service.connect_from_env(
             db, actor.workspace_id, agent_id=payload.agent_id, user_id=actor.user_id
@@ -158,9 +210,14 @@ def get_whatsapp_bridge_status(
     actor: ConnectorActor = Depends(require_connector_permission("connectors:read")),
     db: Session = Depends(get_db),
 ) -> WhatsAppBridgeStatusResponse:
+    can_manage = (not settings.auth_required) or has_permission(actor.role, "connectors:connect")
     try:
         return whatsapp_service.get_bridge_connection_status(
-            db, actor.workspace_id, user_id=actor.user_id
+            db,
+            actor.workspace_id,
+            user_id=actor.user_id,
+            include_pairing_secrets=can_manage,
+            sync_db=can_manage,
         )
     except whatsapp_service.WhatsAppConnectorError as exc:
         raise HTTPException(
@@ -170,14 +227,12 @@ def get_whatsapp_bridge_status(
 
 
 def _verify_bridge(request: Request, secret: Optional[str]) -> None:
-    expected = (settings.whatsapp_bridge_secret or "").strip()
-    if not expected and settings.is_production:
+    configured = (settings.whatsapp_bridge_secret or "").strip()
+    if not configured and settings.is_production:
         raise HTTPException(503, "Personal WhatsApp bridge authentication is not configured.")
-    if expected:
-        if expected != secret:
-            raise HTTPException(401, "Invalid bridge secret.")
-    elif not request.client or request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
-        raise HTTPException(403, "Local bridge access only.")
+    expected = configured or bridge.get_effective_bridge_secret()
+    if not secret or not hmac.compare_digest(secret, expected):
+        raise HTTPException(401, "Invalid bridge secret.")
 
 
 @router.post("/whatsapp/bridge/status-sync")
@@ -223,6 +278,43 @@ def receive_whatsapp_bridge_inbound(
     return whatsapp_service.handle_bridge_inbound(db, payload)
 
 
+@router.get("/whatsapp/contacts")
+def list_whatsapp_contacts(
+    q: str = "",
+    limit: int = 50,
+    actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """List searchable workspace contacts across inbox history, deals, and synced WhatsApp bridge."""
+    conn = whatsapp_service.get_connection(db, actor.workspace_id)
+    from agents.whatsapp_commander import search_workspace_contacts
+
+    contacts = search_workspace_contacts(db, actor.workspace_id, conn, query=q, limit=min(200, max(1, limit)))
+    return {"contacts": contacts, "count": len(contacts)}
+
+
+@router.post("/whatsapp/contacts/{phone}/re-opt-in")
+def re_opt_in_whatsapp_contact(
+    phone: str,
+    payload: CustomerUpdateRequest | None = None,
+    reason: str = Query(..., min_length=3, max_length=300),
+    actor: ConnectorActor = Depends(require_connector_permission("reviews:approve")),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Audited explicit re-opt-in to lift an accidental ContactStop suppression."""
+    try:
+        removed = reviews.unblock_contact_stop(
+            db,
+            actor.workspace_id,
+            phone,
+            actor_user_id=actor.user_id,
+            reason=reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": removed, "phone": phone}
+
+
 @router.post(
     "/whatsapp/embedded-signup/start",
     response_model=WhatsAppEmbeddedSignupStartResponse,
@@ -232,7 +324,9 @@ def start_whatsapp_embedded_signup(
     actor: ConnectorActor = Depends(require_connector_permission("connectors:connect")),
 ) -> WhatsAppEmbeddedSignupStartResponse:
     try:
-        return whatsapp_service.start_embedded_signup(payload)
+        return whatsapp_service.start_embedded_signup(
+            payload, workspace_id=actor.workspace_id, user_id=actor.user_id
+        )
     except whatsapp_service.WhatsAppConnectorError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -282,10 +376,16 @@ def disconnect_whatsapp(
     actor: ConnectorActor = Depends(require_connector_permission("connectors:disconnect")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    disconnected = whatsapp_service.disconnect_whatsapp(
+    res = whatsapp_service.disconnect_whatsapp(
         db, actor.workspace_id, user_id=actor.user_id
     )
-    return {"success": disconnected, "workspace_id": actor.workspace_id}
+    if isinstance(res, dict):
+        return {
+            "success": bool(res.get("disconnected")),
+            "bridge_cleanup_ok": bool(res.get("bridge_cleanup_ok", True)),
+            "workspace_id": actor.workspace_id,
+        }
+    return {"success": bool(res), "workspace_id": actor.workspace_id}
 
 
 @router.post("/whatsapp/test-message", response_model=WhatsAppTestMessageResponse)
@@ -579,6 +679,7 @@ def refresh_whatsapp_customer_report(
     actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    _check_llm_rate_limit(f"report:{actor.workspace_id}:{actor.user_id or 'anon'}", limit=15, window=60.0)
     rep = reports.refresh_customer_report(db, actor.workspace_id, customer_id, use_llm=True)
     if not rep:
         raise HTTPException(status_code=404, detail="Customer not found.")
@@ -614,13 +715,14 @@ def list_whatsapp_deals(
     actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return {"deals": deals.list_deals(db, actor.workspace_id, status_filter=status_filter)}
+    items = deals.list_deals(db, actor.workspace_id, status_filter=status_filter)
+    return {"deals": [_strip_floor_if_denied(d, actor.role) for d in items]}
 
 
 @router.post("/whatsapp/deals", status_code=status.HTTP_201_CREATED)
 def create_whatsapp_deal(
     payload: WhatsAppDealCreateRequest,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("deals:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
@@ -632,7 +734,7 @@ def create_whatsapp_deal(
 @router.post("/whatsapp/deals/bulk", status_code=status.HTTP_201_CREATED)
 def bulk_create_whatsapp_deals(
     payload: WhatsAppDealBulkCreateRequest,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("deals:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     created = []
@@ -647,7 +749,7 @@ def bulk_create_whatsapp_deals(
 @router.post("/whatsapp/deals/start-all")
 def start_all_pending_deals(
     payload: WhatsAppDealStartRequest = WhatsAppDealStartRequest(),
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("deals:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if is_kill_switch_active(db, actor.workspace_id):
@@ -672,7 +774,8 @@ def start_all_pending_deals(
                 )
             )
         except Exception as exc:
-            failed.append({"deal_id": d["id"], "error": str(exc)})
+            logger.warning("Start-all deal failed deal=%s cause=%s", d["id"], type(exc).__name__)
+            failed.append({"deal_id": d["id"], "error": "Could not start negotiation for this deal."})
     return {"started": started, "failed": failed}
 
 
@@ -680,12 +783,15 @@ def start_all_pending_deals(
 def update_whatsapp_deal(
     deal_id: str,
     payload: WhatsAppDealUpdateRequest,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("deals:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    updated = deals.update_deal(
-        db, actor.workspace_id, deal_id, payload.model_dump(exclude_unset=True)
-    )
+    try:
+        updated = deals.update_deal(
+            db, actor.workspace_id, deal_id, payload.model_dump(exclude_unset=True)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Deal not found.")
     return {"deal": updated}
@@ -695,7 +801,7 @@ def update_whatsapp_deal(
 def start_whatsapp_deal_negotiation(
     deal_id: str,
     payload: WhatsAppDealStartRequest = WhatsAppDealStartRequest(),
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("deals:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if is_kill_switch_active(db, actor.workspace_id):
@@ -714,7 +820,9 @@ def start_whatsapp_deal_negotiation(
             custom_opening=payload.custom_opening,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        msg = str(exc)
+        status_code = 404 if "not found" in msg.lower() else 409
+        raise HTTPException(status_code=status_code, detail=msg) from exc
     except (RuntimeError, WhatsAppApiError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -780,7 +888,7 @@ def create_whatsapp_schedule(
             db, workspace_id=actor.workspace_id, customer_phone=payload.customer_phone,
             customer_name=payload.customer_name, title=payload.title,
             instructions=payload.instructions or payload.title, task_type=payload.task_type,
-            created_by="owner", next_run_at=dt, schedule_mode=mode, interval_minutes=interval_mins,
+            created_by=actor.user_id or "operator", next_run_at=dt, schedule_mode=mode, interval_minutes=interval_mins,
             run_at_time_str=run_at_str, max_runs=max_runs, stop_on_customer_reply=payload.stop_on_customer_reply,
             deal_id=payload.deal_id, deal_payload=payload.deal_payload, agent_id=payload.agent_id,
         )
@@ -875,7 +983,7 @@ def whatsapp_webhook_challenge(
         if not conn:
             if (
                 settings.whatsapp_verify_token
-                and hub_verify_token == settings.whatsapp_verify_token
+                and hmac.compare_digest(hub_verify_token, settings.whatsapp_verify_token)
             ):
                 return PlainTextResponse(content=hub_challenge or "", status_code=200)
             raise HTTPException(status_code=403, detail="Verify token does not match.")
@@ -894,7 +1002,12 @@ async def whatsapp_webhook_event(
     client_ip = request.client.host if request.client else "unknown"
     _check_webhook_rate_limit(client_ip)
 
-    raw_body = await request.body()
+    buf = bytearray()
+    async for chunk in request.stream():
+        if len(buf) + len(chunk) > _MAX_WEBHOOK_BYTES:
+            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Webhook payload too large.")
+        buf.extend(chunk)
+    raw_body = bytes(buf)
     try:
         payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
     except Exception as exc:

@@ -65,6 +65,8 @@ const STATUS_STYLES: Record<string, string> = {
   not_available: 'border-bronze-light bg-canvas-raised text-ivory-muted',
   not_configured: 'border-warning-600/40 bg-warning-100/75 text-warning-700',
   connected: 'border-success-600/40 bg-success-100/75 text-success-700',
+  reconnecting: 'border-warning-600/45 bg-warning-100/80 text-warning-700',
+  error: 'border-danger-600/45 bg-danger-100/80 text-danger-700',
 };
 
 const COUNTRY_CODES = [
@@ -95,11 +97,15 @@ function StatusBadge({ connector }: { connector: Connector }) {
         STATUS_STYLES[connector.status] ?? STATUS_STYLES.not_available
       }`}
     >
-      <span
-        className={`w-1.5 h-1.5 rounded-full bg-current ${
-          connector.status === 'connected' ? 'status-dot-live' : ''
-        }`}
-      />
+      {connector.status === 'reconnecting' ? (
+        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+      ) : (
+        <span
+          className={`w-1.5 h-1.5 rounded-full bg-current ${
+            connector.status === 'connected' ? 'status-dot-live' : ''
+          }`}
+        />
+      )}
       {connector.status_label}
     </span>
   );
@@ -199,7 +205,7 @@ function WhatsAppConfigModal({
           onClose();
         }
       } catch (err) {
-        if (active) setError(err instanceof ApiError ? err.message : 'Cannot reach the bridge. Retrying…');
+        if (active) setError(err instanceof ApiError ? err.message : 'Checking WhatsApp connection…');
       } finally {
         polling = false;
       }
@@ -254,7 +260,7 @@ function WhatsAppConfigModal({
       setError(
         err instanceof ApiError
           ? err.message
-          : 'Could not start WhatsApp Web pairing bridge.',
+          : 'Could not start WhatsApp linking right now. Please try again.',
       );
     } finally {
       setLoading(false);
@@ -729,7 +735,7 @@ function WhatsAppConfigModal({
             {(bridgeInfo?.status === 'connecting' || bridgeInfo?.status === 'reconnecting') && (
               <div className="rounded-xl border border-brand-500/45 bg-brand-100 p-5 flex items-center justify-center gap-2.5 text-xs font-semibold text-brand-800">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Confirming WhatsApp handshake &amp; finishing login...
+                Connecting your WhatsApp account…
               </div>
             )}
 
@@ -1451,6 +1457,11 @@ function ConnectorCard({
   const Icon = CATEGORY_ICONS[connector.category] ?? Plug;
   const isWhatsApp = connector.id === 'whatsapp';
   const isConnected = isWhatsApp && waStatus?.connected;
+  const isReconnecting = isWhatsApp && !isConnected && waStatus?.status === 'reconnecting';
+  const effectiveConnector: Connector =
+    isReconnecting && connector.status !== 'reconnecting'
+      ? { ...connector, status: 'reconnecting', status_label: 'Reconnecting…' }
+      : connector;
   const activeModeTitle = isConnected
     ? waStatus?.transport === 'wa_web_bridge'
       ? 'Personal WhatsApp (Linked Device)'
@@ -1458,8 +1469,8 @@ function ConnectorCard({
     : connector.provider;
   const activeAuthSummary = isConnected
     ? waStatus?.transport === 'wa_web_bridge'
-      ? 'Active transport: Personal WhatsApp linked device (Number / QR Web Bridge)'
-      : 'Active transport: Official Meta Cloud API (OAuth / Token)'
+      ? 'Connected via your phone (WhatsApp Linked Device)'
+      : 'Connected via Official Meta WhatsApp'
     : connector.auth_type;
   const [envConnecting, setEnvConnecting] = useState(false);
   const [envError, setEnvError] = useState<string | null>(null);
@@ -1496,14 +1507,16 @@ function ConnectorCard({
             </p>
           </div>
         </div>
-        <StatusBadge connector={connector} />
+        <StatusBadge connector={effectiveConnector} />
       </div>
 
       <p className="mt-3 text-sm leading-relaxed text-ivory-muted">
         {isWhatsApp
           ? isConnected
-            ? 'WhatsApp is active below. All inbox, agent, and review workflows follow the connected transport mode shown.'
-            : 'Connect via Personal WhatsApp (Number / QR Linked Device) or Official Meta Cloud API.'
+            ? 'WhatsApp is connected and ready to use for your inbox, AI agents, and message reviews.'
+            : isReconnecting
+              ? 'Your WhatsApp link is temporarily reconnecting. Messages and settings stay saved.'
+              : 'Connect with your phone number, scan a QR code, or link Official Meta WhatsApp.'
           : connector.description}
       </p>
 
@@ -1541,15 +1554,35 @@ function ConnectorCard({
               onSwitchMethod={onOpenConfig}
             />
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
+              {isReconnecting && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-xl border border-warning-600/45 bg-warning-100/80 px-3.5 py-2.5 text-xs font-medium text-warning-700"
+                >
+                  <Loader2 className="w-4 h-4 mt-0.5 shrink-0 animate-spin" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="font-semibold">
+                      Reconnecting to your WhatsApp… This usually takes a few seconds.
+                    </p>
+                    <p className="mt-0.5 font-normal opacity-90">
+                      This page updates automatically once connected.
+                    </p>
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onOpenConfig}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-500 text-xs font-semibold text-ink hover:bg-brand-hover transition-colors"
+                  className={
+                    isReconnecting
+                      ? 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-bronze bg-canvas-soft text-xs font-semibold text-ivory hover:border-brand-600 transition-colors'
+                      : 'inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-500 text-xs font-semibold text-ink hover:bg-brand-hover transition-colors'
+                  }
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
-                  Connect WhatsApp
+                  {isReconnecting ? 'Relink or switch number' : 'Connect WhatsApp'}
                 </button>
                 {waStatus?.env_credentials_available && (
                   <button
@@ -1669,29 +1702,36 @@ export default function ConnectorsView({
   const [agents, setAgents] = useState<Agent[]>([]);
   const [configModalOpen, setConfigModalOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const catalog = await listConnectors();
       setConnectors(catalog.connectors);
+      setError(null);
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : 'Could not load connectors. Check that the server is running.',
-      );
+      if (!silent) {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : 'Could not load connectors. Check that the server is running.',
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
-  const loadWhatsAppStatus = useCallback(async () => {
+  const loadWhatsAppStatus = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
     try {
       const status = await getWhatsAppStatus();
       setWaStatus(status);
     } catch {
-      setWaStatus(null);
+      if (!silent) setWaStatus(null);
     }
   }, []);
 
@@ -1706,6 +1746,26 @@ export default function ConnectorsView({
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  // Quietly auto-refresh status every 15s (when tab is visible) and on tab return
+  useEffect(() => {
+    const pollQuietly = () => {
+      if (document.hidden) return;
+      void Promise.all([
+        load({ silent: true }),
+        loadWhatsAppStatus({ silent: true }),
+      ]);
+    };
+    const timer = window.setInterval(pollQuietly, 15000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) pollQuietly();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [load, loadWhatsAppStatus]);
 
   const categoryFilters = useMemo(
     () => ['All', ...Array.from(new Set((connectors ?? []).map((item) => item.category)))],
@@ -1737,11 +1797,14 @@ export default function ConnectorsView({
     if (connected > 0) {
       return `${connected} integration${connected > 1 ? 's' : ''} connected. Credentials are encrypted at rest and webhooks are verified.`;
     }
+    if (waStatus?.status === 'reconnecting') {
+      return 'Reconnecting to your WhatsApp… This usually takes a few seconds.';
+    }
     if (available > 0) {
       return `${available} connector${available > 1 ? 's' : ''} ready to connect. Click "Connect WhatsApp" to link your Business account and bind an AI agent.`;
     }
     return 'No integration is connected yet.';
-  }, [connected, available]);
+  }, [connected, available, waStatus?.status]);
 
   if (loading && connectors === null) return <ViewSkeleton view="connectors" />;
 
