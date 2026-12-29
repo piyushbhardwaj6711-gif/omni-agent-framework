@@ -191,7 +191,7 @@ export default function CustomerContext({
               rows={3}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Budget, property preference, follow-up notes..."
+              placeholder="Budget, preferences, follow-up notes..."
               className="w-full rounded-lg border border-bronze bg-canvas-overlay px-3 py-2 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600"
             />
           </div>

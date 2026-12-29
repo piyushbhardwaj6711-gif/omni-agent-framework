@@ -61,6 +61,7 @@ export interface WhatsAppEmbeddedSignupStartResult {
 }
 
 export interface WhatsAppEmbeddedSignupCompletePayload {
+  state_nonce: string;
   code: string;
   waba_id: string;
   phone_number_id?: string;

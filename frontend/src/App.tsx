@@ -1,3 +1,4 @@
+import { advanced } from './studio';
 import { lazy, Suspense, useState } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import Sidebar, { type View } from './shared/components/Sidebar';
@@ -19,7 +20,7 @@ const WhatsAppInbox = lazy(() => import('./features/whatsapp/WhatsAppInbox'));
 const AutomationsView = lazy(() => import('./features/automations/AutomationsView'));
 
 export default function App() {
-  const [activeView, setActiveView] = useState<View>('home');
+  const [activeView, setActiveView] = useState<View>(advanced ? 'home' : 'whatsapp-inbox');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   /** Prompt handed from the Home composer into a fresh chat session. */
   const [chatPrompt, setChatPrompt] = useState<string | null>(null);
@@ -38,7 +39,7 @@ export default function App() {
     if (view !== 'whatsapp-inbox') {
       setWhatsappTab(undefined);
     }
-    setActiveView(view);
+    setActiveView(!advanced && !['whatsapp-inbox','analytics','leads','connectors','settings'].includes(view) ? 'whatsapp-inbox' : view);
     setMobileNavOpen(false);
   };
 
@@ -50,7 +51,7 @@ export default function App() {
 
   const openScheduleForReport = (report: CustomerIntelligenceReport) => {
     setScheduleTarget(report);
-    setActiveView('automations');
+    setActiveView(advanced ? 'automations' : 'whatsapp-inbox');
     setMobileNavOpen(false);
   };
 

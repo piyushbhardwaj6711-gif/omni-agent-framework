@@ -134,15 +134,19 @@ def _infer_intent_and_interest(
 ) -> tuple[str, str, str]:
     joined_lower = " ".join(inbound_texts).lower()
 
-    if conv and conv.status in ("paused", "closed") and _FRUSTRATED_RE.search(joined_lower):
-        return "Opt-out / Paused by Customer", "paused", "frustrated"
+    if conv and conv.status in ("paused", "closed"):
+        return "Conversation paused or closed", "paused", "neutral"
     if any(ex.intent == "CUSTOMER_DEESCALATED" for ex in executions[:3]):
         return "De-escalated / Paused", "paused", "frustrated"
 
     active_deal = deals[0] if deals else None
     if active_deal:
-        if active_deal.status in ("agreed", "closed_won"):
-            return f"Deal Agreed ({active_deal.title})", "closed_won", "positive"
+        if active_deal.status == "closed_won":
+            return f"Deal closed ({active_deal.title})", "closed_won", "positive"
+        if active_deal.status == "agreed":
+            return f"Offer awaiting owner confirmation ({active_deal.title})", "hot", "positive"
+        if active_deal.status in ("closed_lost", "cancelled"):
+            return "Deal no longer active", "paused", "neutral"
         if active_deal.status == "paused":
             return f"Deal Paused ({active_deal.title})", "paused", "hesitant"
         if active_deal.status == "negotiating":
@@ -157,13 +161,20 @@ def _infer_intent_and_interest(
         sentiment = "hesitant" if _HESITANT_RE.search(joined_lower) else ("positive" if inbound_texts else "neutral")
         return f"Task: {task_label}", interest, sentiment
 
-    if re.search(r"\b(visit|tour|dekha|dekhna|saturday|sunday|kal|site)\b", joined_lower):
+    latest = inbound_texts[-1].lower() if inbound_texts else ""
+    if (re.search(r"\b(?:visit|tour|viewing)\b|विज़िट", latest)
+            and re.search(r"\b(?:book|schedule|arrange|want|can i|can we|available|karna|karo|when)\b|बुक", latest)
+            and not re.search(r"\b(?:cancel|no|not|don't|cannot|can't|nahi)\b|नहीं", latest)):
         return "Site Visit / Scheduling", "hot", "positive"
     if re.search(r"\b(emi|loan|bank|finance|down\s*payment)\b", joined_lower):
         return "Financing / EMI Guidance", "warm", "neutral"
-    if re.search(r"\b(bhk|flat|villa|apartment|property|budget|baner|kharadi|hinjewadi|price)\b", joined_lower):
+    if re.search(r"\b(bhk|flat|villa|apartment|property|baner|kharadi|hinjewadi)\b", joined_lower):
         return "Property Discovery", "warm" if len(inbound_texts) >= 2 else "cold", "positive"
 
+    if re.search(r"\b(?:demo|walkthrough)\b|डेमो", latest):
+        return "Product demo inquiry", "warm", "neutral"
+    if re.search(r"\b(?:pricing|price|cost|budget|fees?|discount)\b|कीमत|बजट|छूट", latest):
+        return "Pricing inquiry", "warm", "neutral"
     sentiment = "hesitant" if _HESITANT_RE.search(joined_lower) else ("positive" if len(inbound_texts) >= 2 else "neutral")
     interest = "warm" if inbound_texts else "cold"
     return "General Conversation", interest, sentiment
@@ -215,9 +226,9 @@ def _default_dual_suggestions(
     display_name: str,
 ) -> tuple[str, str]:
     """Return (owner_suggestion, pondo_suggestion) tailored to overall chat state."""
-    if sentiment == "frustrated" or (conv and conv.status == "paused"):
+    if interest == "paused" or sentiment == "frustrated" or (conv and conv.status == "paused"):
         return (
-            f"Give {display_name} breathing room right now — only reach out personally if it is truly urgent or wait for them to reply.",
+            "Do not contact this customer. Review consent and the last inbound message.",
             "Stay completely paused on automated outreach and protect customer trust unless resumed manually.",
         )
     if conv and conv.status == "human_handling":
@@ -225,11 +236,11 @@ def _default_dual_suggestions(
             f"Reply directly in WhatsApp Inbox to address {display_name}'s request, then hand back to AI when ready.",
             "Stand by quietly while you handle the thread personally, ready to resume when toggled back to AI.",
         )
-    if deals and deals[0].status in ("agreed", "closed_won"):
-        return (
-            f"Verify final terms for '{deals[0].title}' and issue booking / closing paperwork.",
-            "Send a warm closing confirmation message and track paperwork follow-up cleanly.",
-        )
+    if deals and deals[0].status == "agreed":
+        return ("Review the buyer's offer and confirm terms before marking this deal won.",
+                "Keep the offer pending owner confirmation.")
+    if deals and deals[0].status == "closed_won":
+        return ("Review the closing record.", "Keep a record of the confirmed terms.")
     if deals and deals[0].status == "negotiating":
         offer_note = (
             f" (buyer offered ₹{deals[0].current_offer:,})"
@@ -383,7 +394,8 @@ def refresh_customer_report(
     last_ai_message = outbound_msgs[-1].body if outbound_msgs else None
     conversation_highlights = [
         {
-            "sender": "Customer" if m.direction == "inbound" else "PONDO AI",
+            "sender": "Customer" if m.direction == "inbound" else (
+                "PONDO AI" if (m.extra_data or {}).get("sender_type") == "ai" else "Team"),
             "direction": m.direction,
             "text": (m.body or "")[:240],
             "created_at": m.created_at.isoformat() if m.created_at else None,
@@ -392,12 +404,12 @@ def refresh_customer_report(
     ]
 
     summary = (
-        f"Overall chat with {display_name} ({len(outbound_msgs)} PONDO AI messages, {len(inbound_msgs)} customer replies): "
+        f"Overall chat with {display_name} ({len(outbound_msgs)} outbound messages, {len(inbound_msgs)} customer replies): "
         f"PONDO AI has engaged around {detected_intent}, and the customer responds in {comm_profile['language']} "
         f"({comm_profile['tone'].replace('_', ' ')}, sentiment: {sentiment}, interest: {interest_level})."
     )
 
-    if use_llm and gemini_provider.is_configured() and msgs:
+    if use_llm and gemini_provider.is_configured() and msgs and not deals and interest_level != "paused":
         try:
             def _mask_pii(raw_text: str) -> str:
                 masked = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b", "[email]", str(raw_text or ""))
@@ -452,9 +464,7 @@ def refresh_customer_report(
                     )
                     if ok_sum:
                         summary = cand_summary
-                detected_intent = str(llm_data.get("detected_intent") or detected_intent)[:120]
-                if llm_data.get("interest_level") in ("hot", "warm", "cold", "paused", "closed_won"):
-                    interest_level = llm_data["interest_level"]
+                # Pipeline stage and priority are computed from records, never a generated label.
                 if llm_data.get("sentiment") in ("positive", "neutral", "hesitant", "frustrated"):
                     sentiment = llm_data["sentiment"]
                 cand_owner = str(llm_data.get("owner_suggestion") or "").strip()

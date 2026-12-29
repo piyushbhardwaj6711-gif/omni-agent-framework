@@ -53,6 +53,7 @@ import type { View } from '../../shared/components/Sidebar';
 import SuccessCheck from '../../shared/components/SuccessCheck';
 import Reveal from '../../shared/components/Reveal';
 
+import { advanced } from '../../studio';
 const CATEGORY_ICONS: Record<string, typeof Plug> = {
   Messaging: MessageCircle,
   Email: Mail,
@@ -344,6 +345,7 @@ function WhatsAppConfigModal({
           setError(null);
           try {
             await completeWhatsAppEmbeddedSignup({
+              state_nonce: startInfo.state_nonce,
               code,
               waba_id: capturedWabaId,
               phone_number_id: capturedPhoneId || undefined,
@@ -600,6 +602,7 @@ function WhatsAppConfigModal({
                 >
                   Cancel
                 </button>
+{advanced && <> <p role="alert" className="font-semibold text-danger-700">DEMO / DISPOSABLE SIM ONLY — NEVER CONNECT PRIMARY BUSINESS NUMBER</p>
                 <button
                   type="button"
                   onClick={() => void handleStartPersonalBridge('qr')}
@@ -623,7 +626,7 @@ function WhatsAppConfigModal({
                     <Phone className="w-3.5 h-3.5" />
                   )}
                   Get 8-Digit Code
-                </button>
+                </button></>}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <button
@@ -683,7 +686,7 @@ function WhatsAppConfigModal({
             </div>
 
             <div className="rounded-xl border border-warning-600/45 bg-warning-100 px-3.5 py-2.5 text-xs font-medium text-warning-700 leading-relaxed">
-              Personal WhatsApp mode links via WhatsApp Web (Linked Devices) for fast testing with zero Meta setup. Upgrade to Official Meta Embedded Signup anytime without losing Inbox or Deals.
+              DEMO / DISPOSABLE SIM ONLY — NEVER CONNECT PRIMARY BUSINESS NUMBER
             </div>
 
             {bridgeInfo?.pairing_code && lastBridgeMode === 'pairing' && (
@@ -1175,7 +1178,7 @@ function WhatsAppConnectedPanel({
             </p>
             <p className="text-xs text-ivory-muted break-words mt-0.5">
               {waStatus.transport === 'wa_web_bridge'
-                ? 'Connected via Personal WhatsApp (Linked Device). You can switch to Meta Official API anytime.'
+                ? 'DEMO / DISPOSABLE SIM ONLY — NEVER CONNECT PRIMARY BUSINESS NUMBER'
                 : 'Connected via Official Meta Cloud API. You can also switch to Number / QR anytime.'}
             </p>
           </div>
@@ -1710,7 +1713,7 @@ export default function ConnectorsView({
     }
     try {
       const catalog = await listConnectors();
-      setConnectors(catalog.connectors);
+      setConnectors(catalog.connectors.filter(item=>advanced || item.id==='whatsapp'));
       setError(null);
     } catch (err) {
       if (!silent) {

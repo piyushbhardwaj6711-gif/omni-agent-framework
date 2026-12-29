@@ -92,6 +92,20 @@ def _negated_req_groups(text: str) -> list[re.Pattern[str]]:
     return removed
 
 
+def preference_text(text):
+    """Keep customer statements separate from questions about a property."""
+    # Split declarative corrections before a trailing question, even without a comma.
+    text = re.sub(r"(?i)(?<=\w)\s+(?=(?:any (?:options|suggestions|matches)|what (?:can|do)|"
+                  r"can you|could you|koi (?:options?|flat)|क्या कोई)\b)", ". ", text)
+    parts = re.split(
+        r"(?<=[?？!।])\s*|\n+|(?<!\d)\.\s+|[,;]\s*(?=(?:can|could|is|are|what|any|do|"
+        r"which|how|show|have|will|kya|koi|क्या|कोई)\s)", text, flags=re.I)
+    return ". ".join(p for p in parts if not re.search(
+        r"[?？]|\b(?:how much|is there|is it|can you confirm|what (?:is|was)|"
+        r"another builder|they quoted|my friend|my neighbour|other builder|kitne ka|kitni hai)\b"
+        r"|(?:कितने का|कितनी है|क्या है)", p, re.I))
+
+
 def _learn(facts, messages):
     facts = dict(facts)
     requests = list(facts.get("requests", []))
@@ -100,12 +114,13 @@ def _learn(facts, messages):
         if msg.direction != "inbound":
             continue
         note = f"{msg.created_at.date()} {_short(msg.body)}"
-        parsed = EXTRACTOR.extract_intent(msg.body, {})
-        for neg_pat in _negated_req_groups(msg.body):
+        statement = preference_text(msg.body)
+        parsed = EXTRACTOR.extract_intent(statement, {})
+        for neg_pat in _negated_req_groups(statement):
             requirements = [r for r in requirements if not neg_pat.search(r)]
             if facts.get("accessibility") and neg_pat.search(str(facts["accessibility"])):
                 facts.pop("accessibility", None)
-        for req_note in extract_requirements(msg.body):
+        for req_note in extract_requirements(statement):
             if req_note not in requirements:
                 requirements.append(req_note)
             if re.search(r"\b(?:wheelchair|step[- ]free|accessible entrance|accessibility)\b|व्हीलचेयर|सुगम|रैंप", req_note, re.I):
@@ -118,6 +133,8 @@ def _learn(facts, messages):
             if key == "budget" and not parsed.get("budget_lakhs"):
                 continue
             if key == "contact_permission" and re.search(r"\b(?:don'?t\s+stop|do\s+not\s+stop|can\s+i\s+opt\s+out|later\?)\b", msg.body, re.I):
+                continue
+            if key in ("property", "location", "preference", "budget") and not statement:
                 continue
             if re.search(pattern, msg.body, re.I if key != "location" else 0):
                 facts[key] = note
@@ -218,6 +235,31 @@ def load(db, customer, conversation, current):
             Message.body.icontains(term[:60], autoescape=True) for term in terms]))
         matches = [dict(date=str(m.created_at.date()), direction=m.direction, text=_short(m.body, 300))
                    for m in db.scalars(older.order_by(Message.created_at.desc()).limit(4))]
-    db.commit()
     history = [{"role": "outbound" if m.direction == "outbound" else "user", "content": m.body} for m in recent]
-    return history, {"import_context": imported, "facts": facts, "summaries": summaries, "relevant_messages": matches}
+    if recent and recent[-1].direction == "outbound" and recent[-1].conversation_id == conversation.id:
+        reference = (recent[-1].extra_data or {}).get("knowledge_reference")
+        if reference:
+            history[-1]["knowledge_reference"] = reference
+        # The most recent sent row can identify the subject, never the price.
+        # A rendered template may not include the provider's actual wording.
+        batch_id = (recent[-1].extra_data or {}).get("batch_id")
+        if batch_id:
+            history[-1]["campaign_opening"] = True
+        if batch_id and recent[-1].message_type == "text":
+            from db.whatsapp import Batch, ImportedContact, Recipient
+            fields = db.scalar(select(Recipient.fields).join(Batch).join(ImportedContact,
+                and_(ImportedContact.batch_id == Recipient.batch_id,
+                     ImportedContact.row_number == Recipient.row_number)).where(
+                Batch.workspace_id == wid, Batch.id == batch_id, ImportedContact.customer_id == cid,
+                Recipient.message_id == recent[-1].id))
+            if fields:
+                names = {v.strip() for k,v in fields.items() if k.strip().casefold() in
+                         ("project", "project_name", "project name") and isinstance(v, str) and v.strip()}
+                if len(names) == 1:
+                    history[-1]["campaign_project"] = names.pop()
+    from .campaigns import current_goal, objective
+    purpose = objective(current_goal(db, customer, conversation)) if "import_context" in (customer.extra_data or {}) else None
+    db.commit()
+    # Keep private spreadsheet notes and stale imported facts out of model inputs.
+    return history, {"objective": purpose, "from_sheet": "import_context" in (customer.extra_data or {}),
+                     "import_context": {"language": imported.get("language", "")}, "facts": facts, "summaries": summaries, "relevant_messages": matches}

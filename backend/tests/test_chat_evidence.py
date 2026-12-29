@@ -33,6 +33,8 @@ class ChatEvidenceTests(unittest.TestCase):
             self.sent.append((workspace, to_phone, message))
             return {"messages": [{"id": f"mock-{len(self.sent)}"}]}
         for override in (
+            patch.object(bridge, "get_session_status", return_value={"status":"connected"}),
+            patch.object(bridge, "list_contacts", return_value=[]),
             patch.object(base, "_engine", engine), patch.object(base, "_session_factory", self.sessions),
             patch.object(settings, "gemini_api_key", ""), patch.object(bridge, "send_text_message", side_effect=send),
         ):
@@ -50,7 +52,127 @@ class ChatEvidenceTests(unittest.TestCase):
         self.cid = self.chat.start_conversation("one").id
 
     def turn(self, text, *, chat=None, cid=None):
-        return (chat or self.chat).process_message(cid or self.cid, text, tenant_id="one")["agent_response"]
+        return (chat or self.chat).process_message(cid or self.cid, text, tenant_id="one", actor_role="owner")["agent_response"]
+
+    def test_bare_reply_cannot_dispatch_pending(self):
+        self.turn("Message +12025550101 on WhatsApp")
+        self.turn("What about tomorrow?")
+        self.assertEqual(self.sent, [])
+
+    def test_deal_update_must_match_recipient_and_owner_values(self):
+        deal = dict(id="D", customer_phone="12025550101", customer_name="Alex",
+                    title="Example", asking_price=11000000, target_price=9000000,
+                    floor_price=8000000, status="negotiating", currency="INR")
+        with patch("connectors.whatsapp.deals.list_deals", return_value=[deal]), \
+                patch("connectors.whatsapp.deals.update_deal", return_value=deal) as update:
+            self.turn("Update deal for +12025550102 target 90 lakh")
+            update.assert_not_called()
+            with patch.object(gemini_provider, "is_configured", return_value=True), \
+                    patch.object(gemini_provider, "plan_owner_command", return_value={
+                        "action":"UPDATE_DEAL", "target_price":1, "floor_price":1}):
+                self.turn("Update deal for +12025550101 target 90 lakh")
+            update.assert_called_once()
+            self.assertEqual(update.call_args.args[-1], {"target_price":9000000})
+            self.assertEqual(self.sent, [])
+
+    def test_lead_and_transcript_roll_back_together(self):
+        from sqlalchemy import event
+        from application.lead_service import LeadService
+        from db.models import ChatSession
+
+        def fail_commit(session):
+            if not session.in_nested_transaction() and any(
+                    isinstance(row, ChatSession) for row in session.dirty):
+                session.flush()
+                raise RuntimeError("synthetic interrupted save")
+
+        def interrupted():
+            event.listen(self.sessions, "before_commit", fail_commit)
+            try:
+                with self.assertLogs("application.conversation_service", level="ERROR"):
+                    with self.assertRaisesRegex(RuntimeError, "synthetic interrupted save"):
+                        self.turn("My budget is 410 lakh")
+            finally:
+                event.remove(self.sessions, "before_commit", fail_commit)
+
+        interrupted()
+        self.assertEqual(LeadService().list_leads("one"), [])
+        with self.sessions() as db:
+            self.assertEqual(db.get(ChatSession, self.cid).message_count, 1)
+        self.turn("My budget is 210 lakh")
+        interrupted()
+        saved, = LeadService().list_leads("one")
+        self.assertEqual(saved.budget_max, 210)
+        with self.sessions() as db:
+            row = db.get(ChatSession, self.cid)
+            self.assertEqual(row.message_count, 3)
+            self.assertEqual(row.context_json["customer_profile"]["budget_max"], 210)
+        self.turn("Actually my budget is now 410 lakh", chat=ConversationService())
+        saved, = LeadService().list_leads("one")
+        self.assertEqual(saved.budget_max, 410)
+        self.assertIn("410 lakh", self.turn("What was my budget?", chat=ConversationService())["message"])
+
+    def test_persistent_lead_without_invented_facts(self):
+        from application.lead_service import LeadService
+        first = self.turn("Show me a 2 BHK")
+        lead = first["lead_update"]
+        self.assertIsNone(lead.get("budget_max"))
+        self.assertFalse(lead.get("preferred_locations"))
+        self.assertIsNone(lead.get("financing_needed"))
+        self.assertIsNone(lead.get("conversion_probability"))
+        self.assertEqual(lead["status"], "NEW")
+        self.assertIn("budget", first["message"].lower())
+        self.assertEqual(len(LeadService().list_leads("one")), 1)
+        self.assertIn("created_lead", first["actions_taken"])
+        correction = self.turn("Baner, maximum 80 lakh", chat=ConversationService())
+        self.assertFalse(any("lead" in action for action in correction["actions_taken"]))
+        saved, = LeadService().list_leads("one")
+        self.assertEqual((saved.budget_max, saved.preferred_locations, saved.bhk_preference), (80, ["Baner"], 2))
+        self.assertIsNone(saved.budget_min)
+        self.assertEqual(saved.status.value, "QUALIFIED")
+        self.assertEqual(LeadService().list_leads("two"), [])
+        self.assertIsNone(LeadService().update_lead(saved.id, {"budget_max":1}, tenant_id="two"))
+        self.assertEqual(LeadService().get_lead(saved.id, tenant_id="one").budget_max, 80)
+        self.assertEqual(self.sent, [])
+
+    def test_customer_text_cannot_verify_a_fee_or_registration(self):
+        from ai.grounding import validate_ai_reply
+        self.assertFalse(validate_ai_reply("This project is RERA approved.",
+            verified_context="Customer says maharera_verified", tool_output={"maharera_verified":False})[0])
+
+    def test_reviewed_answers_are_scoped_expiring_and_retractable(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from api.routes import knowledge
+        from api.middleware import get_tenant_context
+        from core.types import TenantContext
+        app = FastAPI()
+        app.include_router(knowledge.router)
+        ctx = TenantContext(tenant_id="one", user_id="reviewer", roles=["viewer"])
+        app.dependency_overrides[get_tenant_context] = lambda: ctx
+        endpoint = "/knowledge/answers"
+        payload = {"question":"What are your office hours?", "answer":"Our office opens at 9 AM on weekdays.",
+                   "source":"Synthetic office policy", "expires_at":"2099-01-01T00:00:00Z", "approved_for_customers":True}
+        with TestClient(app) as client, patch.object(settings, "auth_required", True):
+            self.assertEqual(client.put(endpoint, json=payload).status_code, 403)
+            ctx.roles[:] = ["owner"]
+            for bad in ({"approved_for_customers":False}, {"expires_at":"2000-01-01T00:00:00Z"},
+                        {"answer":"I sent your message."}):
+                self.assertEqual(client.put(endpoint, json={**payload, **bad}).status_code, 422)
+            self.assertEqual(client.put(endpoint, json=payload).status_code, 200)
+            self.assertEqual(client.get(endpoint).json()[0]["answer"], payload["answer"])
+            q = payload["question"]
+            with patch.object(gemini_provider, "is_configured", return_value=True), \
+                    patch.object(gemini_provider, "generate_response", return_value="Open all day") as model:
+                self.assertEqual(self.turn(q, chat=ConversationService())["message"], payload["answer"])
+                unknown = self.turn("What are the Sunday office hours?")
+                self.assertNotIn("9 AM", unknown["message"])
+                model.assert_not_called()
+            from application.knowledge import lookup
+            self.assertIsNone(lookup("two", q, {}))
+            self.assertEqual(client.delete(endpoint, params={"question":q}).status_code, 200)
+            self.assertTrue(self.turn(q)["metadata"]["knowledge"]["expired"])
+            self.assertEqual(self.sent, [])
 
     def test_screenshot_no_send(self):
         with patch.object(gemini_provider, "is_configured", return_value=True), \
@@ -123,7 +245,8 @@ class ChatEvidenceTests(unittest.TestCase):
 
     def test_no_simulated_visit_or_fake_contact_in_regular_workspace(self):
         match = self.turn("Show me 3 BHK in Baner within 90 lakh")
-        self.assertIn("sample", match["message"].lower())
+        self.assertNotIn("sample", match["message"].lower())
+        self.assertIn("no matches",match["message"].lower())
         self.assertNotIn("verified", match["message"].lower())
         self.assertFalse(match["lead_update"].get("phone"))
         visit = self.turn("Book a site visit for Saturday")

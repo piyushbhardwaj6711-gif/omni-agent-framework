@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import uuid
+from .restrictions import dispatch_attempt, contact_block
 from typing import Any, Optional
 
 from sqlalchemy import desc, select
@@ -151,6 +152,15 @@ def extract_offer_amount(text: str, asking_price: int) -> Optional[int]:
     ]
     best: Optional[int] = None
     for clause in clauses:
+        # A competitor quote, resale history or reported price is context,
+        # never the buyer's own offer. Ask instead of moving the deal.
+        from ai.whatsapp_voice import PRICE_OBJECTION
+        if PRICE_OBJECTION.search(clause):
+            continue
+        if re.search(r"\b(?:another|other|competing|competitor|elsewhere|neighbor|neighbour|last year|sold for|"
+                     r"they quoted|they offered|asking price|listed (?:at|for)|dusre|doosre|market price)\b|दूसरे|पिछले साल",
+                     clause, re.I):
+            continue
         if _OFFER_NEG_RE.search(clause):
             continue
         if _OFFER_LOAN_RE.search(clause) and not re.search(r"\b(?:offer|settle|bid|counter)\b|ऑफर", clause, re.I):
@@ -562,7 +572,7 @@ def start_deal_negotiation(
         agent_id=assigned_agent_id, reopen=False,
     )
     from . import reviews
-    if reviews.stopped(db, customer) or conv.status in ("closed", "paused", "human_handling") or conv.handler_type == "human":
+    if contact_block(db, customer) or conv.status in ("closed", "paused", "human_handling") or conv.handler_type == "human":
         raise ValueError("This contact opted out or the thread is paused.")
     # Ensure AI handler is active on this deal conversation
     conv.handler_type = "ai"
@@ -631,25 +641,26 @@ def start_deal_negotiation(
         return {"deal": deal_to_dict(deal, agent_name), "conversation_id": conv.id,
                 "message_id": None, "review_id": review.id, "opening_message": opening_text}
     deal.status = "negotiating"
-    if use_template:
-        resp, msg_type = bridge.dispatch_whatsapp_template_or_text(
-            conn,
-            to_phone=deal.customer_phone,
-            template_name=template_name,
-            language_code=language_code,
-            fallback_text=opening_text,
-        )
-        if msg_type == "template":
-            opening_text = f"[Template: {template_name} ({language_code})] — {deal.title}"
-    else:
-        resp = bridge.dispatch_whatsapp_text(
-            conn,
-            to_phone=deal.customer_phone,
-            message=opening_text,
-        )
-        msg_type = "text"
+    with dispatch_attempt(db, customer, "deal:" + deal.id):
+        if use_template:
+            resp, msg_type = bridge.dispatch_whatsapp_template_or_text(
+                conn,
+                to_phone=deal.customer_phone,
+                template_name=template_name,
+                language_code=language_code,
+                fallback_text=opening_text,
+            )
+            if msg_type == "template":
+                opening_text = f"[Template: {template_name} ({language_code})] — {deal.title}"
+        else:
+            resp = bridge.dispatch_whatsapp_text(
+                conn,
+                to_phone=deal.customer_phone,
+                message=opening_text,
+            )
+            msg_type = "text"
 
-    msg_id = bridge.accepted_id(resp)
+        msg_id = bridge.accepted_id(resp)
 
     out_msg = WhatsAppMessage(
         id=msg_id,

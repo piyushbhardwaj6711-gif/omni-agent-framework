@@ -1,4 +1,4 @@
-﻿"""Endpoints for customer-agent conversations (supports /conversations and /chat aliases)."""
+"""Endpoints for customer-agent conversations (supports /conversations and /chat aliases)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from api.middleware import get_tenant_context
+from application.chat_lock import ChatBusy
 from application.conversation_service import ConversationNotFound, conversation_service
 from application.workspace_suggestions import get_workspace_suggestions
 from auth.permissions import has_permission
@@ -122,9 +123,12 @@ def delete_conversation(
     tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, bool]:
     _require_conv_perm(tenant_ctx, "conversations:write", "Write permission required.")
-    deleted = conversation_service.delete_conversation(
-        ConversationId(conversation_id), tenant_id=tenant_ctx.tenant_id
-    )
+    try:
+        deleted = conversation_service.delete_conversation(
+            ConversationId(conversation_id), tenant_id=tenant_ctx.tenant_id
+        )
+    except ChatBusy as exc:
+        raise HTTPException(409, "This chat is still processing. Try deleting it again shortly.") from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return {"success": True}
@@ -152,7 +156,7 @@ def send_message(
         conv = conversation_service.start_conversation(tenant_id=tenant_ctx.tenant_id)
         cid = conv.id
 
-    actor_role = tenant_ctx.roles[0] if tenant_ctx.roles else None
+    actor_role = next((r for r in tenant_ctx.roles if has_permission(r, "connectors:configure")), (tenant_ctx.roles or ["viewer"])[0])
     actor_user_id = str(tenant_ctx.user_id) if tenant_ctx.user_id else None
     try:
         result = conversation_service.process_message(
@@ -162,13 +166,8 @@ def send_message(
             actor_role=actor_role,
             actor_user_id=actor_user_id,
         )
-    except TypeError:
-        result = conversation_service.process_message(
-            conversation_id=cid,
-            message_text=text,
-            tenant_id=tenant_ctx.tenant_id,
-            actor_role=actor_role,
-        )
+    except ChatBusy as exc:
+        raise HTTPException(409, "The previous reply is still processing. Please retry this message shortly.") from exc
     except ConversationNotFound as exc:
         raise HTTPException(404, "Conversation not found") from exc
     return _format_send_response(result)

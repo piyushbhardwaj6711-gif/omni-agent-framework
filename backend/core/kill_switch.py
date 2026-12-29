@@ -49,7 +49,7 @@ def looks_like_kill_switch_command(text: str) -> Optional[str]:
     """Return 'activate' or 'deactivate' if user explicitly issued an emergency stop/resume command."""
     if not text:
         return None
-    if _RESUME_CMD_RE.search(text):
+    if _RESUME_CMD_RE.fullmatch(re.sub(r"^please\s+", "", text.strip(" .!\t\r\n"), flags=re.I)):
         return "deactivate"
     if _KILL_CMD_RE.search(text):
         return "activate"
@@ -69,8 +69,7 @@ def is_kill_switch_active(db: Optional[Session], workspace_id: str) -> bool:
 
     if session is not None:
         try:
-            ws = session.get(Workspace, workspace_id)
-            active = bool(ws and getattr(ws, "ai_kill_switch", False))
+            active = bool(session.scalar(select(Workspace.ai_kill_switch).where(Workspace.id == workspace_id)))
             with _CACHE_LOCK:
                 if active:
                     _ACTIVE_WORKSPACES.add(workspace_id)
@@ -199,32 +198,10 @@ def activate_kill_switch(
                 rev.reason = "Cancelled by Emergency AI Kill Switch."
                 rev.decided_at = now
 
-            # 3. Pause WhatsApp Connection automation & ALL active AI conversations
-            conns = list(
-                session.scalars(
-                    select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == workspace_id)
-                )
-            )
-            for conn in conns:
-                if not conn.automation_paused:
-                    conn.automation_paused = True
-                    detail = (conn.status_details or "").strip()
-                    if not detail.startswith("[KS]"):
-                        conn.status_details = f"[KS]{detail}"[:255]
-
-            ai_convs = list(
-                session.scalars(
-                    select(WhatsAppConversation).where(
-                        WhatsAppConversation.workspace_id == workspace_id,
-                        WhatsAppConversation.status.in_(["active"]),
-                    )
-                )
-            )
-            for conv in ai_convs:
-                conv.handler_type = "kill_switch"
-                conv.status = "paused"
-                conv.updated_at = now
-                conversations_paused += 1
+            # The workspace flag gates every thread. Never overwrite manual or human state.
+            conversations_paused = session.scalar(select(func.count()).where(
+                WhatsAppConversation.workspace_id == workspace_id,
+                WhatsAppConversation.status == "active")) or 0
 
             # 4. Pause ALL pending / negotiating deals
             open_deals = list(
@@ -336,36 +313,7 @@ def deactivate_kill_switch(
             if ws is not None:
                 ws.ai_kill_switch = False
                 ws.ai_kill_switch_reason = ""
-            conns = list(
-                session.scalars(
-                    select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == workspace_id)
-                )
-            )
-            for conn in conns:
-                # Only clear automation_paused if we know it was not paused manually prior
-                # (keep automation_paused=True cleared on explicit kill-switch release? Safer:
-                #  leave connections tagged via status_details when kill switch paused them).
-                if (conn.status_details or "").startswith("[KS]"):
-                    conn.automation_paused = False
-                    conn.status_details = (conn.status_details or "")[4:].strip() or None
-                else:
-                    conn.automation_paused = False
-
-            # Restore threads that were specifically paused by the kill switch (leave manual/human pauses untouched)
-            ks_convs = list(
-                session.scalars(
-                    select(WhatsAppConversation).where(
-                        WhatsAppConversation.workspace_id == workspace_id,
-                        WhatsAppConversation.status == "paused",
-                        WhatsAppConversation.handler_type == "kill_switch",
-                    )
-                )
-            )
-            for conv in ks_convs:
-                conv.handler_type = "ai"
-                conv.status = "active"
-                conv.updated_at = now
-
+            # Existing manual, human and legacy pauses require explicit review.
             session.add(
                 AuthAuditLog(
                     id=f"aud-{uuid.uuid4().hex[:12]}",

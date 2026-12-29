@@ -1,4 +1,4 @@
-"""Sales Agent — conversational real-estate sales specialist for EstateIQ V0."""
+"""PONDO sales assistant with optional real-estate tools."""
 
 from __future__ import annotations
 
@@ -75,8 +75,8 @@ class SalesAgent(BaseAgent):
     def __init__(self, agent_id: str = "agent-sales-001") -> None:
         self._config = AgentConfig(
             id=AgentId(agent_id),
-            name="EstateIQ Sales Agent",
-            description="Autonomous sales agent specializing in Indian real estate discovery, qualification, and booking.",
+            name="PONDO Sales Agent",
+            description="Sales assistant for lead qualification, product questions, follow-ups and appointment requests.",
             capabilities=[
                 AgentCapability.PROPERTY_SEARCH,
                 AgentCapability.LEAD_QUALIFICATION,
@@ -84,9 +84,9 @@ class SalesAgent(BaseAgent):
                 AgentCapability.SITE_VISIT_BOOKING,
             ],
             instructions=(
-                "You are an expert, courteous Indian real-estate broker assistant. "
+                "You are a courteous sales assistant. Ask about the customer’s needs and suggest one useful next step. "
                 "You understand English, Hindi, and code-mixed Hinglish. "
-                "Always ground prices, BHK, and location in actual inventory. Never invent properties."
+                "Use only verified offers and prices. Use property tools only for real estate enquiries and ground BHK and location in inventory."
             ),
         )
 
@@ -130,6 +130,12 @@ class SalesAgent(BaseAgent):
             )
         nlu = rules_ai.extract_intent(message, context.customer_profile)
 
+        if not nlu.get("budget_lakhs") and not nlu.get("bhk") and not nlu.get("location"):
+            objection = voice.sales_objection(message, tone_info, {
+                "preferred_budget_lakhs": context.customer_profile.get("budget_max")})
+            if objection:
+                return AgentResponse(message=objection, metadata={"tone": tone_info, "intent": "OBJECTION"})
+
         # Only explicit user facts can change preferences or trigger a tool.
         # Merge NLU with existing context profile if previously discovered
         profile = dict(context.customer_profile)
@@ -139,9 +145,9 @@ class SalesAgent(BaseAgent):
             profile["bhk"] = nlu["bhk"]
         if nlu.get("budget_lakhs"):
             profile["budget_max"] = nlu["budget_lakhs"]
-            profile["budget_min"] = nlu["budget_lakhs"] * 0.85
-        if nlu.get("financing"):
-            profile["financing"] = True
+            profile.pop("budget_min", None)
+        if nlu.get("financing") is not None:
+            profile["financing"] = nlu["financing"]
 
         intent_type = nlu.get("intent_type", "GENERAL")
         actions_taken: list[str] = []
@@ -159,132 +165,60 @@ class SalesAgent(BaseAgent):
         # Flow 1: SITE VISIT BOOKING
         # -----------------------------------------------------------------
         if intent_type == "SITE_VISIT":
-            # The demo tool constructs a local object. There is no scheduling
-            # provider or staff confirmation behind it.
-            if context.tenant_id != DEMO_TENANT_ID or settings.is_production:
-                metadata["booking_status"] = "unconfirmed"
-                return AgentResponse(message=voice.localized(tone_info,
-                    "The visit is not booked. I can help draft a request for the team. Which property and time should I include?",
-                    "Visit abhi book nahi hui hai. Team ke liye request bana sakta hoon. Kaunsi property aur kya time likhun?",
-                    "विज़िट अभी बुक नहीं हुई है। टीम के लिए अनुरोध में कौन सी प्रॉपर्टी और समय लिखूँ?"),
-                    metadata=metadata)
-            booker_tool = tool_registry.get("site_visit_booker")
-            tool_ctx = {
-                "matched_properties": context.business_context.get("last_matched_properties", []),
-            }
-            res = booker_tool.execute(
-                {
-                    "lead_id": context.customer_profile.get("lead_id", "demo-lead-hero"),
-                    "time": "11:30 AM",
-                    "notes": "Customer requested site visit via conversation.",
-                },
-                tool_ctx,
-            )
-            actions_taken.append("booked_site_visit")
-            visit_data = res.data.get("site_visit", {})
-            metadata["site_visit"] = visit_data
+            metadata.update(booking_status="unconfirmed", needs_handoff=True)
+            return AgentResponse(message=voice.localized(tone_info,
+                "The visit is not booked. Which property and time should the team confirm?",
+                "Visit abhi book nahi hui hai. Kaunsi property aur kya time confirm karna hai?",
+                "विज़िट अभी बुक नहीं हुई है। कौन सी प्रॉपर्टी और समय टीम से तय करवाना है?"), metadata=metadata)
 
-            lead_update = {
-                "status": LeadStatus.QUALIFIED,
-                "notes_append": "Site visit scheduled for Saturday 11:30 AM.",
-                "has_site_visit": True,
-            }
-
-            metadata["simulated"] = True
-            reply = (
-                f"Demo only · Site Visit Confirmation simulation for {visit_data.get('scheduled_date')} "
-                f"at {visit_data.get('scheduled_time')}. No visit was booked with a property team."
-            )
-            suggestions = [
-                "EMI calculator details dikhao",
-                "Project brochure WhatsApp par bhejo",
-                "RERA registration details verify karo",
-            ]
-
-        # -----------------------------------------------------------------
-        # Flow 2: PROPERTY SEARCH (Hero demo scenario)
-        # -----------------------------------------------------------------
         elif intent_type == "PROPERTY_SEARCH":
             search_tool = tool_registry.get("property_search")
-            loc = profile.get("preferred_locations", [None])[0]
+            loc = (profile.get("preferred_locations") or [None])[0]
             bhk = profile.get("bhk")
             b_max = profile.get("budget_max")
             b_min = profile.get("budget_min")
 
-            # Execute search
-            search_res = search_tool.execute(
-                {
-                    "location": loc,
-                    "bhk": bhk,
-                    "budget_min": b_min,
-                    "budget_max": b_max,
-                    "limit": 3,
-                },
-                {},
-            )
-            matched_properties = search_res.data.get("properties", [])
-            # The search service ranks approximate matches. Respect the buyer's ceiling.
-            if b_max:
-                matched_properties = [p for p in matched_properties if p["price_lakhs"] <= b_max]
-            actions_taken.append(f"searched_properties_found_{len(matched_properties)}")
-
-            # Compute EMI for the top match
-            top_emi_info = None
-            if matched_properties:
-                top_prop = matched_properties[0]
-                price = top_prop["price_lakhs"]
-                # Assume 80% loan
-                loan_lakhs = price * 0.80
-                emi_res = calculate_emi(principal_lakhs=loan_lakhs, annual_rate=8.5, tenure_years=20)
-                top_emi_info = emi_res
-                metadata["emi_estimate"] = emi_res
-                actions_taken.append("calculated_emi_estimate")
-
-            # Score lead
-            scorer_tool = tool_registry.get("lead_scorer")
-            score_res = scorer_tool.execute(
-                {
-                    "customer_profile": {
-                        "budget_min": b_min or 70.0,
-                        "budget_max": b_max or 95.0,
-                        "preferred_locations": profile.get("preferred_locations", ["Baner"]),
-                        "financing": profile.get("financing", True),
-                        "bhk": bhk or 3,
-                        "timeline": "Immediate (Festive Season)",
-                    },
-                    "interaction_data": {
-                        "raw_text": message,
-                        "interaction_count": 2,
-                    },
-                },
-                {},
-            )
-            score_data = score_res.data
+            # Record only stated needs. This is a qualification score, not a
+            # prediction of closing probability or a claim about financial readiness.
+            score_data = tool_registry.get("lead_scorer").execute({
+                "customer_profile": profile, "interaction_data": {"raw_text": message},
+            }, {}).data
             metadata["score_data"] = score_data
-            actions_taken.append("evaluated_lead_score")
-
-            # Formulate structured lead update
+            actions_taken.append("evaluated_preferences")
+            qualified = bool(b_max and loc and bhk)
             lead_update = {
                 "customer_name": profile.get("name") or "Anonymous Lead",
                 "phone": profile.get("phone") or "",
-                "bhk_preference": bhk or 3,
-                "preferred_locations": profile.get("preferred_locations", ["Baner"]),
-                "budget_min": b_min or 75.0,
-                "budget_max": b_max or 92.0,
-                "financing_needed": profile.get("financing", True),
-                "score": int(score_data.get("score_breakdown", {}).get("overall", 87)),
-                "temperature": score_data.get("temperature", LeadTemperature.HOT.value),
-                "conversion_probability": score_data.get("conversion_probability", 0.83),
-                "status": LeadStatus.QUALIFIED,
+                "bhk_preference": bhk,
+                "preferred_locations": [loc] if loc else [],
+                "budget_max": b_max,
+                "financing_needed": profile.get("financing"),
+                "score": int(score_data["score_breakdown"]["overall"]),
+                "temperature": score_data["temperature"],
+                "status": LeadStatus.QUALIFIED if qualified else LeadStatus.NEW,
             }
-
+            if not qualified:
+                # Ask one question at a time. Do not suggest a city or price.
+                question = voice.discovery_question(tone_info, b_max, loc, bhk)
+                metadata["discovery_question"] = question
+                return AgentResponse(message=question, metadata=metadata, lead_update=lead_update,
+                                     actions_taken=["evaluated_preferences"])
+            search_res = search_tool.execute(
+                {"location": loc, "bhk": bhk, "budget_min": b_min, "budget_max": b_max, "limit": 3}, {"workspace_id": context.tenant_id})
+            matched_properties = [p for p in search_res.data.get("properties", [])
+                                  if p["price_lakhs"] is not None and p["price_lakhs"] <= b_max]
+            actions_taken.append(f"searched_properties_found_{len(matched_properties)}")
+            if matched_properties:
+                metadata["emi_estimate"] = calculate_emi(
+                    principal_lakhs=matched_properties[0]["price_lakhs"] * 0.8, annual_rate=8.5, tenure_years=20)
+                actions_taken.append("calculated_emi_estimate")
             metadata["sample_inventory"] = bool(search_res.data.get("sample_inventory"))
             if not search_res.success:
                 metadata["search_failed"] = True
                 return AgentResponse(message=voice.localized(tone_info,
                     "I couldn't check listings just now. Please try again later.",
                     "Abhi listings check nahi ho paayi. Thodi der baad try karein.",
-                    "अभी लिस्टिंग नहीं मिल पाईं। थोड़ी देर बाद कोशिश करें।"), metadata=metadata)
+                    "अभी लिस्टिंग नहीं मिल पाईं। थोड़ी देर बाद कोशिश करें।"), metadata=metadata, lead_update=lead_update)
             reply_lines = []
             if metadata["sample_inventory"]:
                 reply_lines.append(voice.localized(tone_info,
@@ -301,12 +235,12 @@ class SalesAgent(BaseAgent):
                 p_emi = calculate_emi(p["price_lakhs"] * 0.8, 8.5, 20)
                 monthly_emi_str = format_inr(p_emi["emi_monthly"])
                 price_str = format_lakhs(p["price_lakhs"])
-                area_str = f"{p['area_sqft']} sq.ft"
+                area_str = f" ({p['area_sqft']} sq.ft)" if p.get("area_sqft") else ""
 
                 reply_lines.append(
                     f"**{i}. {p['name']}** — {p['developer']}\n"
                     f"• **Location:** {p['address']['area']}, {p['address']['city']}\n"
-                    f"• **Price:** {price_str} ({area_str} | ₹{int(p['price_per_sqft']):,}/sq.ft)\n"
+                    f"• **Price:** {price_str}{area_str}\n"
                     f"• **Illustrative EMI:** {monthly_emi_str}/mo *(80% loan, 8.5% interest, 20-yr tenure)*\n"
                     f"• **Listed RERA ID:** `{p['rera_id']}`\n"
                     f"• **Key Highlights:** {', '.join(p['amenities'][:4])}\n"
@@ -366,7 +300,10 @@ class SalesAgent(BaseAgent):
         # Flow 4: GENERAL ASSISTANCE (Live Gemini when configured)
         # -----------------------------------------------------------------
         else:
-            reply = None
+            # A model cannot verify live business facts from a customer's words.
+            reply = _offline_unverified_answer(message, tone_info)
+            if reply:
+                return AgentResponse(message=reply, metadata=metadata)
             older_summary = str(context.business_context.get("older_history_summary") or "").strip()
             if use_gemini:
                 try:

@@ -123,7 +123,7 @@ _OFFICE_HOURS_CLAIM_RE = re.compile(
 )
 
 _RERA_STATUS_CLAIM_RE = re.compile(
-    r"\b(?:maharera\s+(?:portal\s+shows?|shows?)|"
+    r"\b(?:(?:maha)?rera[-\s]+(?:approved|registered|verified|compliant|active|valid)|maharera\s+(?:portal\s+shows?|shows?)|"
     r"rera\b.{0,55}\b(?:(?:is|appears?)\s+(?:currently\s+)?(?:active|valid|approved|registered|verified|compliant)|"
     r"still\s+valid|active\s+on|registered\s+(?:till|until)\s+20\d{2})|"
     r"registered\s+(?:till|until)\s+20\d{2}|"
@@ -352,7 +352,9 @@ def validate_ai_reply(
     if not text or not text.strip():
         return False, "empty"
 
-    evidence = f"{verified_context or ''}\n{tool_output or ''}".casefold()
+    # Customer statements, generated summaries and field names are never
+    # independent verification. Render verified details directly from records.
+
     asserted_text = _strip_negated_disclaimers(text)
 
     if FALSE_IDENTITY_RE.search(text):
@@ -366,25 +368,17 @@ def validate_ai_reply(
         if not (allow_handoff and not re.search(r"\b(?:call you|message you|sent|delivered|scheduled|booked|calendar invite|pass(?:ed)? your number|will reach out)\b", asserted_text, re.I)):
             if not (allow_schedule and re.search(r"\bscheduled\b", asserted_text, re.I)):
                 return False, "unsupported_action"
-    if _OFFICE_HOURS_CLAIM_RE.search(asserted_text) and "office_hours" not in evidence and "opening hours" not in evidence:
-        return False, "unverified_office_hours"
-    if _RERA_STATUS_CLAIM_RE.search(asserted_text) and "maharera_verified" not in evidence:
-        return False, "unverified_rera_status"
-    if _POSSESSION_CLAIM_RE.search(asserted_text) and "possession_date" not in evidence:
-        return False, "unverified_possession_date"
-    if _ACCESSIBILITY_CLAIM_RE.search(asserted_text):
-        # Only allow asserting ramps/accessibility if present in verified inventory/tool_output (not just user's wish!)
-        tool_str = str(tool_output or "").casefold()
-        if not any(k in tool_str for k in ("wheelchair", "ramp", "step-free", "step free")):
-            return False, "unverified_amenity"
-    if _BANK_RATE_CLAIM_RE.search(asserted_text) and "verified_rate" not in evidence:
-        return False, "unverified_bank_rate"
-    if _CHARGES_AND_DUTY_CLAIM_RE.search(asserted_text) and "stamp_duty_verified" not in evidence and "maintenance_verified" not in evidence:
-        return False, "unverified_charges"
-    for m_fee in _INVENTED_FEE_CLAIM_RE.finditer(asserted_text):
-        fee_num = m_fee.group(1).replace(",", "")
-        if fee_num and fee_num not in evidence.replace(",", "") and fee_num not in (customer_message or "").replace(",", ""):
-            return False, "unverified_charges"
+    for pattern, reason in (
+        (_OFFICE_HOURS_CLAIM_RE, "unverified_office_hours"),
+        (_RERA_STATUS_CLAIM_RE, "unverified_rera_status"),
+        (_POSSESSION_CLAIM_RE, "unverified_possession_date"),
+        (_ACCESSIBILITY_CLAIM_RE, "unverified_amenity"),
+        (_BANK_RATE_CLAIM_RE, "unverified_bank_rate"),
+        (_CHARGES_AND_DUTY_CLAIM_RE, "unverified_charges"),
+        (_INVENTED_FEE_CLAIM_RE, "unverified_charges"),
+    ):
+        if pattern.search(asserted_text):
+            return False, reason
     if check_language and customer_message and has_language_mismatch(text, customer_message):
         return False, "language_mismatch"
     return True, None

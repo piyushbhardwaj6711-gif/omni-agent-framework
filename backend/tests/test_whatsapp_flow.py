@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import sys
+from unittest.mock import patch
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -251,11 +252,16 @@ def test_whatsapp_end_to_end_flow():
         # Test Embedded Signup complete with test OAuth code
         es_complete = client.post(
             "/api/connectors/whatsapp/embedded-signup/complete",
-            json={"code": "test_code_es_001", "waba_id": "WABA_ES_01"},
+            json={"code": "test_code_es_001", "waba_id": "WABA_ES_01",
+                  "state_nonce": good_phone.json()["state_nonce"]},
             headers=headers,
         )
         assert es_complete.status_code == 200, es_complete.text
         assert es_complete.json()["connected"] is True
+        replay = client.post("/api/connectors/whatsapp/embedded-signup/complete",
+            json={"code":"test_code_es_001", "waba_id":"WABA_ES_01",
+                  "state_nonce":good_phone.json()["state_nonce"]}, headers=headers)
+        assert replay.status_code == 400 and "invalid_oauth_state" in replay.text, replay.text
 
         # 2. Connect WhatsApp with explicit app_secret for webhook signature testing
         print("  [STEP 2] Testing /connect & Agent Catalog availability...")
@@ -303,11 +309,12 @@ def test_whatsapp_end_to_end_flow():
         # 4. Invalid webhook signature MUST NOT process message
         print("  [STEP 4] Testing invalid webhook signature rejection...")
         bad_raw = _make_webhook("PHONE_998877", "919822001122", "wamid.bad_sig_001", "Hello")
-        client.post(
+        rejected = client.post(
             "/api/connectors/whatsapp/webhook",
             content=bad_raw,
             headers={"Content-Type": "application/json", "X-Hub-Signature-256": "sha256=deadbeef"},
         )
+        assert rejected.status_code == 403
         s_check = open_session()
         try:
             assert s_check.query(WhatsAppMessage).filter_by(id="wamid.bad_sig_001").first() is None
@@ -747,9 +754,10 @@ def test_personal_whatsapp_bridge_flow():
             "qrDataUrl": "data:image/png;base64,FAKEQR",
             "displayPhoneNumber": "+919876543210",
         }
+        device_linked = False
         wa_bridge.get_session_status = lambda w: {
             "workspaceId": w,
-            "status": "connected",
+            "status": "connected" if device_linked else "pairing_ready",
             "pairingCode": None,
             "qrDataUrl": None,
             "displayPhoneNumber": "+919876543210",
@@ -776,13 +784,14 @@ def test_personal_whatsapp_bridge_flow():
             assert mid_status.status_code == 200
             assert mid_status.json()["connected"] is False
 
+            device_linked = True
             poll = client.get("/api/connectors/whatsapp/bridge/status", headers=headers)
             assert poll.status_code == 200
             assert poll.json()["connected"] is True
 
             ws_status = client.get("/api/connectors/whatsapp/status", headers=headers)
             assert ws_status.status_code == 200
-            assert ws_status.json()["connected"] is True
+            assert ws_status.json()["connected"] is True, ws_status.text
             assert ws_status.json()["transport"] == "wa_web_bridge"
 
             # Deal outreach routes as personal text even if use_template=True
@@ -846,6 +855,10 @@ def test_personal_whatsapp_bridge_flow():
             disc = client.post("/api/connectors/whatsapp/disconnect", headers=headers)
             assert disc.status_code == 200
             assert disconnected_called == [ws_id]
+            # Device still reports "connected" after unlink. Neither poll can revive it.
+            for suffix in ("bridge/status", "status"):
+                stale = client.get("/api/connectors/whatsapp/" + suffix, headers=headers)
+                assert stale.status_code == 200 and stale.json()["connected"] is False, stale.text
     finally:
         wa_bridge.start_session = orig_start
         wa_bridge.get_session_status = orig_status
@@ -854,6 +867,7 @@ def test_personal_whatsapp_bridge_flow():
         settings.whatsapp_bridge_secret = orig_secret
 
 
+@patch("connectors.whatsapp.bridge.list_contacts", new=lambda *a, **kw: [])
 def test_chat_agent_whatsapp_commander():
     print("  [CHAT-WA 0] Testing Ordering AI Agent in Web Chat -> Connected WhatsApp Negotiation...")
     from connectors.whatsapp import bridge as wa_bridge
@@ -985,6 +999,8 @@ def test_chat_agent_whatsapp_commander():
         settings.whatsapp_bridge_secret = orig_secret
 
 
+@patch("connectors.whatsapp.bridge.list_contacts", new=lambda *a, **kw: [])
+@patch("connectors.whatsapp.bridge.get_recent_history", new=lambda *a, **kw: [])
 def test_single_thread_task_asking_and_deescalation():
     print("  [SINGLE-THREAD + TASK + DE-ESC] Testing Single Conversation, Multi-Turn Asking, and De-escalation...")
     from connectors.whatsapp import bridge as wa_bridge
@@ -1204,6 +1220,7 @@ def test_single_thread_task_asking_and_deescalation():
         settings.whatsapp_bridge_secret = orig_secret
 
 
+@patch("connectors.whatsapp.bridge.list_contacts", new=lambda *a, **kw: [])
 def test_schedules_self_reminders_reports_and_chat_history():
     print("  [SCHED + REPORT + CHAT-HIST] Testing Scheduling (11 AM / Recurring), Self-Reminders, Customer Reports & Previous Chats...")
     from application.conversation_service import conversation_service
@@ -1398,6 +1415,7 @@ def test_schedules_self_reminders_reports_and_chat_history():
         settings.whatsapp_bridge_secret = orig_secret
 
 
+@patch("connectors.whatsapp.bridge.list_contacts", new=lambda *a, **kw: [])
 def test_kill_switch_suggestions_and_tone():
     print("  [KILL-SWITCH + SUGGESTIONS + TONE] Testing Global AI Kill Switch across all conditions, Previous-Task Suggestions & Tone Adaptation...")
     from ai.tone import detect_user_tone

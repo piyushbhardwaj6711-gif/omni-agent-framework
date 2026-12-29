@@ -6,6 +6,8 @@ import type { WhatsAppStatus, WhatsAppTemplateItem } from '../../services/connec
 interface Batch {
   id: string;
   filename: string;
+  goal?: string | null;
+  reminder_hours?: number | null;
   state: 'preview' | 'imported' | 'running' | 'paused' | 'complete';
   created_at: string;
   phone_column: string;
@@ -18,6 +20,7 @@ interface Row {
   fields: Record<string, string>;
   status: string;
   no_reply: boolean;
+  reminder?: { state: string; due_at: string } | null;
   error?: string;
 }
 interface Detail extends Batch {
@@ -54,9 +57,31 @@ const statusBadgeClass = (s: string) => {
   return 'border-bronze bg-canvas-soft text-ivory-muted';
 };
 
+const nameColumns = ['name', 'fullname', 'customername', 'clientname', 'contactname', 'firstname'];
+const normalizeHeader = (h: string) => h.toLowerCase().replace(/[\W_]/g, '');
+function sheetName(fields: Record<string, string>) {
+  for (const alias of nameColumns) {
+    const key = Object.keys(fields).find(h => normalizeHeader(h) === alias && fields[h]);
+    if (key) return fields[key].trim();
+  }
+  return '';
+}
 function preview(pattern: string, row: Row) {
-  return pattern.replace(/{{\s*([^{}]+?)\s*}}/g, (_, key: string) =>
-    row.fields[key.trim()] || '[Missing ' + key.trim() + ']');
+  return pattern.replace(/{{\s*([^{}]+?)\s*}}/g, (_, key: string) => {
+    const token = key.trim().toLowerCase();
+    if (token === 'name|there') return sheetName(row.fields) || 'there';
+    const column = Object.keys(row.fields).find(h => h.toLowerCase() === token);
+    return (column ? row.fields[column] : token === 'name' ? sheetName(row.fields) : '') || '[Missing ' + key.trim() + ']';
+  });
+}
+function starter(goal: string, headers: string[]) {
+  const greeting = headers.some(h => nameColumns.includes(normalizeHeader(h))) ? 'Hi {{name|there}}, ' : 'Hi, ';
+  if (/pondo/i.test(goal)) return greeting + 'PONDO helps teams spot unanswered WhatsApp leads and review follow-ups. Would you like a quick demo?';
+  if (/visit/i.test(goal)) return greeting + 'would you like to arrange a visit? What day works for you?';
+  if (/call/i.test(goal)) return greeting + 'would a quick call help? What time works for you?';
+  if (/demo/i.test(goal)) return greeting + 'would you like a quick demo? What would you most like to see?';
+  if (/details/i.test(goal)) return greeting + 'which details would help you decide?';
+  return greeting + 'what are you looking for, and how can we help?';
 }
 
 export default function BatchPanel({
@@ -81,7 +106,9 @@ export default function BatchPanel({
   onOffsetChange?: (next: number) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
-  const currentFile = useRef<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [notice, setNotice] = useState('');
   const locked = useRef(false);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [tableScrollCue, setTableScrollCue] = useState({ hasOverflow: false, canLeft: false, canRight: false });
@@ -107,8 +134,11 @@ export default function BatchPanel({
     if (onOffsetChange) onOffsetChange(resolved);
     else setUncontrolledOffset(resolved);
   };
+  const [goalDraft, setGoalDraft] = useState('');
+  const [editingGoal, setEditingGoal] = useState(false);
   const [pattern, setPattern] = useState('');
   const [tpl, setTpl] = useState('');
+  const [reminderHours, setReminderHours] = useState(0);
   const [consent, setConsent] = useState(false);
   const [local, setLocal] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -162,10 +192,15 @@ export default function BatchPanel({
   };
 
   const select = (next: string) => {
+    setRemoving(false);
+    setNotice('');
     setBatch(null);
     setFilter('');
     setOffset(0);
     setConsent(false);
+    setReminderHours(0);
+    setGoalDraft('');
+    setEditingGoal(false);
     setPattern('');
     setTpl('');
     setLoadError('');
@@ -173,16 +208,48 @@ export default function BatchPanel({
     setId(next);
   };
 
-  const upload = (file: File, column = '', india = local) => run(async () => {
-    setConsent(false);
+  const upload = (file: File) => run(async () => {
     if (file.size === 0 || file.size > 5 * 1024 * 1024) throw new Error('Choose a non-empty file up to 5 MB.');
-    const params = new URLSearchParams({ filename: file.name, phone_column: column, local_india: String(india) });
+    const params = new URLSearchParams({ filename: file.name, local_india: String(local) });
     const result = await api.whatsappBatch<Batch>('/preview?' + params, { method: 'POST', body: file });
-    const remapping = file === currentFile.current;
-    currentFile.current = file;
     select(result.id);
-    if (remapping) { setPattern(pattern); setTpl(tpl); }
-    setLocal(india);
+    setVersion(v => v + 1);
+  });
+
+  const remap = (phone_column: string, local_india: boolean) => run(async () => {
+    await api.whatsappBatch('/' + id + '/mapping', {
+      method: 'POST', body: JSON.stringify({ phone_column, local_india }),
+    });
+    setConsent(false);
+    setFilter('');
+    setOffset(0);
+    setVersion(v => v + 1);
+  });
+
+  const removeFile = () => run(async () => {
+    await api.whatsappBatch('/' + id, { method: 'DELETE' });
+    setList(items => items.filter(item => item.id !== id));
+    select('');
+    setNotice('File removed. Saved contacts and chat history are unchanged.');
+    setVersion(v => v + 1);
+  });
+
+  const chooseFile = (accept: string) => {
+    if (!fileInput.current) return;
+    fileInput.current.accept = accept;
+    fileInput.current.click();
+  };
+
+  const saveGoal = () => run(async () => {
+    const result = await api.whatsappBatch<Batch>(`/${id}/goal`, {
+      method: 'POST', body: JSON.stringify({ goal: goalDraft.trim() }),
+    });
+    setBatch(old => old?.id === result.id ? { ...old, ...result } : old);
+    if (batch && !tpl && (!pattern.trim() || pattern === starter(batch.goal || '', batch.headers))) {
+      setPattern(starter(goalDraft, batch.headers));
+    }
+    setEditingGoal(false);
+    setConsent(false);
     setVersion(v => v + 1);
   });
 
@@ -191,7 +258,7 @@ export default function BatchPanel({
     if (action === 'start' && tpl && !template) throw new Error('Choose an available approved template.');
     const result = await api.whatsappBatch<Batch>(`/${id}/${action}`, {
       method: 'POST',
-      body: action === 'start' ? JSON.stringify({ pattern, consent, template: template?.name, language: template?.language }) : undefined,
+      body: action === 'start' ? JSON.stringify({ pattern, consent, reminder_hours: reminderHours || null, goal: batch?.goal, template: template?.name, language: template?.language }) : undefined,
     });
     setBatch(old => old ? { ...old, ...result } : old);
     setFilter('');
@@ -279,35 +346,84 @@ export default function BatchPanel({
           </div>
           <div className="flex max-w-full flex-wrap gap-2">
             <select className={field + ' sm:max-w-80'} aria-label="Recent batches" value={id} disabled={busy}
-              onChange={e => { currentFile.current = null; select(e.target.value); }}>
+              onChange={e => select(e.target.value)}>
               <option value="">New upload</option>
               {list.map(item => <option value={item.id} key={item.id}>{item.filename} · {item.state} · {new Date(item.created_at + 'Z').toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</option>)}
             </select>
-            {id && <button className={button} disabled={busy} onClick={() => fileInput.current?.click()}><Upload size={15} />New file</button>}
+            {id && <button className={button} disabled={busy} onClick={() => select('')}><Upload size={15} />New file</button>}
+            {batch && <button className={button} disabled={busy} onClick={() => setRemoving(true)}>Remove file</button>}
           </div>
         </div>
-        <input ref={fileInput} type="file" className="hidden" accept=".csv,.xlsx,.xls" aria-label="Upload contacts"
+        {notice && <p role="status" className="text-sm">{notice}</p>}
+        {removing && batch && <div role="alert" className="space-y-3 rounded-xl border border-bronze bg-canvas-overlay p-4">
+          <p className="break-words font-semibold">Remove {batch.filename}?</p>
+          <p>This removes the sheet and its report, and cancels unsent campaign messages and reminders. Saved contacts, chat history and past review decisions stay.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} className={button} onClick={() => setRemoving(false)}>Keep file</button>
+            {batch.state === 'running'
+              ? <button type="button" disabled={busy} className={button} onClick={() => void change('pause')}>Pause before removing</button>
+              : <button type="button" disabled={busy} className={primary} onClick={() => void removeFile()}>Confirm removal</button>}
+          </div>
+        </div>}
+        <input ref={fileInput} type="file" className="hidden" accept=".csv,.xlsx,.xls,.pdf,.txt,.tsv" aria-label="Upload contacts"
           onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file); }} />
         {(!ready || !connection) && <p className="rounded-xl border border-bronze bg-canvas-soft p-3 text-xs" role="status">
           {connection?.connected ? 'Resume automation to send messages.' : 'Link WhatsApp in Connectors to send. You can still save contacts.'}
         </p>}
         {(error || loadError) && <p role="alert" className="break-words rounded-xl border border-danger-200 bg-danger-100 px-4 py-3 text-danger-700">{error || loadError}</p>}
         {!id ? (
-          <div className="rounded-2xl border border-dashed border-bronze bg-canvas-overlay px-4 py-10 text-center">
+          <div className={'rounded-2xl border-2 border-dashed px-4 py-10 text-center ' + (dragging ? 'border-brand-500 bg-brand-100' : 'border-bronze bg-canvas-overlay')}
+            onDragOver={e => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+            onDrop={e => {
+              e.preventDefault();
+              setDragging(false);
+              if (busy) return;
+              if (e.dataTransfer.files.length !== 1) { setError('Drop one contact file at a time.'); return; }
+              void upload(e.dataTransfer.files[0]);
+            }}>
             <FileSpreadsheet className="mx-auto mb-4 text-brand-600" size={34} />
-            <h3 className="font-semibold">Upload a contact list</h3>
-            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-ivory-muted">
-              Use a header row with phone, name and any custom columns. Include country codes. Only the first worksheet is read.
+            <h3 className="text-base font-semibold">{dragging ? 'Drop to preview contacts' : 'Drag and drop an Excel or CSV file'}</h3>
+            <p className="mx-auto mt-2 max-w-lg text-sm text-ivory-muted">
+              Use Name and Number columns in either order. Names are optional. Include the country code or choose +91 below.
             </p>
-            <button type="button" className={primary + ' mt-5'} disabled={busy} onClick={() => fileInput.current?.click()}>
-              {busy ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}{busy ? 'Reading file…' : 'Choose file'}
-            </button>
-            <p className="mt-3 text-xs text-ivory-muted">XLSX, XLS or UTF-8 CSV · 5 MB · 10,000 contacts</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button type="button" className={primary} disabled={busy} onClick={() => chooseFile('.xlsx,.xls')}>
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <FileSpreadsheet size={16} />}Choose Excel</button>
+              <button type="button" className={button} disabled={busy} onClick={() => chooseFile('.csv,text/csv')}>Choose CSV</button>
+              <button type="button" className={button} disabled={busy} onClick={() => chooseFile('.pdf,.txt,.tsv')}>PDF, TXT or TSV</button>
+            </div>
+            <p className="mt-3 text-xs text-ivory-muted">XLSX, XLS, CSV, TSV, TXT or text-based PDF · 5 MB · 10,000 contacts</p>
             <label className="mt-3 inline-flex min-h-11 items-center gap-2 text-xs"><input type="checkbox" checked={local} disabled={busy}
               onChange={e => setLocal(e.target.checked)} />Use +91 for 10-digit Indian mobile numbers</label>
           </div>
         ) : !batch ? <p role="status">Loading contacts…</p> : (
           <>
+            {draft && (!batch.goal || editingGoal) ? (
+              <form className="space-y-3 rounded-2xl border border-brand-500/50 bg-canvas-overlay p-4" onSubmit={e => { e.preventDefault(); void saveGoal(); }}>
+                <label htmlFor="campaign-goal" className="block text-base font-semibold">What should this campaign achieve?</label>
+                <p className="text-sm text-ivory-muted">Choose a goal or describe it below. This guides replies privately. Saving it sends nothing.</p>
+                <div className="flex flex-wrap gap-2">
+                  {['Qualify leads', 'Book a demo', 'Ask for a callback time', 'Share verified details', 'Arrange a visit', 'Book a PONDO demo'].map(goal =>
+                    <button type="button" key={goal} className={button} aria-pressed={goal === goalDraft}
+                      disabled={busy} onClick={() => setGoalDraft(goal)}>{goal}</button>)}
+                </div>
+                <textarea id="campaign-goal" className={field} maxLength={500} rows={2} value={goalDraft}
+                  disabled={busy} onChange={e => setGoalDraft(e.target.value)}
+                  placeholder="Find out which teams want a product demo this week" />
+                <p className="text-xs text-ivory-muted">Discounts and special terms pause the chat for your decision. No holding message goes to the customer.</p>
+                <button type="submit" className={primary} disabled={busy || goalDraft.trim().length < 3}>
+                  {busy ? 'Saving…' : 'Save goal and continue'}
+                </button>
+              </form>
+            ) : batch.goal ? (
+              <div className="rounded-xl border border-bronze bg-canvas-overlay p-3 text-sm break-words">
+                <span className="font-semibold">Campaign goal</span>
+                <p>{batch.goal}</p>
+                {draft && <button className={button + ' mt-2'} disabled={busy}
+                  onClick={() => { setEditingGoal(true); setGoalDraft(batch.goal || ''); }}>Edit goal</button>}
+              </div>
+            ) : null}
             {/* Compact Step Summary on mobile/390px, full 3-step cards on tablet/desktop */}
             <div className="sm:hidden rounded-xl border border-bronze bg-canvas-overlay px-3.5 py-2.5 text-sm">
               <span className="font-semibold text-ivory">
@@ -340,11 +456,11 @@ export default function BatchPanel({
               </li>
               <li className={`rounded-xl border p-3 ${!draft ? 'border-success-600/45 bg-success-100/55' : 'border-bronze bg-canvas-overlay'}`}>
                 <span className="font-bold text-ivory block">
-                  3. {personal ? 'Stage for Individual Review' : 'Queue Campaign Delivery'}
+                  3. {personal ? 'Save contacts only' : 'Review and Approve Openings'}
                 </span>
                 <span className="text-ivory-muted mt-0.5 block">
                   {personal
-                    ? 'Drafts wait in Review messages — nothing sends until approved.'
+                    ? 'Bulk messaging requires Meta Cloud API.'
                     : 'Only valid opted-in contacts are queued.'}
                 </span>
               </li>
@@ -383,16 +499,17 @@ export default function BatchPanel({
               ) : null}
               {batch.state === 'preview' && <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
                 <label className="max-w-full font-medium text-ivory">Phone column
-                  <select className={field + ' mt-1'} value={batch.phone_column} disabled={busy || !currentFile.current}
-                    onChange={e => currentFile.current && void upload(currentFile.current, e.target.value, batch.local_india)}>
+                  <select className={field + ' mt-1'} value={batch.phone_column} disabled={busy}
+                    onChange={e => void remap(e.target.value, batch.local_india)}>
                     {!batch.phone_column && <option value="" disabled>Choose the phone column</option>}
                     {batch.headers.map(h => <option key={h}>{h}</option>)}
                   </select>
                 </label>
                 <label className="inline-flex min-h-11 items-center gap-2 font-medium text-ivory"><input type="checkbox" checked={batch.local_india}
-                  disabled={busy || !currentFile.current} onChange={e => currentFile.current && void upload(currentFile.current, batch.phone_column, e.target.checked)} />
+                  disabled={busy || !batch.phone_column} onChange={e => void remap(batch.phone_column, e.target.checked)} />
                   Use +91 for 10-digit Indian mobile numbers</label>
-                {!currentFile.current && <p className="text-ivory-muted">Upload the file again to change column settings.</p>}
+                {!batch.phone_column && <p role="status">Select the column with phone numbers to validate this sheet.</p>}
+                {batch.phone_column && !valid && !batch.local_india && <p role="status">For Indian numbers without a country code, select +91 above. You don’t need to upload again.</p>}
               </div>}
               <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by status">
                 {['', ...statuses].map(s => <button key={s} className={button + (filter === s ? ' bg-canvas-raised font-semibold ring-1 ring-brand-500' : '')}
@@ -412,14 +529,19 @@ export default function BatchPanel({
               {batch.phone_column ? 'No valid contacts found. Check the phone column, country codes, or row errors below, then re-upload.'
                 : 'Select the column that contains recipients’ WhatsApp numbers before saving or sending.'}
             </p>}
-            {draft && valid > 0 && (
+            {!draft && batch.reminder_hours && <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span>One reminder after {batch.reminder_hours} hours without a reply. Each draft needs your approval.</span>
+              <button className={button} type="button" onClick={onReview}>Review messages</button>
+            </div>}
+            {personal && <p role="status">Import only. Personal WhatsApp cannot send campaigns. Connect Meta Cloud API for opted-in outreach.</p>}
+            {draft && !personal && valid > 0 && batch.goal && !editingGoal && (
               <div className="space-y-3 rounded-2xl border border-bronze bg-canvas-overlay p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-bold uppercase tracking-wider text-brand-800 block">
                       Stage 2 &amp; 3 · Personalize, Confirm Opt-In &amp; {personal ? 'Prepare for Review' : 'Queue'}
                     </span>
-                    <label htmlFor="batch-pattern" className="font-semibold text-base text-ivory">{tpl ? 'Template body variables' : 'Personalized message'}</label>
+                    <label htmlFor="batch-pattern" className="font-semibold text-base text-ivory">{tpl ? 'Template body variables' : 'Opening message'}</label>
                   </div>
                   {connection?.transport !== 'wa_web_bridge' &&
                     <select className={field + ' sm:max-w-64'} aria-label="Message type" disabled={busy} value={tpl}
@@ -429,18 +551,38 @@ export default function BatchPanel({
                     </select>}
                 </div>
                 <p className="text-xs leading-relaxed text-ivory-muted">{tpl ? 'Select columns in the approved body parameter order. Leave empty for a template without variables.'
-                  : connection?.transport === 'wa_web_bridge' ? 'Insert spreadsheet columns to personalize messages. Preparing moves only valid opted-in contacts into Review messages for manual one-by-one approval — no messages send automatically.' : 'For Meta outreach outside the reply window, select an approved template.'}</p>
+                  : connection?.transport === 'wa_web_bridge' ? 'Edit this draft once. Names fill in automatically when available. You approve each opening in Review messages.' : 'Review the openings below before approving delivery. Outside the reply window, choose an approved Meta template.'}</p>
+                {!tpl && <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button type="button" className={button} disabled={busy} onClick={() => setPattern(starter(batch.goal || '', batch.headers))}>Use suggested opening</button>
+                  {pattern.includes('{{name|there}}') && <span>A blank name becomes “Hi there”.</span>}
+                </div>}
                 <textarea id="batch-pattern" rows={2} className={field} maxLength={4096} value={pattern} disabled={busy}
                   placeholder={tpl ? '{{name}} {{city}}' : 'Hi {{name}}, …'} onChange={e => setPattern(e.target.value)} />
                 <div className="flex flex-wrap gap-1.5">
                   {batch.headers.map(h => <button key={h} type="button" disabled={busy} className={button + ' max-w-full break-all bg-canvas-soft'}
                     onClick={() => setPattern(old => old + (old && !old.endsWith(' ') ? ' ' : '') + '{{' + h + '}}')}>{'{{' + h + '}}'}</button>)}
                 </div>
+                {!tpl && pattern && batch.rows.some(row => row.status === 'valid') && (
+                  <p className="rounded-xl bg-canvas-soft p-3 text-sm break-words"><strong>Example for this sheet</strong><br />
+                    {preview(pattern, batch.rows.find(row => row.status === 'valid')!)}
+                  </p>
+                )}
+                <fieldset className="space-y-2 rounded-xl border border-bronze-faint p-3" disabled={busy}>
+                  <legend className="px-1 text-sm font-semibold">Should I prepare a reminder if someone doesn’t reply?</legend>
+                  <select aria-label="Reminder timing" className={field} value={reminderHours}
+                    onChange={e => setReminderHours(Number(e.target.value))}>
+                    <option value={0}>No reminder</option>
+                    {(personal ? [4, 12, 24, 48, 72] : [4, 12]).map(hours =>
+                      <option key={hours} value={hours}>Yes, after {hours} hours</option>)}
+                  </select>
+                  <p className="text-xs text-ivory-muted">One draft per unanswered contact. You approve each message in Review messages. A reply or opt-out cancels it.</p>
+                  {!personal && <p className="text-xs text-ivory-muted">Meta requires a recent incoming message for these drafts. Outside that window, use an approved template.</p>}
+                </fieldset>
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bronze-faint bg-canvas-soft p-3">
                   <label className="inline-flex min-h-11 items-center gap-2 text-xs font-medium text-ivory cursor-pointer"><input type="checkbox" checked={consent} disabled={busy}
                     onChange={e => setConsent(e.target.checked)} className="h-4 w-4 accent-brand-600" />I confirm these recipients opted in to WhatsApp messages (duplicate/invalid rows remain excluded).</label>
                   <button className={primary} disabled={busy || !!loadError || !ready || !consent || (!tpl && !pattern.trim())} onClick={() => void change('start')}>
-                    <Send size={15} />{busy ? 'Please wait…' : personal ? `Prepare ${valid} for review (no auto-send)` : `Queue ${valid} ${valid === 1 ? 'message' : 'messages'}`}
+                    <Send size={15} />{busy ? 'Please wait…' : personal ? `Prepare ${valid} for review (no auto-send)` : `Approve and queue ${valid} ${valid === 1 ? 'message' : 'messages'}`}
                   </button>
                 </div>
               </div>
@@ -473,6 +615,7 @@ export default function BatchPanel({
                         </span>
                       </div>
 
+                      {row.reminder && <div className="text-xs text-ivory-muted">Reminder · {row.reminder.state}</div>}
                       {row.error && (
                         <p
                           className={`rounded-lg border px-3 py-2 text-sm font-medium whitespace-normal break-words ${
@@ -512,7 +655,7 @@ export default function BatchPanel({
                       {row.no_reply && (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-sm text-ivory-muted">
                           <span>No reply yet</span>
-                          {batch.personal && (
+                          {batch.personal && !row.reminder && (
                             <button className={button} disabled={busy} onClick={() => void followUp(row)}>
                               Draft follow-up
                             </button>
@@ -587,8 +730,9 @@ export default function BatchPanel({
                             {statusLabel(row.status)}
                           </span>
                           {row.no_reply && <div className="text-xs text-ivory-muted">No reply yet
-                            {batch.personal && <button className={button + ' mt-2'} disabled={busy} onClick={() => void followUp(row)}>Draft follow-up</button>}
+                            {batch.personal && !row.reminder && <button className={button + ' mt-2'} disabled={busy} onClick={() => void followUp(row)}>Draft follow-up</button>}
                           </div>}
+                          {row.reminder && <div className="text-xs text-ivory-muted">Reminder · {row.reminder.state}</div>}
                           {row.error && (
                             <p className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-normal break-words ${
                               row.status === 'duplicate'

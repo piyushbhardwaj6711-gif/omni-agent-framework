@@ -126,6 +126,20 @@ def init_db() -> None:
     # Import models so every table is registered on ``Base.metadata``.
     from db import models  # noqa: F401
 
+    if settings.is_production:
+        from sqlalchemy import inspect
+        for table, column in (("whatsapp_signup_states", "expires_at"), ("workspaces", "tenant_restricted"), ("whatsapp_customers", "unknown_delivery_id")):
+            if not inspect(engine).has_table(table) or column not in {c["name"] for c in inspect(engine).get_columns(table)}:
+                raise RuntimeError("Apply alembic upgrade head before serving traffic.")
+        if not inspect(engine).has_table("inbound_turns") or not {
+            "lease_token", "lease_until", "dispatch_state"
+        } <= {c["name"] for c in inspect(engine).get_columns("inbound_turns")}:
+            raise RuntimeError("Apply alembic upgrade head before serving traffic.")
+        return
+    from sqlalchemy import inspect
+    if inspect(engine).has_table("sales_leads") or (inspect(engine).has_table("workspaces")
+            and "broker_alert_email" not in {c["name"] for c in inspect(engine).get_columns("workspaces")}):
+        raise RuntimeError("Upgrade this installation with alembic upgrade head before starting.")
     Base.metadata.create_all(bind=engine)
     _ensure_additive_columns(engine)
     _seed_demo_workspace()
@@ -143,9 +157,31 @@ def _ensure_additive_columns(engine: Engine) -> None:
             return f"ALTER TABLE [{table}] ADD [{col_name}] {mssql_type}"
         return f"ALTER TABLE {table} ADD COLUMN {col_name} {sqlite_type}"
 
+    for table, column, kind in (("whatsapp_customers", "unknown_delivery_id", "VARCHAR(128)"),
+                                ("inbound_turns", "lease_token", "VARCHAR(32)"),
+                                ("inbound_turns", "lease_until", "DATETIME"),
+                                ("inbound_turns", "dispatch_state", "VARCHAR(20)"),
+                                ("wa_batches", "goal", "NVARCHAR(500)"),
+                                ("whatsapp_conversations", "operator_message_id", "VARCHAR(128)")):
+        if table in inspector.get_table_names() and column not in {c["name"] for c in inspector.get_columns(table)}:
+            with engine.begin() as conn:
+                sql_type = "TIMESTAMP" if kind == "DATETIME" else "TEXT"
+                conn.execute(text(_add_column_sql(table, column, sql_type, kind + " NULL")))
+
+    if "wa_batches" in inspector.get_table_names() and not any(
+            c["name"] == "reminder_hours" for c in inspector.get_columns("wa_batches")):
+        with engine.begin() as conn:
+            conn.execute(text(_add_column_sql("wa_batches", "reminder_hours", "INTEGER", "INT NULL")))
+
+    if "business_answers" in inspector.get_table_names():
+        if not any(c["name"] == "retrieval" for c in inspector.get_columns("business_answers")):
+            with engine.begin() as conn:
+                conn.execute(text(_add_column_sql("business_answers", "retrieval", "JSON", "NVARCHAR(MAX) NULL")))
+
     if "workspaces" in inspector.get_table_names():
         ws_existing = {col["name"] for col in inspector.get_columns("workspaces")}
         ws_additions = {
+            "tenant_restricted": ("BOOLEAN NOT NULL DEFAULT FALSE", "BIT NOT NULL DEFAULT 0"),
             "ai_kill_switch": ("BOOLEAN NOT NULL DEFAULT 0", "BIT NOT NULL DEFAULT 0"),
             "ai_kill_switch_at": ("DATETIME", "DATETIME NULL"),
             "ai_kill_switch_by": ("VARCHAR(64)", "VARCHAR(64) NULL"),

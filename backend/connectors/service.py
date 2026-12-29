@@ -17,6 +17,7 @@ from connectors.catalog import (
     ConnectorManifest,
 )
 from connectors.schemas import ConnectorOut
+from config.settings import settings
 from db.models import WhatsAppConnection
 
 
@@ -83,7 +84,8 @@ def _to_out(
 def list_connectors(
     db: Optional[Session] = None, workspace_id: Optional[str] = None
 ) -> list[ConnectorOut]:
-    return [_to_out(manifest, db=db, workspace_id=workspace_id) for manifest in CONNECTORS]
+    return [_to_out(manifest, db=db, workspace_id=workspace_id) for manifest in CONNECTORS
+            if settings.feature_advanced_studio or manifest.id in REGISTERED_ADAPTERS]
 
 
 def get_connector(
@@ -92,7 +94,7 @@ def get_connector(
     workspace_id: Optional[str] = None,
 ) -> ConnectorOut:
     manifest: Optional[ConnectorManifest] = CONNECTOR_BY_ID.get(connector_id)
-    if manifest is None:
+    if manifest is None or (not settings.feature_advanced_studio and connector_id not in REGISTERED_ADAPTERS):
         raise ConnectorNotFound()
     return _to_out(manifest, db=db, workspace_id=workspace_id)
 

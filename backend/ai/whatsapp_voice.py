@@ -39,13 +39,68 @@ STOP = re.compile(
 UNVERIFIED_BOOKING = UNVERIFIED_BOOKING_RE
 
 
-def is_opt_out(text: str) -> bool:
-    """Use the same consent decision at ingestion and during reply generation."""
+_SCOPED_REFUSAL = re.compile(
+    r"\b(?:don'?t|do not|never) stop (?:messaging|texting|contacting|sending updates to) me\b|"
+    r"\b(?:do not|don'?t|never|no longer) (?:want |wish )?(?:to )?(?:get |receive |be )?"
+    r"(?:any |more |further |phone )*(?:calls?|called|emails?|emailed)\b|"
+    r"\b(?:(?:do not|don'?t|never) send|stop sending) (?:me )?"
+    r"(?:(?:anything|information|details|updates|messages) (?:on|about|for) )?"
+    r"(?:this|that|the) (?:property|project|flat|listing|unit|apartment|house)\b|"
+    r"\b(?:(?:do not|don't|dont|never|please don't) (?:please )?(?:call|phone|ring|email)(?: me)?|"
+    r"stop (?:calling|phoning|emailing)(?: me)?|no (?:more )?(?:calls?|emails?)|"
+    r"(?:calls?|phone|email) (?:mat|nahi) (?:kar\w*|chahiye)|"
+    r"(?:do not|don't|dont) send (?:me )?(?:any )?(?:details|updates|messages) (?:on|about|for) (?:this|that|the) (?:property|project|flat|listing))\b|"
+    r"(?:कॉल|फोन|फ़ोन) (?:मत|नहीं) (?:करो|करना|करें)|"
+    r"\b(?:(?:do not|don't|dont|never) (?:please )?send|stop sending|"
+    r"(?:do not|don't|dont) (?:want to )?receive) (?:me )?(?:(?:the|a|this|that|your|any|more) )*"
+    r"(?:brochures?|pdfs?|catalogues?|photos?|pictures?|videos?|floor plans?|documents?)\b"
+    r"(?! (?:messages?|updates?|notifications?))|"
+    r"\b(?:brochure|pdf|photos?|video) mat bhej\w*\b|"
+    r"(?:ब्रोशर|पीडीएफ|फोटो|वीडियो) (?:मत|न) भेज[\u0900-\u097f]*"
+)
+
+
+def consent_text(text: str) -> str:
+    """Remove scoped refusals without losing coordinated channel opt-outs."""
     normalized = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
     normalized = " ".join(normalized.split())
-    words = re.sub(r"[,;:!?.।…–—-]+", " ", normalized)
+    # Preserve the shared negative verb in "don't call or text me".
+    normalized = re.sub(
+        r"\b(?:do not|don'?t|never|no more|stop|(?:i )?(?:do not|don'?t) want)"
+        r" (?:calls?|calling|phone|email(?:ing)?)(?: me)?(?:,? (?:and|or|&) )"
+        r"(?:text(?:s|ing)?|messag(?:e|es|ing)|whatsapp|contact(?:ing)?|dm|ping)\b",
+        "do not contact", normalized)
+    return _SCOPED_REFUSAL.sub(" ", normalized).strip()
+
+
+def scoped_refusal(text: str) -> bool:
+    normalized = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+    return bool(_SCOPED_REFUSAL.search(" ".join(normalized.split()))) and not is_opt_out(text)
+
+
+def is_opt_out(text: str) -> bool:
+    """Use the same consent decision at ingestion and during reply generation."""
+    normalized = consent_text(text)
+    if re.search(r"(?:^|[.!?;,।]\s*)(?:(?:please|pls|kindly) )?stop(?=\s*(?:[.,;:!?।🛑]|and\b|&|wrong (?:person|number)\b))", normalized):
+        return True
+    # Preserve Indic combining marks while treating punctuation and emoji as boundaries.
+    words = "".join(" " if unicodedata.category(ch)[0] in "PS" or ch in "\ufe0f\u200d"
+                    else ch for ch in normalized)
     words = " ".join(words.split())
-    return bool(STOP.search(normalized) or STOP.search(words) or re.search(
+    if re.search(r"\b(?:msgs?|messages?|texts?|updates?|whatsapp|contact|sms)\s+(?:bilkul |aur )?"
+                 r"(?:nahi|nhi|nahin|mat|na)\s+(?:chahiye|chaiye|bhej\w*|kar\w*)\b|"
+                 r"(?:संदेश|मैसेज|मेसेज|संपर्क)\s*(?:नहीं चाहिए|न भेज|न करें)|"
+                 r"\b(?:do not|don't|dont|never) (?:ping|contact|message|text) me\b", normalized):
+        return True
+    # A standalone imperative is different from a place or a planned visit.
+    if re.search(r"^(?:(?:please|pls|kindly|just|now|i want you to|i need you to) )*"
+                 r"stop(?: (?:immediately|right now|now|please|pls|thanks|thank you|already|"
+                 r"messaging me|this|it|at once|for good|i am done|i m done))*$", words):
+        return True
+    return bool(re.search(r"\bstop (?:messaging|texting|calling|pinging|bothering|contacting|sending)\b",words) or STOP.search(normalized) or STOP.search(words) or re.search(
+        r"(?:^|\b(?:please|pls|i want you to|i need you to) )stop(?:$| (?:i am|i'm|im) done\b)|"
+        r"\b(?:kuch bhi|kuch|koi (?:msg|message)|messages?) (?:mat|na) bhej\w*\b|"
+        r"(?:कुछ भी|कुछ|कोई भी संदेश|संदेश|मैसेज) (?:न|मत|नहीं) भेज|"
         r"^(?:(?:please|pls) )?stop(?: (?:now|please|thanks|thank you|thx|pls))*$|"
         r"\b(?:do not|don't|dont|never) (?:disturb|bother|reach out to) me\b|"
         r"\b(?:mujhe )?(?:whatsapp|message|msg|call|contact) (?:mat|nahi) (?:karna|karo|kijiye)\b|"
@@ -60,12 +115,28 @@ IDENTITY = re.compile(
 FALSE_IDENTITY = FALSE_IDENTITY_RE
 
 
-def style(text, history=()):
+def style(text, history=(), preferred_language=None):
     tone = detect_user_tone(text)
-    if re.fullmatch(r"[\s\d,₹.]+|(?:ok|yes|hmm|sure|no|thanks|okay|[1-9] ?bhk)[.! ?]*", text, re.I):
-        previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
-        if previous:
-            tone = detect_user_tone(previous)
+    # Short fragments like "Parking?" do not necessarily signal a language switch.
+    if not text.strip() or re.fullmatch(r"[\s\d,₹.]+|(?:ok|yes|hmm|sure|no|thanks|okay|[1-9] ?bhk|parking|price|"
+                    r"maintenance|possession|handover|[a-z]{2,})[.! ?]*", text.strip(), re.I):
+        for m in reversed(history):
+            if str(m["role"]).casefold() != "user":
+                continue
+            prior = detect_user_tone(m["content"])
+            if prior["language_code"] != "en" or len(m["content"].split()) > 1:
+                if tone["language_code"] in ("en", "auto"):
+                    tone = {**tone, "language_code": prior["language_code"], "language": prior["language"]}
+                break
+        else:
+            hint = str(preferred_language or "").strip().lower()
+            if tone["language_code"] in ("en", "auto"):
+                if hint in ("hi", "hindi", "हिंदी", "hi_devanagari"):
+                    tone.update(language="Hindi (Devanagari)", language_code="hi_devanagari")
+                elif hint == "hinglish":
+                    tone.update(language="Hinglish", language_code="hinglish")
+        tone["human_guidance"] = re.sub(r"^User language: [^.]+", "User language: " + tone["language"],
+                                        tone.get("human_guidance", ""))
     return tone
 
 
@@ -105,6 +176,37 @@ _REQ_TOPIC_PATTERNS = {
     "balcony": re.compile(r"\b(?:balcony|terrace|garden|sit[- ]out)\b|(?:बालकनी|टेरेस|गार्डन|बगीचा)", re.I),
     "transit": re.compile(r"\b(?:metro|school|hospital|highway|station)\b|(?:मेट्रो|स्कूल|अस्पताल|स्टेशन)", re.I),
 }
+
+
+PRICE_OBJECTION = re.compile(
+    r"\b(?:too expensive|too high|too much|over (?:my )?budget|too costly|meh[ae]nga|mehn?ga|mahanga|"
+    r"mehenga|bahut (?:costly|zya?da|jyada)|budget se (?:zyada|bahar))\b|महंगा|महँगा|बहुत ज़्यादा", re.I)
+COMPARISON = re.compile(
+    r"\b(?:another (?:builder|agent|project|seller)|competitor|other (?:broker|builder|agent|project)|"
+    r"neighbou?r paid|they quoted|they offered|sold for|listed at|dusre builder|doosre builder)\b|दूसरे बिल्डर", re.I)
+
+
+def sales_objection(text, tone, facts):
+    """Acknowledge the objection without inventing a discount or a new buyer budget."""
+    if COMPARISON.search(text):
+        return localized(tone,
+            "Does that quote include parking and other charges? We can compare the total cost for the same carpet area.",
+            "Us quote mein parking aur baaki charges included hain? Same carpet area ka total compare karte hain.",
+            "क्या उस कीमत में पार्किंग और बाकी खर्च शामिल हैं? समान कारपेट एरिया की कुल कीमत देख सकते हैं।")
+    if PRICE_OBJECTION.search(text):
+        limit = facts.get("preferred_budget_lakhs")
+        if not limit:
+            return localized(tone, "What price range would feel comfortable?",
+                             "Kis budget mein dekhna comfortable rahega?", "किस बजट में देखना ठीक रहेगा?")
+        amount = f"₹{limit:g} lakh"
+        return localized(tone,
+            f"Let’s stay within {amount}. Would you prefer a smaller home in the same area or more space nearby?",
+            f"{amount} ke andar hi dekhte hain. Same area mein thoda chhota ghar chalega ya paas mein zyada space chahiye?",
+            f"₹{limit:g} लाख के अंदर ही देखते हैं। इसी इलाके में छोटा घर चाहेंगे या पास में ज़्यादा जगह?")
+    if re.search(r"\b(?:check with|ask|discuss with|talk to) (?:my )?(?:spouse|family|wife|husband|parents)\b|family se baat|परिवार से बात", text, re.I):
+        return localized(tone, "Of course. Would a short comparison help you discuss it together?",
+                         "Bilkul. Family ke saath discuss karne ke liye short comparison chahiye?",
+                         "बिलकुल। परिवार के साथ चर्चा के लिए एक छोटी तुलना चाहिए?")
 
 
 def contextual(text, tone, facts, history):
@@ -180,31 +282,41 @@ def contextual(text, tone, facts, history):
                       "Ye detail abhi mere paas nahi hai. Kya yaad rakhna hai?", "यह जानकारी अभी मेरे पास नहीं है। क्या याद रखूँ?")
     if re.fullmatch(r"(?:thanks(?: a lot)?|thank you|shukriya|dhanyavaad|धन्यवाद|शुक्रिया)[ !.🙏।]*", text, re.I):
         return choose("You're welcome!", "Koi baat nahi!", "आपका स्वागत है!")
-    if re.search(r"\b(?:too expensive|over (?:my )?budget|too costly|meh[ae]nga|mahanga|budget se (?:zyada|bahar))\b|महंगा|महँगा", text, re.I):
-        if facts.get("preferred_budget_lakhs"):
-            amount = f"₹{facts['preferred_budget_lakhs']:g} lakh"
-            return choose(f"Understood. Should I look below {amount} or keep that as the upper limit?",
-                          f"Samajh gaya. {amount} tak dekhein ya usse bhi kam?",
-                          f"समझ गया। {amount} तक देखें या उससे भी कम?")
-        return choose("Understood. What price range would feel comfortable?",
-                      "Samajh gaya. Kis budget mein dekhna chahenge?", "समझ गया। आपका बजट कितना है?")
-    if re.search(r"\b(?:not sure|need (?:some )?time|let me think|sochna|abhi busy)\b|सोचना|अभी व्यस्त", text, re.I):
-        return choose("Of course. Take your time. We can pick this up whenever you're ready.",
-                      "Bilkul, aaram se sochiye. Jab aap ready hon tab baat karte hain.",
-                      "बिल्कुल, आराम से सोचिए। जब आप तैयार हों तब बात करते हैं।")
     if re.fullmatch(r"(?:hello|hey|hi|hii+|namaste|नमस्ते|हेलो)[!. ,🙏।]*", text, re.I):
         if known:
+            if not any(str(m["role"]).lower() == "user" for m in history):
+                return choose(f"Hi! I have {known} on file. Does that still work for you?",
+                              f"Namaste! Kya aap abhi bhi {known} dekh rahe hain?",
+                              f"नमस्ते! क्या आप अभी भी {known} ढूँढ रहे हैं?")
             return choose(f"Welcome back! Are you still looking for {known}?",
                           f"Namaste! Abhi bhi {known} dekh rahe hain?", f"नमस्ते! क्या आप अभी भी {known} देख रहे हैं?")
         return choose("Hi! What can I help you with today?", "Namaste! Kaise madad karun?", "नमस्ते! मैं आपकी क्या मदद करूँ?")
-    if re.fullmatch(r"(?:yes|haan(?: ji)?|okay|ok|sure|हाँ|हां)[.! ।]*", text, re.I) and history and known:
-        return choose(f"Got it. For {known}, which matters more to you, location or price?",
-                      f"Theek hai. {known} mein location ya price, kya zyada important hai?",
-                      f"ठीक है। {known} में आपके लिए जगह ज़्यादा ज़रूरी है या कीमत?")
     return None
 
 
+def unverified_sales_claim(text):
+    """Free-form model prose is not a source for commercial terms or customer facts."""
+    return bool(re.search(
+        r"\d|[₹$%]|\b(?:lakh|lac|crore|discount|guaranteed|confirmed|offering|"
+        r"your (?:price|budget|offer|booking)|you (?:said|told me|wanted)|available now|"
+        r"aapka (?:budget|offer)|pakka|chhoot)\b|छूट|पक्का|आपका बजट|लाख|करोड़", text, re.I))
+
+
+def discovery_question(tone, budget, area, bhk):
+    if not budget:
+        return localized(tone, "What budget would you like me to stay within?",
+                         "Kitne budget tak dekhein?", "कितने बजट तक देखें?")
+    if not area:
+        return localized(tone, f"I’ll keep it under ₹{budget:g} lakh. Which area works for you?",
+                         f"₹{budget:g} lakh tak dekhenge. Kaunsa area pasand hai?",
+                         f"₹{budget:g} लाख तक देखेंगे। कौन सा इलाका पसंद है?")
+    return localized(tone, f"How many bedrooms do you need in {area}?",
+                     f"{area} mein kitne BHK chahiye?", f"{area} में कितने बेडरूम चाहिए?")
+
+
 def offline(text, tone, facts, intent, response):
+    if response.metadata.get("discovery_question"):
+        return response.message
     choose = lambda *messages: localized(tone, *messages)
     if intent == "PROPERTY_SEARCH":
         if response.metadata.get("search_failed"):

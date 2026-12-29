@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+
+from config.settings import settings
+from db.base import open_session
+from db.models import SalesLead
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.events import event_bus
 from core.types import LeadId, LeadStatus, LeadTemperature, TenantId
-from domains.real_estate.mock_data import DEMO_TENANT_ID
+
 from domains.real_estate.models import Lead, NextBestAction
 from domains.real_estate.services import NextBestActionService
 
@@ -17,169 +24,84 @@ class LeadService:
     """Manages lead lifecycle, scoring, and next-best-action generation."""
 
     def __init__(self) -> None:
-        self._leads: dict[LeadId, Lead] = {}
         self._nba_service = NextBestActionService()
-        self._seed_initial_leads()
 
-    def _seed_initial_leads(self) -> None:
-        """Seed realistic Pune buyer leads for dashboard intelligence."""
-        seed_data = [
-            {
-                "id": "lead-001",
-                "customer_name": "Gaurav Kulkarni",
-                "phone": "+91-9823012345",
-                "email": "gaurav.k@example.com",
-                "source": "WhatsApp",
-                "status": LeadStatus.QUALIFIED,
-                "temperature": LeadTemperature.HOT,
-                "score": 87,
-                "conversion_probability": 0.83,
-                "preferred_locations": ["Baner", "Mahalunge"],
-                "bhk_preference": 3,
-                "budget_min": 80.0,
-                "budget_max": 95.0,
-                "financing_needed": True,
-                "assigned_to": "Rahul Sharma",
-                "notes": ["Wants 3BHK near Baner", "Loan required (~80%)", "Saturday visit requested"],
-            },
-            {
-                "id": "lead-002",
-                "customer_name": "Priya Deshmukh",
-                "phone": "+91-9823098765",
-                "email": "priya.d@example.com",
-                "source": "99acres",
-                "status": LeadStatus.CONTACTED,
-                "temperature": LeadTemperature.WARM,
-                "score": 68,
-                "conversion_probability": 0.62,
-                "preferred_locations": ["Kharadi", "Keshav Nagar"],
-                "bhk_preference": 2,
-                "budget_min": 65.0,
-                "budget_max": 75.0,
-                "financing_needed": True,
-                "assigned_to": "Rahul Sharma",
-                "notes": ["Looking for 2BHK near EON IT Park Kharadi", "Budget strictly under 75L"],
-            },
-            {
-                "id": "lead-003",
-                "customer_name": "Amitabh Sen",
-                "phone": "+91-9811223344",
-                "email": "amitabh.sen@example.com",
-                "source": "Meta Ads",
-                "status": LeadStatus.NEW,
-                "temperature": LeadTemperature.COLD,
-                "score": 38,
-                "conversion_probability": 0.32,
-                "preferred_locations": ["Hinjewadi"],
-                "bhk_preference": 2,
-                "budget_min": 45.0,
-                "budget_max": 55.0,
-                "financing_needed": False,
-                "assigned_to": "Rahul Sharma",
-                "notes": ["Early stage exploratory inquiry for Hinjewadi"],
-            },
-            {
-                "id": "lead-004",
-                "customer_name": "Rajesh & Ananya Singhania",
-                "phone": "+91-9988776655",
-                "email": "rajesh.s@example.com",
-                "source": "Direct Walk-in",
-                "status": LeadStatus.NEGOTIATION,
-                "temperature": LeadTemperature.HOT,
-                "score": 92,
-                "conversion_probability": 0.88,
-                "preferred_locations": ["Kondhwa", "Viman Nagar"],
-                "bhk_preference": 4,
-                "budget_min": 140.0,
-                "budget_max": 160.0,
-                "financing_needed": False,
-                "assigned_to": "Rahul Sharma",
-                "notes": ["Interested in Shapoorji BKC 9 Sky Villa", "Ready down payment"],
-            },
-        ]
+    @staticmethod
+    @contextmanager
+    def _session(existing):
+        if existing is not None:
+            yield existing
+            return
+        db = open_session()
+        if db is None:
+            raise RuntimeError("Lead storage is unavailable")
+        with db, db.begin():
+            yield db
 
-        for item in seed_data:
-            lead = Lead(
-                id=LeadId(item["id"]),
-                tenant_id=DEMO_TENANT_ID,
-                customer_name=item["customer_name"],
-                phone=item["phone"],
-                email=item.get("email"),
-                source=item["source"],
-                status=item["status"],
-                temperature=item["temperature"],
-                score=item["score"],
-                conversion_probability=item["conversion_probability"],
-                preferred_locations=item["preferred_locations"],
-                bhk_preference=item["bhk_preference"],
-                budget_min=item["budget_min"],
-                budget_max=item["budget_max"],
-                financing_needed=item["financing_needed"],
-                assigned_to=item["assigned_to"],
-                notes=item["notes"],
-            )
-            self._leads[lead.id] = lead
-
-    def create_lead(self, tenant_id: TenantId, customer_data: dict[str, Any]) -> Lead:
-        """Create and register a new lead."""
-        lead_id = LeadId(f"lead-{uuid.uuid4().hex[:8]}")
-        score = customer_data.get("score", 50)
-        temp = (
-            LeadTemperature.HOT
-            if score >= 75
-            else LeadTemperature.WARM
-            if score >= 45
-            else LeadTemperature.COLD
-        )
-
-        lead = Lead(
-            id=lead_id,
-            tenant_id=tenant_id,
-            customer_name=customer_data.get("customer_name", "Anonymous Lead"),
-            phone=customer_data.get("phone", ""),
-            email=customer_data.get("email"),
-            source=customer_data.get("source", "chat"),
-            status=customer_data.get("status", LeadStatus.QUALIFIED),
-            temperature=customer_data.get("temperature", temp),
-            score=score,
-            conversion_probability=customer_data.get("conversion_probability", score / 100 * 0.95),
-            preferred_locations=customer_data.get("preferred_locations", []),
-            bhk_preference=customer_data.get("bhk_preference"),
-            budget_min=customer_data.get("budget_min"),
-            budget_max=customer_data.get("budget_max"),
-            financing_needed=customer_data.get("financing_needed", False),
-            assigned_to=customer_data.get("assigned_to", "Rahul Sharma"),
-            notes=customer_data.get("notes", []),
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc),
-        )
-
-        self._leads[lead_id] = lead
-        event_bus.publish("LEAD_CREATED", {"lead_id": str(lead_id), "name": lead.customer_name})
+    def create_lead(self, tenant_id, customer_data, *, key=None, db=None, publish=True) -> Lead:
+        # A retried first interaction must link to the same workspace lead.
+        suffix = uuid.uuid5(uuid.NAMESPACE_URL, f"pondo/{tenant_id}/{key}") if key else uuid.uuid4()
+        lid = LeadId(f"lead-{suffix.hex}")
+        lead = Lead.model_validate({**customer_data, "id": lid, "tenant_id": tenant_id,
+                                    "customer_name": customer_data.get("customer_name") or "Anonymous Lead"})
+        with self._session(db) as session:
+            if session is not None:
+                try:
+                    with session.begin_nested():
+                        session.add(SalesLead(id=lid, workspace_id=tenant_id, phone=lead.phone, score=lead.score, temperature=lead.temperature.value, details=lead.model_dump(mode="json")))
+                        session.flush()
+                except IntegrityError:
+                    if not key or not self.get_lead(lid, tenant_id=tenant_id, db=session):
+                        raise
+                    return self.update_lead(lid, customer_data, tenant_id=tenant_id, db=session, publish=publish)
+        if publish:
+            event_bus.publish("LEAD_CREATED", {"lead_id": str(lid), "tenant_id": tenant_id})
         return lead
 
-    def get_lead(self, lead_id: LeadId) -> Optional[Lead]:
-        return self._leads.get(lead_id)
-
-    def update_lead(self, lead_id: LeadId, updates: dict[str, Any]) -> Optional[Lead]:
-        lead = self._leads.get(lead_id)
-        if not lead:
+    def get_lead(self, lead_id, *, tenant_id, db=None) -> Optional[Lead]:
+        with self._session(db) as session:
+            if session is not None:
+                row = session.scalar(select(SalesLead).filter_by(id=lead_id, workspace_id=tenant_id))
+                if row:
+                    return Lead.model_validate(row.details)
             return None
 
-        # Apply field updates
-        for k, v in updates.items():
-            if k == "notes_append" and isinstance(v, str):
-                lead.notes.append(v)
-            elif hasattr(lead, k) and v is not None:
-                setattr(lead, k, v)
-
-        lead.updated_at = datetime.now(timezone.utc)
-        self._leads[lead_id] = lead
-        event_bus.publish("LEAD_UPDATED", {"lead_id": str(lead_id)})
+    def update_lead(self, lead_id, updates, *, tenant_id, db=None, publish=True) -> Optional[Lead]:
+        with self._session(db) as session:
+            row = None
+            if session is not None:
+                # Serialize concurrent modifications, including notes from the dashboard.
+                session.execute(update(SalesLead).filter_by(id=lead_id, workspace_id=tenant_id)
+                                .values(workspace_id=tenant_id))
+                row = session.scalar(select(SalesLead).filter_by(id=lead_id, workspace_id=tenant_id)
+                                     .execution_options(populate_existing=True))
+            lead = Lead.model_validate(row.details) if row else None
+            if not lead or lead.tenant_id != tenant_id:
+                return None
+            data = lead.model_dump()
+            for k, v in updates.items():
+                if k == "notes_append" and isinstance(v, str):
+                    data["notes"].append(v)
+                elif k == "status" and lead.status in (LeadStatus.WON, LeadStatus.LOST, LeadStatus.NEGOTIATION):
+                    continue
+                elif k in data and k not in ("id", "tenant_id", "created_at", "source") and v is not None:
+                    data[k] = v
+            data["updated_at"] = datetime.now(timezone.utc)
+            lead = Lead.model_validate(data)
+            if row:
+                row.details = lead.model_dump(mode="json")
+                row.phone, row.score, row.temperature = lead.phone, lead.score, lead.temperature.value
+        if publish:
+            event_bus.publish("LEAD_UPDATED", {"lead_id": str(lead_id), "tenant_id": tenant_id})
         return lead
 
     def list_leads(self, tenant_id: TenantId) -> list[Lead]:
-        return [l for l in self._leads.values() if l.tenant_id == tenant_id]
+        leads = []
+        with self._session(None) as session:
+            if session is not None:
+                leads.extend(Lead.model_validate(r.details) for r in session.scalars(
+                    select(SalesLead).filter_by(workspace_id=tenant_id)))
+        return leads
 
     def get_next_best_actions(self, lead: Lead, context: dict[str, Any] | None = None) -> list[NextBestAction]:
         return self._nba_service.recommend(lead, context)

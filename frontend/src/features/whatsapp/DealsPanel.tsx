@@ -120,7 +120,7 @@ export default function DealsPanel({
     const target = hasTarget ? Number(targetPrice) : asking;
 
     if (!cleanTitle) {
-      nextErrors.title = 'Enter a deal or property title (for example: 3BHK Baner).';
+      nextErrors.title = 'Enter a deal title, such as Annual service package.';
     }
     if (!cleanPhone || cleanPhone === '+91' || phoneDigits.length < 8 || phoneDigits.length > 15) {
       nextErrors.phone =
@@ -511,7 +511,7 @@ export default function DealsPanel({
                 data-form-type="other"
                 aria-invalid={Boolean(fieldErrors.title)}
                 aria-describedby={fieldErrors.title ? 'deal-title-error' : 'deal-title-hint'}
-                placeholder="e.g. 3BHK VTP Blue Waters Baner"
+                placeholder="e.g. Annual service package"
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value);
@@ -771,7 +771,7 @@ export default function DealsPanel({
             <p className="text-ivory-muted">
               Example:{' '}
               <code className="font-mono text-ivory break-all">
-                Rohan Deshmukh, +919822001122, 3BHK Baner, 9200000, 8600000, 8900000, 20% booking token
+                Alex Lee, +12025550103, Annual service package, 25000, 21000, 23000, 20% deposit
               </code>
             </p>
           </div>
@@ -787,7 +787,7 @@ export default function DealsPanel({
               setBulkText(e.target.value);
               if (bulkRowErrors.length > 0) setBulkRowErrors([]);
             }}
-            placeholder="Rohan Deshmukh, +919822001122, 3BHK Baner, 9200000, 8600000, 8900000, 20% booking token"
+            placeholder="Alex Lee, +12025550103, Annual service package, 25000, 21000, 23000, 20% deposit"
             className={`w-full rounded-xl border bg-canvas-deep px-3 py-2.5 text-base sm:text-sm text-ivory placeholder:text-ivory-muted outline-none focus:border-brand-600 ${
               bulkRowErrors.length > 0 ? 'border-danger-600' : 'border-bronze'
             }`}

@@ -74,9 +74,11 @@ def _worker(root, gate, tid, batch_id, review_id):
         assert wid == "personal"
         return mock(**kw)
 
-    with patch.object(bridge, "send_text_message", side_effect=bridge_mock):
+    with patch.object(bridge, "get_session_status", return_value={"status":"connected"}), \
+            patch.object(bridge, "list_contacts", return_value=[]), \
+            patch.object(bridge, "send_text_message", side_effect=bridge_mock):
         with patch.object(Session, "scalar", both_miss):
-            result = execute_whatsapp_command(workspace_id="personal",
+            result = execute_whatsapp_command(workspace_id="personal", actor_role="owner",
                 message_text="Message +12025550103 on WhatsApp saying Hello", history=[], ctx_data={})
             record("chat", action=result.metadata["whatsapp_action"])
         gate.wait(60)
@@ -120,7 +122,7 @@ def main(root):
         tid = scheduler.create_scheduled_task(db, workspace_id="meta", customer_phone="+12025550101",
             title="Visit", next_run_at=utcnow())["id"]
         batch_id = batches._import(db, "meta", b"phone,name\n+12025550102,Demo\n", "test.csv", "", False)["id"]
-        batches.start(batch_id, batches.Enqueue(pattern="Hi {{name}}", consent=True),
+        batches.start(batch_id, batches.Enqueue(goal="Qualify interest", pattern="Hi {{name}}", consent=True),
                       ConnectorActor("meta", "operator", "owner"), db)
         inbox.get_or_create_customer(db, "personal", "+12025550103")
         pending = scheduler.create_scheduled_task(db, workspace_id="personal", customer_phone="+12025550104",

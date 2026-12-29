@@ -37,6 +37,10 @@ SHEET = b"phone,name,city\n+91 98765 43210,Asha,Pune\n919876543210,Copy,Goa\n123
 
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
+        for mock in (patch.object(bridge, "get_session_status", return_value={"status":"connected"}),
+                     patch.object(bridge, "list_contacts", return_value=[])):
+            mock.start()
+            self.addCleanup(mock.stop)
         for key, value in [("environment", "test"), ("jwt_secret", "integration-test-key"), ("gemini_api_key", ""), ("allow_mock_whatsapp", True)]:
             mocked = patch.object(settings, key, value)
             mocked.start()
@@ -47,6 +51,10 @@ class DeliveryTests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
         self.sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+        from db import base
+        override = patch.object(base,"_session_factory",self.sessions)
+        override.start()
+        self.addCleanup(override.stop)
         self.actor = ConnectorActor("one", None, "owner")
         with self.sessions() as db:
             for ws in ("one", "two"):
@@ -75,7 +83,7 @@ class DeliveryTests(unittest.TestCase):
         return BASE + "/" + res.json()["id"]
 
     def enqueue(self, url):
-        response = self.client.post(url + "/start", json={"pattern": "Hi {{name}} in {{city}}", "consent": True})
+        response = self.client.post(url + "/start", json={"goal":"Qualify interest", "pattern": "Hi {{name}} in {{city}}", "consent": True})
         self.assertEqual(response.status_code, 202, response.text)
 
     def tick(self, advance=False):
@@ -102,7 +110,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertFalse(preview["phone_column"])
             url = BASE + "/" + preview["id"]
             self.assertEqual(self.client.post(url + "/import").status_code, 422)
-            self.assertEqual(self.client.post(url + "/start", json={"pattern": "hi", "consent": True}).status_code, 422)
+            self.assertEqual(self.client.post(url + "/start", json={"goal":"Qualify interest", "pattern": "hi", "consent": True}).status_code, 422)
             self.assertFalse(self.tick())
         mapped = self.client.post(route + "&phone_column=mobile", content=data).json()
         detail = self.client.get(BASE + "/" + mapped["id"]).json()
@@ -143,10 +151,16 @@ class DeliveryTests(unittest.TestCase):
     def test_model_cannot_authorize_reminder_or_claim_booking(self):
         from ai.gemini_provider import gemini_provider
         self.personal()
-        plan = {"intent": "GENERAL", "draft_reply": "Your site visit is confirmed. I sent it.",
-                "self_reminder": {"needed": True, "time_expression": "tomorrow at 11 am"}}
+        from ai.sales_turn import Turn
+        from pydantic import ValidationError
+        draft=dict(intent="GENERAL",reply_text="Your site visit is confirmed. I sent it.",language="English",
+            is_on_topic=True,extracted_slots={},matched_property_ids=[],emi_calc_request=None,
+            needs_handoff=False,handoff_reason="",missing_fact=None)
+        with self.assertRaises(ValidationError):
+            Turn(**draft,self_reminder={"needed":True,"time_expression":"tomorrow at 11 am"})
+        plan=(Turn(**draft),{})
         with patch.object(gemini_provider, "is_configured", return_value=True), \
-                patch.object(gemini_provider, "plan_action", return_value=plan) as planner:
+                patch.object(gemini_provider, "structured", return_value=plan) as planner:
             self.inbound("Are you open tomorrow at 11 am?")
             planner.assert_called_once()
             self.assertIn("can’t verify", self.sent[-1][1])
@@ -156,10 +170,71 @@ class DeliveryTests(unittest.TestCase):
         with self.sessions() as db:
             self.assertEqual(db.query(WhatsAppScheduledTask).count(), 0)
 
+    def test_customer_discovery_and_objection_with_one_persistent_lead(self):
+        from db.models import SalesLead, BusinessAnswer
+        from db.base import utcnow
+        from datetime import timedelta
+        self.personal()
+        with self.sessions() as db:
+            db.add(BusinessAnswer(workspace_id="one", question="what are your office hours",
+                answer="Our sales office opens at 10 AM.", approved_by="test", approved_at=utcnow(),
+                expires_at=utcnow() + timedelta(days=1), source="Synthetic schedule"))
+            db.commit()
+        def turn(text):
+            n = len(self.sent)
+            self.assertEqual(self.inbound(text, mid=f"discovery-{n}"), 1)
+            self.assertEqual(len(self.sent), n+1)
+            return self.sent[-1][1]
+        self.assertEqual(turn("What are your office hours?"), "Our sales office opens at 10 AM.")
+        self.assertIn("budget", turn("I want a 2 BHK").lower())
+        self.assertIn("area", turn("Budget is 85 lakh").lower())
+        self.sessions.kw["bind"].dispose()
+        self.assertIn("match", turn("Baner").lower())
+        self.assertIn("85 lakh", turn("Bhai bahut mehenga hai"))
+        self.assertIn("85 lakh", turn("90 lakh bahut zyada hai"))
+        self.assertIn("parking", turn("Another builder quoted 79 lakh").lower())
+        self.assertIn("comparison", turn("I need to check with my family").lower())
+        self.assertIn("85 lakh", turn("What was my budget?"))
+        with self.sessions() as db:
+            lead = db.query(SalesLead).one()
+            self.assertEqual(lead.workspace_id, "one")
+            self.assertEqual(lead.details["status"], "QUALIFIED")
+            self.assertEqual(lead.details["source"], "whatsapp")
+            self.assertEqual(lead.details["budget_max"], 85)
+            self.assertIsNone(lead.details["conversion_probability"])
+
+        from api.routes.dashboard import get_dashboard
+        from core.types import TenantContext
+        ctx = TenantContext(tenant_id="one", roles=["owner"])
+        with patch("api.routes.dashboard.open_session", self.sessions), patch("application.lead_service.open_session", self.sessions):
+            self.assertEqual(get_dashboard(ctx)["qualified_for_review"], [lead.id])
+            self.inbound("STOP", mid="discovery-stop")
+            self.assertEqual(get_dashboard(ctx)["qualified_for_review"], [])
+            self.assertEqual(get_dashboard(ctx)["next_actions"], [])
+
+    def test_reporting_requires_real_sales_signals(self):
+        from connectors.whatsapp.reports import _infer_intent_and_interest
+        from types import SimpleNamespace
+        def level(text, status=None):
+            deals = [SimpleNamespace(title="Sample", status=status)] if status else []
+            return _infer_intent_and_interest(inbound_texts=[text], conv=None, deals=deals, executions=[])[1]
+        self.assertNotEqual(level("I can't make it Saturday"), "hot")
+        self.assertNotEqual(level("Please cancel my site visit"), "hot")
+        self.assertEqual(level("Can I book a site visit?"), "hot")
+        self.assertEqual(level("Sounds good", "agreed"), "hot")
+        self.assertEqual(level("Sounds good", "closed_won"), "closed_won")
+
+    def test_competing_quotes_are_not_offers(self):
+        from connectors.whatsapp.deals import extract_offer_amount
+        for text in ("Another builder quoted 92 lakh", "My neighbour paid 1.12 Cr", "1.1 Cr is too expensive",
+                     "Is the listed price what it sold for last year at 95 lakh?"):
+            self.assertIsNone(extract_offer_amount(text, 12000000))
+        self.assertEqual(extract_offer_amount("I can offer 95 lakh", 12000000), 9500000)
+
     def test_preferences_survive_correction_and_loan_question(self):
         self.personal()
         self.inbound("I want a 2 BHK in Baner for 80 lakh")
-        self.assertIn("sample", self.sent[-1][1].lower())
+        self.assertIn("match", self.sent[-1][1].lower())
         self.inbound("Not 2 BHK in Baner for 80 lakh. I need 3 BHK in Wakad for 95 lakh.", mid="update")
         self.inbound("Calculate EMI on a 50 lakh loan at 8% for 20 years", mid="emi")
         self.assertIn("41,822", self.sent[-1][1])
@@ -190,7 +265,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.client.get(url + "/export").status_code, 404)
         self.actor = ConnectorActor("one", None, "owner")
         for payload in [{"consent": False, "pattern": "hi"}, {"consent": True, "pattern": "{{missing}}"}]:
-            self.assertEqual(self.client.post(url + "/start", json=payload).status_code, 422)
+            self.assertEqual(self.client.post(url + "/start", json={**payload, "goal":"Qualify interest"}).status_code, 422)
         self.enqueue(url)
         self.enqueue(url)
         self.assertEqual(get()["counts"]["pending"], 2)
@@ -269,7 +344,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_early_receipt_and_template_parameters(self):
         url = self.preview()
-        result = self.client.post(url + "/start", json={"pattern": "{{name}}, {{city}}",
+        result = self.client.post(url + "/start", json={"goal":"Qualify interest", "pattern": "{{name}}, {{city}}",
                                 "template": "city_intro", "language": "en", "consent": True})
         self.assertEqual(result.status_code, 202, result.text)
         self.receipt("early", "read")
@@ -434,7 +509,28 @@ class DeliveryTests(unittest.TestCase):
             saved = db.get(WhatsAppCustomer, contact.id)
             self.assertEqual((saved.name, saved.notes), ("Updated name", "Keep this"))
 
-    def test_personal_bulk_review_and_response_after_follow_up(self):
+    def test_personal_blind_batch_is_forbidden_even_on_retry(self):
+        self.personal()
+        url = self.preview()
+        for _ in range(2):
+            res = self.client.post(url+"/start", json={"goal":"Qualify interest","pattern":"Hi","consent":True})
+            self.assertEqual(res.status_code,400,res.text)
+            self.assertIn("Meta Cloud",res.text)
+        self.assertFalse(self.tick())
+        self.assertEqual(self.proposals(),[])
+        self.assertEqual(self.sent,[])
+
+    def simulate_legacy_personal_batch(self):
+        """Replay old campaigns in the mock bridge. New campaign denial is tested separately."""
+        policy = queue.unavailable
+        def legacy(db,workspace,conn,sender=None,*,bulk=False):
+            return policy(db,workspace,conn,sender,bulk=False)
+        override = patch.object(queue,"unavailable",legacy)
+        override.start()
+        self.addCleanup(override.stop)
+
+    def test_legacy_personal_bulk_review_and_response_after_follow_up(self):
+        self.simulate_legacy_personal_batch()
         self.personal()
         url = self.preview()
         self.enqueue(url)
@@ -524,6 +620,8 @@ class DeliveryTests(unittest.TestCase):
             db.commit()
             old = scheduler.execute_single_task(db, proposal["task_id"])
             self.assertEqual(old["status"], "cancelled")
+            db.get(WhatsAppConnection,"conn").waba_id="meta"
+            db.commit()
         url = self.preview()
         self.enqueue(url)
         self.tick()
@@ -629,7 +727,7 @@ class DeliveryTests(unittest.TestCase):
     def _command(self, text, ctx=None):
         from agents import whatsapp_commander as commander
         return commander.execute_whatsapp_command(workspace_id="one", message_text=text,
-            history=[], ctx_data={} if ctx is None else ctx)
+            history=[], actor_role="owner", ctx_data={} if ctx is None else ctx)
 
     def test_audit_concurrent_occurrence(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -873,7 +971,7 @@ class DeliveryTests(unittest.TestCase):
     def test_template_committed_stop(self):
         content = ("phone,name\n" + NUMBER + ",Demo\n").encode()
         url = BASE + "/" + self.client.post(BASE + "/preview?filename=tpl.csv", content=content).json()["id"]
-        started = self.client.post(url + "/start", json={"pattern": "{{name}}", "consent": True,
+        started = self.client.post(url + "/start", json={"goal":"Qualify interest", "pattern": "{{name}}", "consent": True,
                                                          "template": "intro"})
         self.assertEqual(started.status_code, 202)
         original = sheets.render

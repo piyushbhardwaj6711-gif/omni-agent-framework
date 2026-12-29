@@ -30,6 +30,17 @@ import type {
 } from '../../services/types';
 import type { View } from '../../shared/components/Sidebar';
 
+function Evidence({ value }: { value: unknown }) {
+  if (!value || typeof value !== 'object') return null;
+  const { source, locator } = value as Record<string, unknown>;
+  if (typeof source !== 'string') return null;
+  return (
+    <div className="mt-2 text-xs text-ivory-muted break-words">
+      Approved source · {source}{typeof locator === 'string' && locator && ' · ' + locator}
+    </div>
+  );
+}
+
 const QUICK_REPLIES = [
   'Negotiate with +919822001122 at 11 a.m. asking 1.2 Cr target 1.12 Cr floor 1.05 Cr',
   'Check my WhatsApp customer reports & deals',
@@ -592,6 +603,7 @@ export default function ChatView({
           {entries.map((entry) => (
             <div key={entry.message.id} className="mx-auto max-w-4xl">
               <ChatMessage message={entry.message}>
+                <Evidence value={entry.metadata?.knowledge} />
                 {entry.properties && entry.properties.length > 0 && (
                   <div className="grid grid-cols-1 gap-2.5 mt-1">
                     {entry.properties.map((prop) => (

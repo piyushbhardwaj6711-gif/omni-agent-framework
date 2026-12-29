@@ -1,4 +1,4 @@
-﻿"""Endpoints for querying real estate properties and projects."""
+"""Endpoints for querying real estate properties and projects."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def _require_property_read(tenant_ctx: TenantContext) -> None:
     if not settings.auth_required:
         return
     if not any(
-        has_permission(role, "leads:read") or has_permission(role, "conversations:read")
+        has_permission(role, "leads:read")
         for role in (tenant_ctx.roles or [])
     ):
         raise HTTPException(
@@ -46,7 +46,7 @@ def list_properties(
         budget_min=budget_min,
         budget_max=budget_max,
         limit=limit,
-        city=city,
+        city=city, workspace_id=tenant_ctx.tenant_id,
     )
     return [p.model_dump(mode="json") for p in props]
 
@@ -56,7 +56,7 @@ def list_projects(
     tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> list[dict[str, Any]]:
     _require_property_read(tenant_ctx)
-    projects = property_service.list_all_projects()
+    projects = property_service.list_all_projects(tenant_ctx.tenant_id)
     return [p.model_dump(mode="json") for p in projects]
 
 
@@ -66,7 +66,7 @@ def get_property(
     tenant_ctx: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     _require_property_read(tenant_ctx)
-    prop = property_service.get_property(PropertyId(property_id))
+    prop = property_service.get_property(PropertyId(property_id), tenant_ctx.tenant_id)
     if not prop:
         raise HTTPException(status_code=404, detail="Property not found")
     return prop.model_dump(mode="json")

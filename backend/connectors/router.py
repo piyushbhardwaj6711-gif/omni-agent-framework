@@ -120,10 +120,21 @@ def _check_llm_rate_limit(key: str, limit: int = 20, window: float = 60.0) -> No
                 _LLM_HITS.pop(stale, None)
 
 
-def _strip_floor_if_denied(deal_obj: dict[str, Any], role: str) -> dict[str, Any]:
+def _strip_floor_if_denied(data: dict[str, Any], role: str) -> dict[str, Any]:
+    # A schedule, customer or inbox response can itself contain a nested deal.
     if not settings.auth_required or has_permission(role, "deals:read_floor"):
-        return deal_obj
-    return {k: v for k, v in deal_obj.items() if k != "floor_price"}
+        return data
+
+    def redact(value):
+        if isinstance(value, list):
+            return [redact(v) for v in value]
+        if isinstance(value, dict):
+            return {k: redact(v) for k, v in value.items()
+                    if k not in {"floor_price", "target_price", "deal_payload", "instructions", "active_task",
+                                 "last_note", "tool_input", "tool_output", "input_data", "output_data"}
+                    and not (k == "subject" and str(v).startswith("TASK:"))}
+        return value
+    return redact(data)
 
 
 @router.get("/whatsapp/status", response_model=WhatsAppStatusResponse)
@@ -231,7 +242,7 @@ def _verify_bridge(request: Request, secret: Optional[str]) -> None:
     if not configured and settings.is_production:
         raise HTTPException(503, "Personal WhatsApp bridge authentication is not configured.")
     expected = configured or bridge.get_effective_bridge_secret()
-    if not secret or not hmac.compare_digest(secret, expected):
+    if not secret or not hmac.compare_digest(secret.encode(), expected.encode()):
         raise HTTPException(401, "Invalid bridge secret.")
 
 
@@ -448,7 +459,7 @@ def list_whatsapp_conversations(
     actor: ConnectorActor = Depends(require_connector_permission("conversations:read")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return inbox.list_conversations(
+    return _strip_floor_if_denied(inbox.list_conversations(
         db,
         actor.workspace_id,
         status_filter=status_filter,
@@ -457,7 +468,7 @@ def list_whatsapp_conversations(
         search_query=q,
         limit=limit,
         offset=offset,
-    )
+    ), actor.role)
 
 
 @router.get("/whatsapp/conversations/{conversation_id}")
@@ -469,7 +480,7 @@ def get_whatsapp_conversation(
     conv = inbox.get_conversation(db, actor.workspace_id, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
-    return conv
+    return _strip_floor_if_denied(conv, actor.role)
 
 
 @router.get("/whatsapp/conversations/{conversation_id}/messages")
@@ -510,6 +521,27 @@ def send_whatsapp_conversation_message(
             status_code=code_status,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+
+@router.post("/whatsapp/conversations/{conversation_id}/brochure")
+async def send_brochure(request: Request,conversation_id:str,filename:str,
+        actor: ConnectorActor=Depends(require_connector_permission("conversations:write")),
+        db:Session=Depends(get_db)):
+    from starlette.concurrency import run_in_threadpool
+    if not filename.lower().endswith(".pdf") or len(filename)>160 or any(c in filename for c in "\\/\"\r\n"):
+        raise HTTPException(422,"Choose a PDF with a plain filename.")
+    pdf=bytearray()
+    async for chunk in request.stream():
+        if len(pdf)+len(chunk)>15*1024*1024:
+            raise HTTPException(413,"PDF exceeds 15 MB.")
+        pdf.extend(chunk)
+    if not pdf.startswith(b"%PDF-"):
+        raise HTTPException(422,"Choose a valid PDF.")
+    try:
+        return await run_in_threadpool(whatsapp_service.send_brochure,db,actor.workspace_id,conversation_id,
+                                       actor.user_id,bytes(pdf),filename)
+    except whatsapp_service.WhatsAppConnectorError as exc:
+        raise HTTPException(400,exc.message) from None
 
 
 @router.post("/whatsapp/conversations/{conversation_id}/template")
@@ -560,7 +592,7 @@ def handoff_conversation_to_human(
     )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
-    return conv
+    return _strip_floor_if_denied(conv, actor.role)
 
 
 @router.post("/whatsapp/conversations/{conversation_id}/resume-ai")
@@ -574,10 +606,13 @@ def resume_conversation_ai(
             status_code=409,
             detail="AI Kill Switch is active — deactivate it before resuming AI on conversations.",
         )
-    conv = inbox.handoff_to_ai(db, actor.workspace_id, conversation_id)
+    try:
+        conv = inbox.handoff_to_ai(db, actor.workspace_id, conversation_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
-    return conv
+    return _strip_floor_if_denied(conv, actor.role)
 
 
 @router.post("/whatsapp/conversations/{conversation_id}/pause-ai")
@@ -589,7 +624,7 @@ def pause_conversation_ai(
     conv = inbox.pause_ai_conversation(db, actor.workspace_id, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
-    return conv
+    return _strip_floor_if_denied(conv, actor.role)
 
 
 @router.post("/whatsapp/conversations/{conversation_id}/close")
@@ -601,7 +636,7 @@ def close_whatsapp_conversation(
     conv = inbox.close_conversation(db, actor.workspace_id, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
-    return conv
+    return _strip_floor_if_denied(conv, actor.role)
 
 
 @router.patch("/whatsapp/conversations/{conversation_id}/agent")
@@ -616,7 +651,7 @@ def assign_whatsapp_conversation_agent(
     )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation or agent not found.")
-    return conv
+    return _strip_floor_if_denied(conv, actor.role)
 
 
 @router.get("/whatsapp/conversations/{conversation_id}/executions")
@@ -628,11 +663,11 @@ def get_whatsapp_conversation_executions(
     conv = inbox.get_conversation(db, actor.workspace_id, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found.")
-    return {
+    return _strip_floor_if_denied({
         "executions": inbox.get_conversation_executions(
             db, actor.workspace_id, conversation_id
         )
-    }
+    }, actor.role)
 
 
 @router.get("/whatsapp/customers/reports")
@@ -642,7 +677,7 @@ def list_whatsapp_customer_reports(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     items = reports.list_customer_reports(db, actor.workspace_id, limit=limit)
-    return {"reports": items, "total": len(items)}
+    return _strip_floor_if_denied({"reports": items, "total": len(items)}, actor.role)
 
 
 @router.get("/whatsapp/customers/{customer_id}")
@@ -658,7 +693,7 @@ def get_whatsapp_customer(
     cust["schedules"] = scheduler.list_scheduled_tasks(
         db, actor.workspace_id, customer_id=customer_id, limit=20
     )
-    return cust
+    return _strip_floor_if_denied(cust, actor.role)
 
 
 @router.get("/whatsapp/customers/{customer_id}/report")
@@ -670,7 +705,7 @@ def get_whatsapp_customer_report(
     rep = reports.get_customer_report(db, actor.workspace_id, customer_id)
     if not rep:
         raise HTTPException(status_code=404, detail="Customer report not found.")
-    return {"report": rep}
+    return _strip_floor_if_denied({"report": rep}, actor.role)
 
 
 @router.post("/whatsapp/customers/{customer_id}/report/refresh")
@@ -683,7 +718,7 @@ def refresh_whatsapp_customer_report(
     rep = reports.refresh_customer_report(db, actor.workspace_id, customer_id, use_llm=True)
     if not rep:
         raise HTTPException(status_code=404, detail="Customer not found.")
-    return {"report": rep}
+    return _strip_floor_if_denied({"report": rep}, actor.role)
 
 
 @router.patch("/whatsapp/customers/{customer_id}")
@@ -701,7 +736,7 @@ def update_whatsapp_customer(
     )
     if not cust:
         raise HTTPException(status_code=404, detail="Customer not found.")
-    return cust
+    return _strip_floor_if_denied(cust, actor.role)
 
 
 # ---------------------------------------------------------------------------
@@ -842,13 +877,13 @@ def list_whatsapp_schedules(
     items = scheduler.list_scheduled_tasks(
         db, actor.workspace_id, status_filter=status_filter, customer_id=customer_id
     )
-    return {"schedules": items, "total": len(items)}
+    return _strip_floor_if_denied({"schedules": items, "total": len(items)}, actor.role)
 
 
 @router.post("/whatsapp/schedules", status_code=status.HTTP_201_CREATED)
 def create_whatsapp_schedule(
     payload: WhatsAppScheduledTaskCreateRequest,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("schedules:manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if is_kill_switch_active(db, actor.workspace_id):
@@ -900,7 +935,7 @@ def create_whatsapp_schedule(
 @router.post("/whatsapp/schedules/{task_id}/pause")
 def pause_whatsapp_schedule(
     task_id: str,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("schedules:manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     task = scheduler.update_task_status(db, actor.workspace_id, task_id, "paused")
@@ -912,7 +947,7 @@ def pause_whatsapp_schedule(
 @router.post("/whatsapp/schedules/{task_id}/resume")
 def resume_whatsapp_schedule(
     task_id: str,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("schedules:manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if is_kill_switch_active(db, actor.workspace_id):
@@ -929,7 +964,7 @@ def resume_whatsapp_schedule(
 @router.post("/whatsapp/schedules/{task_id}/cancel")
 def cancel_whatsapp_schedule(
     task_id: str,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("schedules:manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     task = scheduler.update_task_status(db, actor.workspace_id, task_id, "cancelled")
@@ -941,7 +976,7 @@ def cancel_whatsapp_schedule(
 @router.post("/whatsapp/schedules/{task_id}/run-now")
 def run_whatsapp_schedule_now(
     task_id: str,
-    actor: ConnectorActor = Depends(require_connector_permission("conversations:write")),
+    actor: ConnectorActor = Depends(require_connector_permission("schedules:manage")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if is_kill_switch_active(db, actor.workspace_id):
@@ -1012,14 +1047,18 @@ async def whatsapp_webhook_event(
         payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
     except Exception as exc:
         logger.error("Failed to parse Meta webhook JSON: %s", exc)
-        return {"status": "ignored"}
+        raise HTTPException(400, "Invalid webhook JSON.") from None
 
-    background_tasks.add_task(
-        whatsapp_service.process_webhook_background,
-        raw_body,
-        payload,
-        x_hub_signature_256,
-    )
+    from starlette.concurrency import run_in_threadpool
+    if not await run_in_threadpool(whatsapp_service.authenticate_webhook, raw_body, payload, x_hub_signature_256):
+        raise HTTPException(403, "Invalid WhatsApp signature.")
+    try:
+        keys = await run_in_threadpool(whatsapp_service.persist_webhook, raw_body, payload, x_hub_signature_256)
+    except Exception as exc:
+        logger.error("WhatsApp persistence failed cause=%s", type(exc).__name__)
+        raise HTTPException(503, "WhatsApp storage unavailable. Retry delivery.") from None
+    if keys:
+        background_tasks.add_task(whatsapp_service.process_webhook_background, keys)
     return {"status": "ok"}
 
 

@@ -131,7 +131,7 @@ class TenantMiddleware(BaseHTTPMiddleware):
             return response
 
         # Demo mode (or public endpoint): preserve original behaviour.
-        raw_tenant = request.headers.get("X-Tenant-ID") or str(DEMO_TENANT_ID)
+        raw_tenant = str(DEMO_TENANT_ID)  # A request header never establishes ownership.
         tenant_id = TenantId(raw_tenant)
         request.state.tenant_context = TenantContext(
             tenant_id=tenant_id,

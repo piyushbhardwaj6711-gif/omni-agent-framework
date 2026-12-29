@@ -94,6 +94,10 @@ def production_configuration_problems() -> list[str]:
                 "single-writer and unsafe for concurrent auth traffic."
             )
 
+    elif not settings.database_url.startswith(("postgresql+psycopg://","postgresql://")):
+        problems.append("Production requires PostgreSQL with the psycopg driver.")
+    if settings.allow_mock_whatsapp:
+        problems.append("Disable ESTATEIQ_ALLOW_MOCK_WHATSAPP in production.")
     if settings.access_token_minutes < 5 or settings.access_token_minutes > 60:
         problems.append("ESTATEIQ_ACCESS_TOKEN_MINUTES must be between 5 and 60.")
     if settings.refresh_token_days < 1 or settings.refresh_token_days > 90:

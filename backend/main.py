@@ -20,7 +20,7 @@ import ai.gemini_provider  # noqa: F401
 import ai.mock_provider  # noqa: F401
 from agent_builder import router as agent_builder_router
 from api.middleware import TenantMiddleware
-from api.routes import conversations, dashboard, leads, properties
+from api.routes import conversations, dashboard, leads, properties, knowledge
 from auth import router as auth_router
 from config.production import validate_production_settings
 from config.settings import settings
@@ -41,14 +41,49 @@ async def lifespan(_app: FastAPI):
         )
     init_db()
     import asyncio
+    import logging
     import os
     import threading
     import time
     from connectors.whatsapp import bridge as wa_bridge
     from connectors.whatsapp.scheduler import start_background_scheduler, stop_background_scheduler
     from connectors.whatsapp.queue import worker
-    start_background_scheduler(poll_seconds=15.0)
-    batch_worker = asyncio.create_task(worker(), name="whatsapp-batches")
+    from db.base import get_engine
+    from sqlalchemy import text
+    async def supervise():
+        engine=get_engine()
+        while engine is not None:
+            lock = task = None
+            try:
+                if engine.dialect.name=="postgresql":
+                    lock=await asyncio.to_thread(engine.connect)
+                    acquired=await asyncio.to_thread(lock.scalar,text("select pg_try_advisory_lock(728451113)"))
+                    lock.commit()
+                    if not acquired:
+                        lock.close()
+                        lock=None
+                        await asyncio.sleep(10)
+                        continue
+                start_background_scheduler(poll_seconds=15.0)
+                task=asyncio.create_task(worker(),name="whatsapp-batches")
+                while not task.done():
+                    await asyncio.sleep(5)
+                    if lock is not None:
+                        await asyncio.to_thread(lock.scalar,text("select 1"))
+                        lock.commit()
+            except Exception as exc:
+                logging.getLogger(__name__).error("Worker lease lost (%s)",type(exc).__name__)
+            finally:
+                if task:
+                    task.cancel()
+                    await asyncio.gather(task,return_exceptions=True)
+                    await stop_background_scheduler()
+                if lock is not None:
+                    # Close the physical session, never pool a held advisory lock.
+                    lock.invalidate()
+                    lock.close()
+            await asyncio.sleep(5)
+    leader=asyncio.create_task(supervise()) if settings.run_background_workers else None
     if not settings.is_production:
         from auth.email import ensure_dev_mail_sink_running
         ensure_dev_mail_sink_running()
@@ -113,9 +148,9 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
-        batch_worker.cancel()
-        await asyncio.gather(batch_worker, return_exceptions=True)
-        await stop_background_scheduler()
+        if leader:
+            leader.cancel()
+            await asyncio.gather(leader,return_exceptions=True)
         wa_bridge.stop_bridge_if_owned()
     if not settings.is_production:
         from auth.email import stop_dev_mail_sink
@@ -183,6 +218,7 @@ app.include_router(connectors_router.router, prefix=settings.api_prefix)
 app.include_router(workspaces_router.router, prefix=settings.api_prefix)
 app.include_router(conversations.router, prefix=settings.api_prefix)
 app.include_router(leads.router, prefix=settings.api_prefix)
+app.include_router(knowledge.router, prefix=settings.api_prefix)
 app.include_router(properties.router, prefix=settings.api_prefix)
 app.include_router(dashboard.router, prefix=settings.api_prefix)
 
@@ -193,7 +229,8 @@ def root() -> dict[str, str]:
         "name": settings.app_name,
         "version": settings.version,
         "status": "running",
-        "mode": "production" if settings.is_production else "demo",
+        "mode": settings.environment,
+        "provider": "gemini-configured" if settings.gemini_api_key.strip() else "offline",
     }
     if not settings.is_production:
         info["docs_url"] = "/docs"

@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AgentResponse,
   ChatSessionSummary,
   Conversation,
@@ -132,6 +132,10 @@ class ApiClient {
     return response.json() as Promise<T>;
   }
 
+  knowledge<T>(path: string, options?: RequestInit) {
+    return this.request<T>('/knowledge/' + path, options);
+  }
+
   async listConversations(): Promise<{
     conversations: ChatSessionSummary[];
     total: number;
@@ -214,6 +218,16 @@ class ApiClient {
     });
     return this.request(`/properties?${searchParams.toString()}`);
   }
+
+  sendBrochure(id:string,file:File) {
+    return this.request('/connectors/whatsapp/conversations/'+encodeURIComponent(id)+'/brochure?filename='+encodeURIComponent(file.name),
+      {method:'POST',body:file},false);
+  }
+  salesReport<T>() { return this.request<T>('/dashboard'); }
+  recordOutcome(id:string, outcome:string) {
+    return this.request('/leads/'+encodeURIComponent(id)+'/outcome',{method:'POST',body:JSON.stringify({outcome})});
+  }
+  eraseLead(id:string) { return this.request('/leads/'+encodeURIComponent(id)+'/erase',{method:'DELETE'}); }
 
   async getDashboard(): Promise<DashboardData> {
     return this.request('/dashboard');

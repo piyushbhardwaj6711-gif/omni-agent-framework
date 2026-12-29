@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import makeWASocket, {
-  Browsers,
+  Browsers, downloadMediaMessage,
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
@@ -83,6 +83,7 @@ const startingLocks = new Map();
 const recentMsgIds = new Set();
 // Replay the original promise for retries, including an HTTP timeout after acceptance.
 const pendingSends = new Map();
+const agentMessageIds = new Set();
 
 function isPairedCreds(creds) {
   if (!creds) return false;
@@ -887,7 +888,7 @@ async function _startWorkspaceSessionInner(
             : 'WhatsApp rejected this linked session. Please link again.';
         wipeSessionMemory(entry, safeId);
         if (sessions.get(safeId) === entry) sessions.delete(safeId);
-        fs.rmSync(authDir, { recursive: true, force: true });
+        // Keep session files until an explicit disconnect or re-pair request.
         void forwardBridgeEvent('status-sync', { workspaceId: safeId, status: 'disconnected' });
         return;
       }
@@ -949,7 +950,7 @@ async function _startWorkspaceSessionInner(
             timestamp: Number(msg.messageTimestamp || Math.floor(Date.now() / 1000)),
           });
         }
-        if (msg.key.fromMe) continue;
+        if (msg.key.fromMe && agentMessageIds.has(safeId + ':' + msg.key.id)) continue;
         const msgId = msg.key.id || `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
         const dedupeKey = `${safeId}:${msgId}`;
         if (recentMsgIds.has(dedupeKey)) continue;
@@ -958,9 +959,27 @@ async function _startWorkspaceSessionInner(
           const first = recentMsgIds.values().next().value;
           recentMsgIds.delete(first);
         }
-        if (!text) continue;
+        const content = msg.message;
+        const asset = content?.audioMessage || content?.imageMessage;
+        const mediaType = content?.audioMessage ? 'audio' : content?.imageMessage ? 'image' : undefined;
+        if (!text && !asset && !msg.key.fromMe) continue;
+        let inline;
+        if (asset && !msg.key.fromMe && Number(asset.fileLength || 0) <= 5242880 && Number(asset.seconds || 0) <= 60) {
+          try {
+            const stream = await downloadMediaMessage(msg, 'stream', {});
+            const parts = [];
+            let size = 0;
+            for await (const part of stream) {
+              size += part.length;
+              if (size > 5242880) throw new Error('Media too large');
+              parts.push(part);
+            }
+            inline = { mimeType: asset.mimetype || '', data: Buffer.concat(parts).toString('base64') };
+          } catch { logger.warn('Media unavailable, requesting human review'); }
+        }
 
         const forwarded = await forwardBridgeEvent('inbound', {
+          fromMe: !!msg.key.fromMe, mediaType, inline,
           quotedId: msg.message?.extendedTextMessage?.contextInfo?.stanzaId || null,
           workspaceId: safeId,
           messageId: msgId,
@@ -1206,7 +1225,11 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 503, { error: 'Bridge send queue is busy. Retry shortly.', retryable: true, sent: false });
           }
           const targetJid = `${cleanPhoneDigits(rawTo)}@s.whatsapp.net`;
-          const sendPromise = s.sock.sendMessage(targetJid, { text });
+          const messageId = '3EB0' + crypto.randomBytes(16).toString('hex').toUpperCase();
+          const pendingId = wsId + ':' + messageId;
+          agentMessageIds.add(pendingId);
+          setTimeout(() => agentMessageIds.delete(pendingId), 180000).unref?.();
+          const sendPromise = s.sock.sendMessage(targetJid, { text }, { messageId });
           let timeoutId;
           operation = Promise.race([
             sendPromise,

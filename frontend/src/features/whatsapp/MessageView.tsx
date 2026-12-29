@@ -26,6 +26,7 @@ import type {
 import { getConversationComplianceState } from './optOutHelpers';
 import { formatDealPrice } from '../../domains/real-estate/utils';
 
+import { api } from '../../services/api';
 interface MessageViewProps {
   conversation: WhatsAppConversation | null;
   report?: CustomerIntelligenceReport | null;
@@ -534,6 +535,17 @@ export default function MessageView({
             <FileText className="w-4 h-4" />
           </button>}
 
+          {allowTemplates && !compliance.isOptedOut && <label className="cursor-pointer rounded-xl border border-bronze px-2 py-3 text-xs font-bold">
+            PDF<input type="file" className="sr-only" accept=".pdf,application/pdf" disabled={sending || actionBusy}
+              onChange={async e=>{
+                const file=e.target.files?.[0];e.target.value='';
+                if(!file||inFlight.current||!window.confirm('Send '+file.name+' to this conversation and take over?'))return;
+                setActionBusy(true);inFlight.current=true;
+                try{await api.sendBrochure(conversation.id,file);setNotice({error:false,text:'PDF accepted by WhatsApp. AI paused.'})}
+                catch(err){setNotice({error:true,text:err instanceof Error?err.message:'Check WhatsApp before retrying.'})}
+                finally{inFlight.current=false;setActionBusy(false)}
+              }}/>
+          </label>}
           <textarea
             rows={1}
             aria-label="Reply to conversation"

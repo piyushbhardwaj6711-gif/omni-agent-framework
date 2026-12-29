@@ -7,35 +7,35 @@ from typing import Any
 
 _HINGLISH_WORDS_RE = re.compile(
     r"\b(hai|hain|ho|hoga|hogi|kya|kaise|kaisa|karo|karna|karenge|bhejo|bhej|"
-    r"bhai|yaar|ji|aap|main|mein|hum|nahi|haan|han|kal|aaj|abhi|baad|subah|"
-    r"shaam|raat|kitna|kitne|chahiye|dikhao|dekh|baat|thoda|zyada|kam|namaste|mera|yaad|shukriya|zyada|abhi|koi|bhi|chahte|"
+    r"bhai|yaar|ji|aap|mein|hum|nahi|haan|han|kal|aaj|abhi|baad|subah|"
+    r"aur|ka|ki|ke|kahan|aapke|mujhe|lagega|padega|shaam|raat|kitna|kitne|kitni|kab|milega|milegi|uska|uski|usme|chahiye|dikhao|dekh|baat|thoda|zyada|kam|namaste|mera|yaad|shukriya|zyada|abhi|koi|bhi|chahte|"
     r"ruko|band|mat|pareshan|paisa|ghar|batao|bataiye|samjho|chahie)\b",
     re.IGNORECASE,
 )
 
 _FORMAL_RE = re.compile(
     r"\b(kindly|could\s+you|would\s+like|please\s+(?:share|assist|provide)|"
-    r"regards|sir|madam|sincerely|appreciate|confirm)\b",
+    r"regards|sir|madam|sincerely|appreciate|confirm|kripya|bataiye)\b|कृपया|महोदय|बताइए",
     re.IGNORECASE,
 )
 
 _CASUAL_RE = re.compile(
-    r"\b(hey|hi|bro|bhai|yaar|buddy|boss|cool|okie+|haan\s+ji|cheers|sup)\b",
+    r"\b(hey|hi|bro|bhai|yaar|buddy|boss|cool|okie+|haan\s+ji|cheers|sup)\b|यार|भाई",
     re.IGNORECASE,
 )
 
 _URGENT_RE = re.compile(
-    r"\b(urgent|asap|immediately|right\s+now|quick|quickly|jaldi|abhi\s+chahiye|fast)\b",
+    r"\b(urgent|asap|immediately|right\s+now|quick|quickly|jaldi|abhi\s+chahiye|fast)\b|जल्दी|तुरंत",
     re.IGNORECASE,
 )
 
 _HESITANT_RE = re.compile(
-    r"\b(think\s+about|not\s+sure|maybe|confused|soch|expensive|mahanga|stretch|tight|hesitant|doubt)\b",
+    r"\b(think\s+about|not\s+sure|maybe|confused|soch|expensive|mahanga|stretch|tight|hesitant|doubt)\b|महँगा|महंगा|सोच रहा",
     re.IGNORECASE,
 )
 
 _CONCERNED_RE = re.compile(
-    r"(\b(?:issue|problem|delay|frustrat\w*|annoyed|upset|wrong|bad|worst|pareshan|gussa)\b|!!+)",
+    r"(\b(?:issue|problem|delay|frustrat\w*|annoyed|upset|wrong|bad|worst|pareshan|gussa|worried|concerned|chinta|tension)\b|चिंता|फ़िक्र|परेशान|!!+)",
     re.IGNORECASE,
 )
 

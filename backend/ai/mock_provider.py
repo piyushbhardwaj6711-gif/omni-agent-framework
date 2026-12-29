@@ -185,7 +185,11 @@ class MockAIProvider:
             if c and c.strip()
         ]
         positive_parts: list[str] = []
+        from ai.whatsapp_voice import PRICE_OBJECTION, COMPARISON
         for clause in clauses:
+            # Quoted or rejected numbers are not buyer preferences.
+            if PRICE_OBJECTION.search(clause) or COMPARISON.search(clause):
+                continue
             trans = self._TRANSITION_RE.search(clause)
             if trans:
                 positive_parts.append(trans.group(1).strip())
@@ -253,7 +257,11 @@ class MockAIProvider:
         budget_lakhs = self._extract_budget_lakhs(budget_text)
 
         # --- financing ---
-        financing: bool = bool(self._FINANCE_KEYWORDS.search(norm_text))
+        financing = None
+        if re.search(r"\b(?:no (?:home )?loan|no financing|cash buyer|self[- ]funded|loan (?:nahi|nhi)|don['’]?t need (?:a )?loan)\b|लोन नहीं", norm_text, re.I):
+            financing = False
+        elif re.search(r"\b(?:loan (?:lagega|chahiye|required|needed)|need (?:a |an )?(?:home )?loan|need financing|pre[- ]approved)\b|लोन चाहिए", norm_text, re.I):
+            financing = True
 
         # --- intent type ---
         is_bank_rate_q = bool(self._LIVE_BANK_RATE_RE.search(norm_text) and not re.search(r"\b(?:emi|installment|kist)\b|ईएमआई|किस्त", norm_text, re.I))

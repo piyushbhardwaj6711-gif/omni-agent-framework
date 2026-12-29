@@ -46,6 +46,7 @@ import CustomerReportsPanel from './CustomerReportsPanel';
 import { getConversationComplianceState } from './optOutHelpers';
 import type { View } from '../../shared/components/Sidebar';
 
+import { advanced } from '../../studio';
 type WhatsAppTab = 'inbox' | 'deals' | 'reports' | 'bulk' | 'reviews';
 
 interface WhatsAppInboxProps {
@@ -124,13 +125,14 @@ export default function WhatsAppInbox({
       if (filter === 'ai') params.handler = 'ai';
       if (debouncedSearch) params.q = debouncedSearch;
 
-      const [convRes, statsRes, statusRes, dealsRes, repsRes, reviewsRes] = await Promise.all([
+      const [convRes, statsRes, statusRes, dealsRes, repsRes, reviewsRes, questionsRes] = await Promise.all([
         listWhatsAppConversations(params),
         getWhatsAppStats(),
         getWhatsAppStatus(),
         listWhatsAppDeals().catch(() => [] as WhatsAppDeal[]),
         listWhatsAppCustomerReports().catch(() => [] as CustomerIntelligenceReport[]),
         api.whatsappReview<Array<{ state: string }>>('').catch(() => []),
+        api.whatsappReview<unknown[]>('/questions').catch(() => []),
       ]);
       if (seq !== listRequestSeq.current) return;
       const nextReports = Array.isArray(repsRes) ? repsRes : [];
@@ -148,12 +150,16 @@ export default function WhatsAppInbox({
           : rawConvs;
 
       setConversations(nextConvs);
+      setSelectedConv((current) =>
+        current ? rawConvs.find((conv) => conv.id === current.id) ?? current : null,
+      );
       setStats(statsRes);
       setWaStatus(statusRes);
       setDeals(Array.isArray(dealsRes) ? dealsRes : []);
       setReports(nextReports);
       setPendingReviewsCount(
-        Array.isArray(reviewsRes) ? reviewsRes.filter((item) => item.state === 'pending').length : 0,
+        (Array.isArray(reviewsRes) ? reviewsRes.filter((item) => item.state === 'pending').length : 0) +
+        (Array.isArray(questionsRes) ? questionsRes.length : 0),
       );
       setListError(false);
     } catch {
@@ -203,6 +209,11 @@ export default function WhatsAppInbox({
     getWhatsAppTemplates().then(setTemplates).catch(() => setTemplates([]));
   }, [loadConversations]);
 
+  useEffect(() => () => {
+    ++listRequestSeq.current;
+    ++requestSequence.current;
+  }, []);
+
   // Light background poll every 10s (paused while tab is hidden) so incoming webhook messages appear live
   useEffect(() => {
     const poll = () => {
@@ -226,6 +237,8 @@ export default function WhatsAppInbox({
   const handleSelectConversation = (conv: WhatsAppConversation) => {
     activeThread.current = conv.id;
     setMessages([]);
+    setCustomer(null);
+    setExecutions([]);
     setSelectedConv(conv);
     setMobileThreadOpen(true);
     setMobileDetailsOpen(false);
@@ -233,6 +246,7 @@ export default function WhatsAppInbox({
   };
 
   const refreshSelected = async (updatedConv?: WhatsAppConversation) => {
+    if (updatedConv && updatedConv.id !== activeThread.current) return;
     if (updatedConv) {
       setSelectedConv(updatedConv);
       setConversations((prev) =>
@@ -390,7 +404,7 @@ export default function WhatsAppInbox({
           >
             Inbox
           </button>
-          <button
+{advanced && <>          <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'deals'}
@@ -440,7 +454,7 @@ export default function WhatsAppInbox({
             }`}
           >
             Bulk messages
-          </button>
+          </button></>}
           <button
             type="button"
             role="tab"
@@ -526,9 +540,7 @@ export default function WhatsAppInbox({
             </span>
             <h2 className="text-lg font-bold text-ivory">Connect Your WhatsApp Number</h2>
             <p className="text-xs leading-relaxed text-ivory-muted">
-              Attach your WhatsApp Business number in Connectors so your AI agents can message
-              customers and negotiate deals directly from your own number. You can also stage deals
-              in the Deals tab right now.
+              Connect Meta Cloud API to receive customer messages. Add your verified answers and listings in Settings.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {onNavigate && (
@@ -541,14 +553,14 @@ export default function WhatsAppInbox({
                   Connect WhatsApp
                 </button>
               )}
-              <button
+{advanced && (              <button
                 type="button"
                 onClick={() => setActiveTab('deals')}
                 className="inline-flex items-center gap-2 rounded-xl border border-bronze px-4 py-2 text-xs font-semibold text-ivory hover:border-brand-500/60 transition-colors"
               >
                 <Briefcase className="w-4 h-4" />
                 Prepare Deals
-              </button>
+              </button>)}
             </div>
           </div>
         </div>

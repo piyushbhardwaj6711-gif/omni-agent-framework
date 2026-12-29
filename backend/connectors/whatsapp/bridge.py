@@ -498,7 +498,7 @@ def send_text_message(
             # while reconnecting/initializing — never retry an ambiguous post-send timeout!
             is_pre_send_reconnecting = (
                 exc.status == 503
-                and (exc.sent is False or "reconnecting" in str(exc).lower())
+                and exc.sent is False
             )
             if is_pre_send_reconnecting and not waited_for_reconnect:
                 waited_for_reconnect = True

@@ -342,6 +342,20 @@ class WhatsAppCloudClient:
             url, method="POST", headers=headers, data=payload
         )
 
+    def send_document(self, *, phone_number_id, access_token, to_phone, pdf, filename):
+        import httpx
+        target=_clean_phone(to_phone)
+        if not target or not pdf.startswith(b"%PDF-") or len(pdf)>15*1024*1024:
+            raise ValueError("Choose a PDF up to 15 MB.")
+        base=f"{GRAPH_API_BASE}/{self._safe_graph_id(phone_number_id)}"
+        headers={"Authorization":f"Bearer {access_token}"}
+        upload=httpx.post(base+"/media",headers=headers,data={"messaging_product":"whatsapp","type":"application/pdf"},
+            files={"file":(filename,pdf,"application/pdf")},timeout=self.timeout,follow_redirects=False)
+        upload.raise_for_status()
+        key=self._safe_graph_id(upload.json()["id"])
+        return self._execute_with_retry(base+"/messages",method="POST",headers=headers,data={
+            "messaging_product":"whatsapp","to":target,"type":"document","document":{"id":key,"filename":filename}})
+
     def send_template_message(
         self,
         *,

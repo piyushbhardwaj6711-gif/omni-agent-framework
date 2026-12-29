@@ -118,6 +118,9 @@ class WhatsAppBridgeStatusResponse(BaseModel):
 
 
 class WhatsAppBridgeInboundRequest(BaseModel):
+    fromMe: bool = False
+    mediaType: Optional[Literal["audio","image"]] = None
+    inline: Optional[dict[str,str]] = None
     workspaceId: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     messageId: str = Field(..., min_length=1, max_length=128)
     fromPhone: str = Field(..., min_length=1, max_length=64)

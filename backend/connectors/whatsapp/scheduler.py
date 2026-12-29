@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import uuid
+from .restrictions import dispatch_attempt, contact_block
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -442,7 +443,7 @@ def update_task_status(
             db.refresh(task)
     if new_status == "scheduled" and task.status != "paused":
         return _task_to_dict(task)
-    if task.status in ("completed", "failed", "cancelled", "running") or (
+    if task.status in ("completed", "failed", "cancelled", "running", "uncertain") or (
             task.status == "awaiting_review" and new_status != "cancelled"):
         return _task_to_dict(task)
     if new_status == "cancelled":
@@ -538,7 +539,8 @@ def _compose_followup_message(
                 allowed_counter=deal.asking_price if deal else None,
                 check_language=False,
             )
-            if ok and not unsupported_claim(text):
+            from ai.sales_turn import conversational_reply
+            if ok and conversational_reply(text) and not unsupported_claim(text):
                 return text.strip()
         except Exception as exc:
             logger.debug("Gemini scheduled message generation failed, using fallback: %s", exc)
@@ -584,8 +586,8 @@ def _dispatch_guard(db, task, occurrence, conn, customer, conv, deal):
     reason = queue.unavailable(db, task.workspace_id, conn, task.sender_key)
     if reason:
         raise ValueError(reason)
-    if reviews.stopped(db, customer):
-        raise ValueError("Contact opted out.")
+    if block := contact_block(db, customer):
+        raise ValueError(block)
     if conv.status in ("paused", "closed", "human_handling") or conv.handler_type in ("human", "paused"):
         raise ValueError("Conversation is paused or being handled by a human.")
     if deal and (deal.workspace_id != task.workspace_id or deal.id != task.deal_id
@@ -632,8 +634,8 @@ def execute_single_task(
 
     customer = inbox.get_or_create_customer(db, wid, task.customer_phone, task.customer_name)
     conv = inbox.get_or_create_conversation(db, wid, conn.id, customer.id, task.agent_id or conn.agent_id, reopen=False)
-    if reviews.stopped(db, customer):
-        return stop("Contact opted out.", "cancelled")
+    if block := contact_block(db, customer):
+        return stop(block, "cancelled")
     if conv.status in ("paused", "closed", "human_handling") or conv.handler_type in ("human", "paused"):
         return stop("Conversation paused or with a human.")
     if not deal:
@@ -699,8 +701,9 @@ def execute_single_task(
             check()
             if task.task_type == "CUSTOM_TASK":
                 conv.subject = f"TASK: {task.instructions or task.title}"[:250]
-            resp = bridge.dispatch_whatsapp_text(conn, to_phone=customer.phone, message=body)
-            msg_id = bridge.accepted_id(resp)
+            with dispatch_attempt(db, customer, f"task:{task.id}:{occurrence}"):
+                resp = bridge.dispatch_whatsapp_text(conn, to_phone=customer.phone, message=body)
+                msg_id = bridge.accepted_id(resp)
             out_msg = WhatsAppMessage(id=msg_id, workspace_id=wid, connection_id=conn.id,
                 conversation_id=conv.id, direction="outbound", from_phone=conn.display_phone_number or conn.phone_number_id,
                 to_phone=customer.phone, message_type="text", body=body, status="sent",
@@ -773,6 +776,8 @@ async def _scheduler_loop(poll_seconds: float = 15.0) -> None:
         try:
             await asyncio.sleep(poll_seconds)
             executed = await asyncio.to_thread(run_due_tasks, 20)
+            from .automation import heartbeat
+            await asyncio.to_thread(heartbeat)
             if executed:
                 logger.info("PONDO scheduler executed %d due WhatsApp task(s).", len(executed))
         except asyncio.CancelledError:

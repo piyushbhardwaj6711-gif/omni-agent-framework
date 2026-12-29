@@ -2,11 +2,11 @@
 import asyncio
 import logging
 import uuid
+from .restrictions import dispatch_attempt, workspace_block, contact_block
 from datetime import timedelta
 
 from sqlalchemy import select, update
 
-from core.kill_switch import is_kill_switch_active
 from db.base import open_session, utcnow
 from db.models import WhatsAppConnection, WhatsAppMessage
 from db.whatsapp import Batch, Recipient, SendSlot
@@ -16,7 +16,7 @@ from .client import WhatsAppApiError, accepted_id, actionable_error
 log = logging.getLogger(__name__)
 INTERVAL = 3
 LEASE = timedelta(minutes=5)
-UNCERTAIN = "Delivery was interrupted. Check the WhatsApp chat before sending again."
+UNCERTAIN = "UNKNOWN: Delivery was interrupted. Check the WhatsApp chat before sending again."
 
 
 def sender_key(conn):
@@ -29,17 +29,20 @@ def sender_key(conn):
     return f"meta:{phone_number_id}" if phone_number_id else None
 
 
-def unavailable(db, workspace, conn, sender=None):
+PERSONAL_BLOCK = "Personal WhatsApp is for disposable demo SIMs only. Bulk messaging is blocked to protect your number. Connect Meta Cloud API."
+
+
+def unavailable(db, workspace, conn, sender=None, *, bulk=False):
     if not conn or conn.status != "connected":
         return "Reconnect WhatsApp in Connectors, then resume this batch."
+    if bulk and bridge.is_bridge_connection(conn):
+        return PERSONAL_BLOCK
     current_key = sender_key(conn)
     if current_key is None:
         return "Personal WhatsApp number is not synced yet. Reconnect in Connectors."
     if sender and current_key != sender:
         return "The linked sender changed. Reconnect the original WhatsApp number."
-    if conn.automation_paused or is_kill_switch_active(db, workspace):
-        return "Automation is paused. Enable it in the workspace before resuming."
-    return None
+    return workspace_block(db, workspace, conn)
 
 
 def _claim(db):
@@ -62,8 +65,22 @@ def _claim(db):
         db.rollback()
         return None
     # A crashed worker may have posted before dying. Never replay unknown sends.
-    db.execute(update(Recipient).where(Recipient.batch_id == batch_id, Recipient.state == "sending",
-        Recipient.claimed_at <= now - LEASE).values(state="failed", error=UNCERTAIN))
+    from .restrictions import mark_unknown
+    from . import reviews
+    from db.models import WhatsAppCustomer
+    stale = select(Recipient).where(Recipient.batch_id == batch_id, Recipient.state == "sending",
+        Recipient.claimed_at <= now - LEASE)
+    for abandoned in list(db.scalars(stale)):
+        customer = db.scalar(select(WhatsAppCustomer).where(WhatsAppCustomer.workspace_id == workspace,
+            WhatsAppCustomer.phone.in_((abandoned.phone, abandoned.phone.lstrip("+")))))
+        if customer:
+            reviews.lock_contact(db, customer)
+        db.refresh(abandoned)
+        if abandoned.state == "sending":
+            abandoned.state, abandoned.error = "failed", UNCERTAIN
+            if customer:
+                mark_unknown(customer, f"batch:{batch_id}:{abandoned.row_number}", "interrupted")
+    db.flush()
     row = db.scalar(select(Recipient).where(Recipient.batch_id == batch_id, Recipient.state == "pending")
                     .order_by(Recipient.row_number).limit(1))
     if row is None:
@@ -95,16 +112,16 @@ def run_one(db):
     delay = INTERVAL
     try:
         conn = db.scalar(select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == wid))
-        reason = unavailable(db, wid, conn, batch.sender)
+        reason = unavailable(db, wid, conn, batch.sender, bulk=True)
         if reason:
             batch.state, batch.reason, row.state = "paused", reason, "pending"
         else:
             fields = row.fields
-            name = next((v for k, v in fields.items() if k.lower() == "name"), "")
+            name = sheets.contact_name(fields)
             customer = inbox.get_or_create_customer(db, wid, row.phone, name[:180])
             from . import reviews
-            if reviews.stopped(db, customer):
-                row.state, row.error = "cancelled", "Contact opted out."
+            if block := contact_block(db, customer):
+                row.state, row.error = "cancelled", block
                 _release(db, batch, row, owner, 0)
                 return True
             conversation = inbox.get_or_create_conversation(db, wid, conn.id, customer.id, conn.agent_id, reopen=False)
@@ -121,9 +138,9 @@ def run_one(db):
             if row.state != "sending":
                 _release(db, batch, row, owner, 0)
                 return True
-            reason = unavailable(db, wid, conn, batch.sender)
-            if reviews.stopped(db, customer):
-                row.state, row.error = "cancelled", "Contact opted out."
+            reason = unavailable(db, wid, conn, batch.sender, bulk=True)
+            if block := contact_block(db, customer):
+                row.state, row.error = "cancelled", block
             elif batch.state != "running" or reason:
                 row.state = "pending"
                 if reason:
@@ -141,21 +158,24 @@ def run_one(db):
                 _release(db, batch, row, owner, 0)
                 return True
             kind = "text"
-            if batch.template:
-                params = [{"type": "text", "text": v} for v in values]
-                components = [{"type": "body", "parameters": params}] if params else None
-                result, kind = bridge.dispatch_whatsapp_template_or_text(
-                    conn, to_phone=row.phone, template_name=batch.template, language_code=batch.language,
-                    fallback_text=text, components=components)
-                text = f"[Template: {batch.template} ({batch.language})] " + ", ".join(values)
-            else:
-                result = bridge.dispatch_whatsapp_text(conn, to_phone=row.phone, message=text)
-            row.message_id, row.state, row.error = accepted_id(result), "sent", None
+            with dispatch_attempt(db, customer, f"batch:{batch.id}:{row.row_number}"):
+                if batch.template:
+                    params = [{"type": "text", "text": v} for v in values]
+                    components = [{"type": "body", "parameters": params}] if params else None
+                    result, kind = bridge.dispatch_whatsapp_template_or_text(
+                        conn, to_phone=row.phone, template_name=batch.template, language_code=batch.language,
+                        fallback_text=text, components=components)
+                    text = f"[Template: {batch.template} ({batch.language})] " + ", ".join(values)
+                else:
+                    result = bridge.dispatch_whatsapp_text(conn, to_phone=row.phone, message=text)
+                row.message_id, row.state, row.error = accepted_id(result), "sent", None
             msg = WhatsAppMessage(id=row.message_id, workspace_id=wid, connection_id=conn.id,
                 conversation_id=conversation.id, direction="outbound", body=text, status="sent",
                 from_phone=conn.display_phone_number or conn.phone_number_id, to_phone=row.phone,
                 message_type=kind, extra_data={"sender_type": "human", "batch_id": batch.id},
                 created_at=utcnow())
+            from . import reminders
+            reminders.schedule(db, batch, row, customer, msg)
             db.add(msg)
             inbox.update_conversation_on_message(db, conversation, msg, commit=False)
     except WhatsAppApiError as exc:
@@ -186,7 +206,11 @@ def tick(maintenance=False):
         return
     with db:
         if maintenance:
+            from . import reminders, service, reviews
+            reviews.reconcile_interrupted(db)
+            service.recover_pending(db)
             delivery.reconcile(db)
+            reminders.prepare_due(db)
         run_one(db)
 
 

@@ -30,6 +30,21 @@ from domains.real_estate.calculators import calculate_emi, format_inr, format_la
 from domains.real_estate.mock_data import DEMO_TENANT_ID
 
 
+def setup_module():
+    from db.base import init_db, open_session
+    from db.models import KnowledgeDoc, WorkspaceProperty
+    from config.settings import settings
+    if settings.environment != "test":
+        raise RuntimeError("Synthetic journey requires an isolated test DB")
+    init_db()
+    with open_session() as db:
+        db.merge(KnowledgeDoc(id="test-doc", workspace_id=DEMO_TENANT_ID,filename="test.csv"))
+        db.flush()
+        db.merge(WorkspaceProperty(id="test-unit",doc_id="test-doc",workspace_id=DEMO_TENANT_ID,
+            status="verified",city="Pune",locality="Baner",project_name="Synthetic Place",bhk=3,price_lakhs=85))
+        db.commit()
+
+
 def test_nlu_extraction():
     print("\n--- Test 1: NLU Intent Extraction (Hinglish) ---")
     mock_ai = ai_provider_registry.get("mock")
@@ -47,7 +62,7 @@ def test_nlu_extraction():
 
 def test_property_search_and_emi():
     print("\n--- Test 2: Property Matching & EMI Calculation ---")
-    matches = property_service.search_properties(
+    matches = property_service.search_properties(workspace_id=DEMO_TENANT_ID,
         location="Baner",
         bhk=3,
         budget_min=75.0,
@@ -100,9 +115,10 @@ def test_end_to_end_conversation_flow():
 
     print("\nAgent Response 2 (Booking):")
     print(agent_resp2["message"])
-    assert "booked_site_visit" in agent_resp2["actions_taken"]
-    assert "Site Visit Confirm" in agent_resp2["message"]
-    print("[PASS] Site visit booked and confirmed!")
+    assert "booked_site_visit" not in agent_resp2["actions_taken"]
+    assert agent_resp2["metadata"]["booking_status"]=="unconfirmed"
+    assert agent_resp2["metadata"]["needs_handoff"]
+    print("[PASS] Visit requires human confirmation")
 
 
 def test_salesperson_intelligence_dashboard():

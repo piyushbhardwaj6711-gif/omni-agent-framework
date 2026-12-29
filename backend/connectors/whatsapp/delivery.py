@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from db.base import utcnow
 from db.models import WhatsAppMessage as Message
-from db.whatsapp import Batch, ImportedContact, Receipt, Recipient
+from db.whatsapp import Batch, FollowUp, ImportedContact, Receipt, Recipient
 
 logger = logging.getLogger(__name__)
 MAX_EARLY_RECEIPTS = 2000
@@ -104,29 +104,30 @@ def record_reply(db, conn, conversation, quoted_id=None, received_at=None, inbou
                                   Message.status != "failed")
     if received_at:
         query = query.where(Message.created_at < received_at + timedelta(seconds=1))
-    # Distinguish contact response from a receipt on a particular provider ID.
-    # A later follow-up can be the quoted message while the original row is still unanswered.
+    selected = query.where(Message.id == quoted_id) if quoted_id else query
+    mid = db.scalar(selected.order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
+    if not mid:
+        return
+    # A reply belongs to one message. A reviewed follow-up may also close
+    # the originating row, but never credit unrelated earlier campaigns.
+    source = mid
+    review = db.scalar(select(FollowUp).filter_by(workspace_id=conn.workspace_id,
+        customer_id=conversation.customer_id, conversation_id=conversation.id,
+        connection_id=conn.id, message_id=mid, state="sent"))
+    if (review and review.source_message_id
+            and review.source_key == "reply:" + review.source_message_id
+            and db.scalar(query.where(Message.id == review.source_message_id))):
+        source = review.source_message_id
     if inbound_id:
-        answered_ids = list(db.scalars(select(Recipient.message_id).where(
-            Recipient.message_id.in_(query),
-            Recipient.state.in_(("sent", "read", "delivered")),
-            Recipient.batch_id.in_(select(Batch.id).where(Batch.workspace_id == conn.workspace_id)),
-        )))
-        answered = select(Recipient.batch_id).where(Recipient.message_id.in_(query),
-            Recipient.state.in_(("sent", "read", "delivered")))
-        db.execute(update(ImportedContact).where(ImportedContact.customer_id == conversation.customer_id,
-            ImportedContact.batch_id.in_(answered), ImportedContact.reply_id.is_(None))
-            .values(reply_id=inbound_id).execution_options(synchronize_session=False))
-        db.execute(update(Recipient).where(Recipient.message_id.in_(query),
-            Recipient.state.in_(("sent", "read", "delivered")),
-            Recipient.batch_id.in_(select(Batch.id).where(Batch.workspace_id == conn.workspace_id)))
-            .values(state="replied", error=None).execution_options(synchronize_session=False))
-        for batch_mid in dict.fromkeys(answered_ids):
-            if batch_mid:
-                _apply(db, conn.workspace_id, conn.id, batch_mid, "replied", None, None)
-    if quoted_id:
-        query = query.where(Message.id == quoted_id)
-    mid = db.scalar(query.order_by(Message.created_at.desc(), Message.id.desc()).limit(1))
-    # Manual and reviewed follow-ups may have no spreadsheet row.
-    if mid:
-        _apply(db, conn.workspace_id, conn.id, mid, "replied", None, None)
+        target = db.scalar(select(Recipient).join(Batch).where(
+            Batch.workspace_id == conn.workspace_id, Recipient.message_id == source,
+            Recipient.state.in_(("sent", "read", "delivered"))))
+        if target:
+            db.execute(update(ImportedContact).where(
+                ImportedContact.customer_id == conversation.customer_id,
+                ImportedContact.batch_id == target.batch_id,
+                ImportedContact.row_number == target.row_number,
+                ImportedContact.reply_id.is_(None)).values(reply_id=inbound_id))
+            if source != mid:
+                _apply(db, conn.workspace_id, conn.id, source, "replied", None, None)
+    _apply(db, conn.workspace_id, conn.id, mid, "replied", None, None)

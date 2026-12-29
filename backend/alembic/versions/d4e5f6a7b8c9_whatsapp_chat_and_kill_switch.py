@@ -38,7 +38,7 @@ def upgrade() -> None:
                 sa.Column(
                     "ai_kill_switch",
                     sa.Boolean(),
-                    server_default=sa.text("0"),
+                    server_default=sa.false(),
                     nullable=False,
                 ),
             )

@@ -16,7 +16,7 @@ from connectors.whatsapp import bridge
 
 class ReleaseConfigTests(unittest.TestCase):
     def setUp(self):
-        values = dict(environment="production", auth_required=True, debug=False,
+        values = dict(environment="production", auth_required=True, debug=False, allow_mock_whatsapp=False,
             jwt_secret="synthetic-fixture-for-production-check-0123456789", cookie_secure=True,
             cors_origins=["https://app.estateiq.invalid"], database_url="postgresql://db.invalid/fixture",
             allow_sqlite_in_production=False, email_provider="smtp", smtp_host="smtp.estateiq.invalid",
@@ -29,7 +29,7 @@ class ReleaseConfigTests(unittest.TestCase):
 
     def test_config_validation(self):
         validate_production_settings()
-        for field, bad in (("auth_required", False), ("debug", True), ("jwt_secret", "short"),
+        for field, bad in (("auth_required", False), ("debug", True), ("allow_mock_whatsapp", True), ("jwt_secret", "short"),
                 ("cookie_secure", False), ("database_url", ""), ("database_url", "sqlite:///fixture.db"),
                 ("cors_origins", ["*"]), ("cors_origins", ["http://site.invalid"]),
                 ("cors_origins", ["https://site.invalid/path"]), ("smtp_password", ""),

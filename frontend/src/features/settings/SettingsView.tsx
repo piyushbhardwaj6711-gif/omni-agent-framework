@@ -17,6 +17,8 @@ import Card from '../../shared/components/Card';
 import PondoMark from '../../shared/components/PondoMark';
 import { useAuth } from '../auth/AuthProvider';
 import TeamCard from './TeamCard';
+import Sources from './Sources';
+import KnowledgeCard from './KnowledgeCard';
 import {
   changePassword,
   listSessions,
@@ -208,6 +210,10 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
           Workspace and account preferences
         </p>
       </div>
+
+      <button className="rounded-xl px-4 py-3 bg-brand-500 font-semibold text-ink" onClick={()=>onNavigate('connectors')}>Set up WhatsApp</button>
+      {isAuthenticated && role==='owner' && <Sources key={'sources-'+workspaceId}/>}
+      {isAuthenticated && role === 'owner' && <KnowledgeCard key={workspaceId} />}
 
       {/* Account */}
       <Card className="p-6">

@@ -16,8 +16,34 @@ MAX_ROWS = 10_000
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "|", "＝", "＋", "－", "＠")
 _CSV_DANGER_EMBEDDED_RE = re.compile(r"[\r\n][ \t]*[=+\-@|＝＋－＠]")
 VARIABLE = re.compile(r"{{\s*([^{}]+?)\s*}}")
-PHONE_FIELDS = ("phone", "phonenumber", "whatsapp", "whatsappnumber", "mobile", "mobilenumber",
+NAME_FIELDS = ("name", "fullname", "customername", "clientname", "contactname", "firstname")
+PHONE_FIELDS = ("number", "contact", "phoneno", "mobileno", "whatsappno", "contactno", "phone", "phonenumber", "whatsapp", "whatsappnumber", "mobile", "mobilenumber",
                 "contactnumber", "tel", "telephone", "whatsappphone")
+
+
+def header_key(label):
+    return re.sub(r"[\W_]", "", label.casefold())
+
+
+def contact_name(fields):
+    for alias in NAME_FIELDS:
+        for key, value in fields.items():
+            if header_key(key) == alias and value:
+                return value.strip()
+    return ""
+
+
+def classify(fields, column, local_india, seen, line):
+    if not column:
+        return None, "invalid", "Choose the column containing WhatsApp numbers."
+    try:
+        phone = e164(fields[column], indian_local=local_india)
+    except ValueError as exc:
+        return None, "invalid", str(exc)
+    if phone in seen:
+        return phone, "duplicate", f"Same number as row {seen[phone]}."
+    seen[phone] = line
+    return phone, "valid", None
 
 
 def _cell(value):
@@ -29,7 +55,41 @@ def _cell(value):
     return str(value if value is not None else "").strip()
 
 
+def _text_contacts(data, suffix):
+    if suffix == ".pdf":
+        from application.knowledge_files import _pdf
+        text = "\n".join(_pdf(data, layout=True))
+    else:
+        text = data.decode("utf-8-sig")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or "\x00" in text:
+        raise ValueError("Use a text-based contact list. Scanned PDFs need a CSV export.")
+    if all(re.fullmatch(r"\+?\d[\d ()-]{6,46}\d", line) for line in lines):
+        yield ["phone"]
+        yield from ([line] for line in lines)
+        return
+    delimiter = next((sep for sep in ("\t", ",", ";", "|") if sep in lines[0]), None)
+    def split(line):
+        if delimiter:
+            return [s.strip() for s in next(csv.reader([line], delimiter=delimiter, strict=True))]
+        return re.split(r"\s{2,}", line)
+    headers = split(lines[0])
+    if not any(re.sub(r"[\W_]", "", h.casefold()) in PHONE_FIELDS for h in headers):
+        raise ValueError("Use a table with a phone header or one international number per line. No contacts were added.")
+    yield headers
+    for line in lines[1:]:
+        cells = split(line)
+        if cells == headers:
+            continue
+        if len(cells) != len(headers):
+            raise ValueError("Contact columns are unclear. Export the table as CSV to preserve each row.")
+        yield cells
+
+
 def _rows(data, suffix):
+    if suffix in (".pdf", ".txt", ".tsv"):
+        yield from _text_contacts(data, suffix)
+        return
     if suffix == ".csv":
         try:
             text = data.decode("utf-8-sig")
@@ -61,7 +121,7 @@ def _rows(data, suffix):
             if "xl/workbook.xml" not in archive.namelist():
                 raise ValueError("Invalid Excel workbook.")
     elif suffix != ".xls" or not data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
-        raise ValueError("Select a valid .xlsx, .xls or .csv file.")
+        raise ValueError("Choose XLSX, XLS, CSV, TSV, TXT or a text-based PDF contact table.")
     with CalamineWorkbook.from_filelike(io.BytesIO(data)) as book:
         sheet = book.get_sheet_by_index(0)
         if sheet.height > MAX_ROWS + 1 or sheet.width > 50 or (sheet.end and sheet.end[0] > MAX_ROWS):
@@ -99,17 +159,7 @@ def parse(data: bytes, filename: str, phone_column: str = "", local_india: bool 
             if len(cells) > len(headers):
                 raise ValueError(f"Row {line} has more values than headers.")
             fields = dict(zip(headers, cells + [""] * (len(headers) - len(cells))))
-            try:
-                if not phone_column:
-                    raise ValueError("Select the phone column before importing contacts.")
-                phone = e164(fields[phone_column], indian_local=local_india)
-                if phone in seen:
-                    state, error = "duplicate", f"Same number as row {seen[phone]}."
-                else:
-                    seen[phone] = line
-                    state, error = "valid", None
-            except ValueError as exc:
-                phone, state, error = None, "invalid", str(exc)
+            phone, state, error = classify(fields, phone_column, local_india, seen, line)
             records.append(dict(row_number=line, fields=fields, phone=phone, state=state, error=error))
     except ValueError:
         raise
@@ -124,8 +174,14 @@ def render(pattern, fields, template=False):
     values = []
     def replace(match):
         key = match.group(1).strip()
+        if not template and key.casefold() == "name|there":
+            return contact_name(fields) or "there"
+        key = next((h for h in fields if h.casefold() == key.casefold()), key)
         if key not in fields:
-            raise ValueError(f"Unknown column '{key[:100]}'. Use the exact header.")
+            if key.casefold() == "name" and contact_name(fields):
+                values.append(contact_name(fields))
+                return values[-1]
+            raise ValueError(f"Unknown column '{key[:100]}'. Pick a column from this sheet.")
         if not fields[key]:
             raise ValueError(f"Missing value for '{key}'.")
         values.append(fields[key])

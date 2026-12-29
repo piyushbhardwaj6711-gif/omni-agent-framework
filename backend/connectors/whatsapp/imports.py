@@ -19,6 +19,10 @@ def context(fields):
         key = re.sub(r"[\s-]+", "_", label.lower().strip())
         if key in COLUMNS and value:
             result[key] = " ".join(str(value).split())[:300]
+    from .sheets import contact_name
+    name = contact_name(fields)
+    if name:
+        result["name"] = " ".join(name.split())[:180]
     return result
 
 

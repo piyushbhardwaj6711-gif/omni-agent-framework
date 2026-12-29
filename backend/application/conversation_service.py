@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import nullcontext
+from threading import Lock
+
+from application.chat_lock import chat_lock
+
+from ai.gemini_limits import turn_budget
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import update
@@ -29,6 +35,9 @@ from domains.real_estate.models import (
 
 
 logger = logging.getLogger(__name__)
+# SQLite has one writer. Queue only the short commit section per process so
+# 25 concurrent handlers don't exhaust the DB pool competing for that writer.
+_sqlite_writer = Lock()
 
 
 class ConversationNotFound(LookupError):
@@ -81,14 +90,38 @@ class ConversationService:
         self._conversations: dict[ConversationId, Conversation] = {}
         self._context_store: dict[ConversationId, dict[str, Any]] = {}
 
-    def _persist_session(
-        self,
-        conv: Conversation,
-        ctx_data: dict[str, Any],
-    ) -> None:
+    def _persist_session(self, conv: Conversation, ctx_data: dict[str, Any],
+                         response: Optional[AgentResponse] = None) -> Optional[Lead]:
+        engine = get_engine()
+        sqlite = engine is not None and engine.dialect.name == "sqlite"
+        with _sqlite_writer if sqlite else nullcontext():
+            lead, created = self._commit_session(conv, ctx_data, response)
+        if lead:
+            event_bus.publish("LEAD_CREATED" if created else "LEAD_UPDATED",
+                              {"lead_id": str(lead.id), "tenant_id": conv.tenant_id})
+        return lead
+
+    @staticmethod
+    def _save_lead(session, conv, ctx_data, response):
+        if not response or not response.lead_update:
+            return None, False
+        if conv.lead_id:
+            lead = lead_service.update_lead(conv.lead_id, response.lead_update,
+                                            tenant_id=conv.tenant_id, db=session, publish=False)
+            if lead:
+                return lead, False
+        lead = lead_service.create_lead(conv.tenant_id, response.lead_update, key=f"web/{conv.id}",
+                                        db=session, publish=False)
+        response.actions_taken.append("created_lead")
+        conv.lead_id = lead.id
+        ctx_data["customer_profile"]["lead_id"] = str(lead.id)
+        conv.messages[-1].metadata.update(lead_id=str(lead.id), actions_taken=response.actions_taken)
+        return lead, True
+
+    def _commit_session(self, conv, ctx_data, response):
         session = open_session()
         if session is None:
-            return
+            return self._save_lead(None, conv, ctx_data, response)
         try:
             if len(conv.messages) > 1:
                 # Serialize updates across workers. Don't replace turns written
@@ -104,6 +137,9 @@ class ConversationService:
                 known = {m.id for m in stored}
                 conv.messages = stored + [m for m in conv.messages[-2:] if m.id not in known]
                 ctx_data = {**(row.context_json or {}), **ctx_data}
+            # The chat update above starts the outer SQLite write transaction
+            # before the lead insert's savepoint. Both changes commit together.
+            lead, created = self._save_lead(session, conv, ctx_data, response)
             ctx_data = jsonable_encoder(ctx_data)
             msgs_json = [m.model_dump(mode="json") for m in conv.messages]
             title = _summarize_chat_title(conv.messages)
@@ -133,6 +169,7 @@ class ConversationService:
                 row.context_json = ctx_data
                 row.updated_at = utcnow()
             session.commit()
+            return lead, created
         except Exception:
             session.rollback()
             logger.exception("Failed to save web chat %s", conv.id)
@@ -222,7 +259,11 @@ class ConversationService:
             session.close()
 
     def delete_conversation(self, conversation_id: ConversationId, tenant_id: TenantId) -> bool:
-        """Delete a Web Chat session belonging to the workspace (verify DB ownership first)."""
+        # Prevent an in-flight answer from recreating a just-deleted row.
+        with chat_lock(conversation_id, get_engine()):
+            return self._delete_conversation(conversation_id, tenant_id)
+
+    def _delete_conversation(self, conversation_id: ConversationId, tenant_id: TenantId) -> bool:
         session = open_session()
         if session is not None:
             try:
@@ -279,7 +320,7 @@ class ConversationService:
             )
 
         first_msg = Message(
-            id=f"msg-{uuid.uuid4().hex[:6]}",
+            id=f"msg-{uuid.uuid4().hex}",
             role=MessageRole.AGENT,
             content=welcome_text,
             timestamp=datetime.now(timezone.utc),
@@ -338,14 +379,19 @@ class ConversationService:
         actor_role: Optional[str] = None,
         actor_user_id: Optional[str] = None,
     ) -> dict[str, Any]:
-        """Process incoming user prompt, invoke WhatsApp Commander or SalesAgent, update CRM lead and audit log."""
+        with chat_lock(conversation_id, get_engine()):
+            return self._process_turn(conversation_id, message_text, tenant_id, actor_role, actor_user_id)
+
+    @turn_budget
+    def _process_turn(self, conversation_id, message_text, tenant_id, actor_role, actor_user_id):
+        """Apply a single customer turn and persist it before releasing the chat."""
         conv = self.get_conversation(conversation_id, tenant_id=tenant_id)
         if not conv:
             raise ConversationNotFound("Conversation not found.")
 
         # Record User message
         user_msg = Message(
-            id=f"msg-{uuid.uuid4().hex[:6]}",
+            id=f"msg-{uuid.uuid4().hex}",
             role=MessageRole.USER,
             content=message_text,
             timestamp=datetime.now(timezone.utc),
@@ -359,6 +405,7 @@ class ConversationService:
         history = [
             {"role": m.role.value, "content": m.content}
             for m in conv.messages[-13:-1]
+            if "bulk_report" not in ((m.metadata or {}).get("metadata") or {})
         ]
 
         start_time = datetime.now(timezone.utc)
@@ -367,9 +414,13 @@ class ConversationService:
 
         ks_cmd = looks_like_kill_switch_command(message_text)
         workspace = str(conv.tenant_id)
-        if chat_activity.asks_status(message_text):
+        from agents import bulk_reporting
+        response = bulk_reporting.answer(workspace, message_text, ctx_data, actor_role)
+        if response is None:
+            ctx_data.pop("report_batch_id", None)
+        if response is None and chat_activity.asks_status(message_text):
             response = chat_activity.status_answer(workspace, conv.messages, ctx_data, message_text)
-        else:
+        if response is None:
             response = execute_whatsapp_command(
                 workspace_id=workspace,
                 message_text=message_text,
@@ -403,10 +454,20 @@ class ConversationService:
 
                 # Invoke SalesAgent for buyer discovery / EMI / site visits
                 agent = agent_registry.get(AgentId("agent-sales-001"))
+                from application.knowledge import lookup
+                from ai.whatsapp_voice import style
                 response = chat_activity.recall_preferences(message_text, ctx_data)
+                reviewed = None
                 if response is None:
+                    previous = (conv.messages[-2].metadata or {}).get("metadata") if len(conv.messages) > 1 else {}
+                    reference = ((previous or {}).get("knowledge") or {}).get("reference")
+                    reviewed = lookup(workspace, message_text, style(message_text, history), history=history,
+                                      previous_reference=reference)
+                if reviewed:
+                    response = AgentResponse(message=reviewed[0], metadata={"knowledge": reviewed[1]})
+                elif response is None:
                     response = agent.process_message(message_text, agent_ctx)
-                if chat_activity.unsupported_claim(response.message):
+                if not reviewed and chat_activity.unsupported_claim(response.message):
                     response = AgentResponse(
                         message="I haven’t sent anything in this turn. I can help draft a WhatsApp message or check a previous send.",
                         metadata={"send_status": "unverified"})
@@ -420,9 +481,9 @@ class ConversationService:
                         profile["bhk"] = nlu["bhk"]
                     if nlu.get("budget_lakhs"):
                         profile["budget_max"] = float(nlu["budget_lakhs"])
-                        profile["budget_min"] = round(profile["budget_max"] * 0.85, 2)
-                    if nlu.get("financing"):
-                        profile["financing"] = True
+                        profile.pop("budget_min", None)
+                    if nlu.get("financing") is not None:
+                        profile["financing"] = nlu["financing"]
                     from connectors.whatsapp.memory import _negated_req_groups, extract_requirements
                     import re as _re
                     reqs = list(profile.get("requirements") or [])
@@ -445,22 +506,9 @@ class ConversationService:
         if response.properties:
             ctx_data["matched_properties"] = response.properties
 
-        # Handle CRM Lead creation or update
-        associated_lead: Optional[Lead] = None
-        if response.lead_update:
-            if not conv.lead_id:
-                # Create lead
-                lead_data = dict(response.lead_update)
-                new_lead = lead_service.create_lead(conv.tenant_id, lead_data)
-                conv.lead_id = new_lead.id
-                associated_lead = new_lead
-                ctx_data["customer_profile"]["lead_id"] = str(new_lead.id)
-            else:
-                associated_lead = lead_service.update_lead(conv.lead_id, response.lead_update)
-
         # Record Agent response message
         agent_msg = Message(
-            id=f"msg-{uuid.uuid4().hex[:6]}",
+            id=f"msg-{uuid.uuid4().hex}",
             role=MessageRole.AGENT,
             content=response.message,
             timestamp=datetime.now(timezone.utc),
@@ -473,7 +521,7 @@ class ConversationService:
             },
         )
         conv.messages.append(agent_msg)
-        self._persist_session(conv, ctx_data)
+        associated_lead = self._persist_session(conv, ctx_data, response)
 
         # Log activity
         activity_logger.log(

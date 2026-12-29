@@ -22,6 +22,7 @@ import {
 } from '../constants';
 import { useAuth } from '../../features/auth/AuthProvider';
 
+import { advanced } from '../../studio';
 export type View =
   | 'home'
   | 'chat'
@@ -148,9 +149,9 @@ export default function Sidebar({
       <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto">
         <nav className="px-3 py-2.5" aria-label="Primary">
           <p id={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="nav-group-title">Workspace</p>
-          <ul aria-labelledby={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="space-y-0.5">{WORKSPACE_NAV.map(renderNavItem)}</ul>
-          <p id={mobile ? 'mobile-builder' : 'desktop-builder'} className="nav-group-title mt-3">Builder</p>
-          <ul aria-labelledby={mobile ? 'mobile-builder' : 'desktop-builder'} className="space-y-0.5">{BUILDER_NAV.map(renderNavItem)}</ul>
+          <ul aria-labelledby={mobile ? 'mobile-workspace' : 'desktop-workspace'} className="space-y-0.5">{WORKSPACE_NAV.filter(x=>advanced || ['whatsapp-inbox','analytics','leads'].includes(x.view)).map(renderNavItem)}</ul>
+          {advanced && <><p id={mobile ? 'mobile-builder' : 'desktop-builder'} className="nav-group-title mt-3">Builder</p>
+          <ul aria-labelledby={mobile ? 'mobile-builder' : 'desktop-builder'} className="space-y-0.5">{BUILDER_NAV.map(renderNavItem)}</ul></>}
           <ul className="mt-2 border-t border-bronze-faint pt-2">{SECONDARY_NAV.map(renderNavItem)}</ul>
         </nav>
       </div>

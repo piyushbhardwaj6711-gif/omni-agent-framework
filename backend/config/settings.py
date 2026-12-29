@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import Field, AliasChoices, field_validator
 from pydantic_settings import BaseSettings
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -106,7 +107,14 @@ class AppSettings(BaseSettings):
     whatsapp_webhook_rate_limit_per_ip: int = 120
     # Optional WhatsApp Web Bridge (Option 2: QR / 8-digit pairing code for personal numbers)
     whatsapp_bridge_url: str = "http://127.0.0.1:8787"
-    whatsapp_bridge_secret: str = ""
+    whatsapp_bridge_secret: str = Field(default="", validation_alias=AliasChoices(
+        "ESTATEIQ_WHATSAPP_BRIDGE_SECRET", "ESTATEIQ_WA_BRIDGE_SECRET", "whatsapp_bridge_secret"))
+    # DEMO / DISPOSABLE SIM ONLY — NEVER CONNECT PRIMARY BUSINESS NUMBER
+    run_background_workers: bool = True
+    trust_proxy_headers: bool = False
+    trusted_proxies: str = "127.0.0.1/32,::1/128"
+    whatsapp_debounce_seconds: float = Field(3.5, ge=0, le=30)
+    feature_advanced_studio: bool = False
     whatsapp_bridge_autostart: bool = True
 
     # ------------------------------------------------------------------
@@ -115,6 +123,19 @@ class AppSettings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: int = 20
+    # Per-process budgets. Divide provider capacity among deployed workers.
+    gemini_turn_seconds: float = Field(default=12, gt=0, le=120)
+    gemini_max_concurrent: int = Field(default=4, ge=1, le=64)
+    gemini_generation_rpm: int = Field(default=12, ge=1)
+    gemini_embedding_rpm: int = Field(default=60, ge=1)
+    rag_embedding_model: str = "gemini-embedding-001"
+
+    @field_validator("database_url",mode="before")
+    @classmethod
+    def postgres_driver(cls,value):
+        if isinstance(value,str) and value.startswith(("postgres://","postgresql://")):
+            return "postgresql+psycopg://"+value.split("://",1)[1]
+        return value
 
     model_config = {
         "env_prefix": "ESTATEIQ_",

@@ -208,6 +208,16 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
             select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == workspace_id)
         )
         based_on_previous = bool(context_notes or last_chat or customers or deals_list or scheds)
+        from db.whatsapp import Batch
+        if db.scalar(select(Batch.id).where(Batch.workspace_id == workspace_id,
+                                             Batch.started_at.is_not(None)).limit(1)):
+            suggestions.insert(1 if ks_active else 0, {
+                "id": "bulk-results", "title": "Review bulk results",
+                "subtitle": "Check a contact, a group or the entire campaign.",
+                "category": "reports", "prompt": "Latest bulk report",
+                "target_view": "whatsapp", "chat_id": None,
+            })
+
         if not suggestions:
             if not conn or conn.status != "connected":
                 suggestions.append(
