@@ -115,6 +115,7 @@ class Property(BaseModel):
     bhk: Optional[int] = None
     area_sqft: Optional[float] = None
     price_lakhs: Optional[float] = None
+    price_display: Optional[str] = None
     price_per_sqft: Optional[float] = None
     floor: Optional[int] = None
     total_floors: Optional[int] = None

@@ -94,6 +94,13 @@ def _allow_mock_shortcuts() -> bool:
     )
 
 
+def require_live_transport() -> None:
+    # Mock shortcuts only recognize certain fake tokens. Other tokens must never
+    # fall through to the real graph or media endpoint in a simulated workspace.
+    if settings.environment == "test" or settings.allow_mock_whatsapp:
+        raise WhatsAppApiError("Live WhatsApp transport disabled in synthetic mode.", 403, transient=False)
+
+
 class WhatsAppCloudClient:
     """Official Meta Cloud API HTTP Client."""
 
@@ -108,6 +115,8 @@ class WhatsAppCloudClient:
         data: Optional[dict[str, Any]] = None,
         form_data: Optional[dict[str, str]] = None,
     ) -> dict[str, Any]:
+        if url.startswith(GRAPH_API_BASE + "/"):
+            require_live_transport()
         req_headers = {"User-Agent": "PONDO-Platform/1.0", **(headers or {})}
         body_bytes: Optional[bytes] = None
 
@@ -349,6 +358,7 @@ class WhatsAppCloudClient:
             raise ValueError("Choose a PDF up to 15 MB.")
         base=f"{GRAPH_API_BASE}/{self._safe_graph_id(phone_number_id)}"
         headers={"Authorization":f"Bearer {access_token}"}
+        require_live_transport()
         upload=httpx.post(base+"/media",headers=headers,data={"messaging_product":"whatsapp","type":"application/pdf"},
             files={"file":(filename,pdf,"application/pdf")},timeout=self.timeout,follow_redirects=False)
         upload.raise_for_status()

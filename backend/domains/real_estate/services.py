@@ -34,7 +34,8 @@ class PropertyMatchingService:
         from db.models import WorkspaceProperty as P
         from sqlalchemy import select
         from domains.real_estate.models import Address
-        query = select(P).where(P.workspace_id == str(workspace_id), P.status == "verified")
+        from application.inventory import approved_properties
+        query = approved_properties(str(workspace_id))
         if property_id:
             query = query.where(P.id == property_id)
         if city:
@@ -52,7 +53,7 @@ class PropertyMatchingService:
             rows = session.scalars(query.order_by(P.price_lakhs, P.id).limit(limit))
             return [Property(id=r.id, project_id=r.doc_id, name=r.project_name, developer=r.developer or "",
                 address=Address(city=r.city or "", area=r.locality or "", state=""),
-                bhk=r.bhk, area_sqft=r.carpet_area_sqft, price_lakhs=r.price_lakhs,
+                bhk=r.bhk, area_sqft=r.carpet_area_sqft, price_lakhs=r.price_lakhs, price_display=r.price_display,
                 price_per_sqft=(r.price_lakhs*100000/r.carpet_area_sqft if r.price_lakhs and r.carpet_area_sqft else None),
                 rera_id=r.rera_id or "", amenities=[r.highlights] if r.highlights else []) for r in rows]
 

@@ -13,7 +13,7 @@ from config.settings import settings
 from core.observability import activity_logger
 from core.types import LeadStatus, LeadTemperature, TenantContext
 from db.base import open_session
-from db.whatsapp import ContactStop
+from application.lead_summary import summaries
 from sqlalchemy import select
 from db.models import SalesLead, LeadOutcome, TurnLog, WhatsAppConversation, WhatsAppMessage
 from db.base import utcnow
@@ -41,13 +41,8 @@ def get_dashboard(
     _require_leads_read(tenant_ctx)
     leads = lead_service.list_leads(tenant_ctx.tenant_id)
 
-    db = open_session()
-    suppressed = set()
-    if db is not None:
-        with db:
-            suppressed = set(db.scalars(select(ContactStop.phone).filter_by(workspace_id=tenant_ctx.tenant_id)))
-    eligible = [lead for lead in leads if lead.phone not in suppressed and
-                lead.status not in (LeadStatus.LOST, LeadStatus.WON)]
+    info = summaries(tenant_ctx.tenant_id, leads)
+    eligible = [lead for lead in leads if not info[lead.id]["restrictions"]]
     hot_leads = [l for l in eligible if l.temperature == LeadTemperature.HOT]
     warm_leads = [l for l in eligible if l.temperature == LeadTemperature.WARM]
     cold_leads = [l for l in eligible if l.temperature == LeadTemperature.COLD]
@@ -62,9 +57,9 @@ def get_dashboard(
                 {
                     "lead_id": str(lead.id),
                     "customer_name": lead.customer_name,
-                    "action": nba.action,
+                    "action": info[lead.id]["next_action"],
                     "priority": nba.priority.value,
-                    "reason": nba.reason,
+                    "reason": "Based on recorded customer statements and missing details.",
                     "deadline": nba.deadline,
                 }
             )
@@ -86,13 +81,27 @@ def get_dashboard(
             LeadOutcome.workspace_id==wid).subquery()
         outcomes=dict(session.execute(select(latest.c.outcome,func.count()).where(latest.c.rn==1)
             .group_by(latest.c.outcome)).all())
-        msg=WhatsAppMessage
-        first=select(msg.conversation_id,func.min(msg.created_at).label("start")).where(
-            msg.workspace_id==wid,msg.direction=="inbound").group_by(msg.conversation_id).subquery()
-        responses=session.execute(select(first.c.start,func.min(msg.created_at)).join_from(first,msg,
-            msg.conversation_id==first.c.conversation_id).where(msg.workspace_id==wid,msg.direction=="outbound",
-            msg.status!="failed",msg.created_at>=first.c.start).group_by(first.c.conversation_id,first.c.start))
-        durations=[(end-start).total_seconds()*1000 for start,end in responses]
+        # Cohort = chats whose first ever inbound falls within 30 days. Keep
+        # the outbound predicate on the join so unanswered chats stay counted.
+        msg = WhatsAppMessage
+        first = select(msg.conversation_id, func.min(msg.created_at).label("start")).where(
+            msg.workspace_id == wid, msg.direction == "inbound", msg.conversation_id.is_not(None)
+        ).group_by(msg.conversation_id).subquery()
+        responses = session.execute(select(first.c.start, func.min(msg.created_at)).outerjoin_from(
+            first, msg, (msg.conversation_id == first.c.conversation_id) & (msg.workspace_id == wid)
+            & (msg.direction == "outbound") & msg.status.in_(("sent", "delivered", "read"))
+            & (msg.created_at >= first.c.start) & (msg.created_at <= now)
+        ).where(first.c.start.between(now-timedelta(days=30), now)).group_by(first.c.conversation_id, first.c.start))
+        durations, unanswered, overdue, timely = [], 0, 0, 0
+        for start, end in responses:
+            elapsed = ((end or now) - start).total_seconds()
+            durations.append(elapsed * 1000)
+            unanswered += int(end is None)
+            overdue += int(end is None and elapsed >= 86400)
+            timely += int(end is not None and elapsed <= 86400)
+        performance = dict(days=30, target_hours=24, total=len(durations), answered=len(durations)-unanswered,
+            unanswered=unanswered, overdue=overdue, within_target=timely,
+            within_target_pct=round(100*timely/len(durations), 1) if durations else None)
 
     avg_score = round(sum(l.score for l in leads) / len(leads), 1) if leads else 0
     estimates = [l.conversion_probability for l in leads if l.conversion_probability is not None]
@@ -101,6 +110,8 @@ def get_dashboard(
     return {
         "salesperson":None,"pending_handoffs":pending,"site_visits_requested":visits,
         "leads_today":leads_today,"outcomes":outcomes,
+        "response_performance":performance,
+        "synthetic":settings.environment == "test" or settings.allow_mock_whatsapp or not settings.auth_required,
         "avg_first_response_ms":round(sum(durations)/len(durations)) if durations else None,
         "total_leads": len(leads),
         "qualified_for_review": [str(l.id) for l in sorted_leads if l.status == LeadStatus.QUALIFIED],

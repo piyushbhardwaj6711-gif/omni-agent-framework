@@ -72,6 +72,11 @@ class WhatsAppSettingsUpdateRequest(BaseModel):
 
 
 class WhatsAppStatusResponse(BaseModel):
+    emergency_stop: bool = False
+    tenant_restricted: bool = False
+    setup_state: Literal["not_started","in_progress","incomplete","connected","failed","expired_auth","disconnected"] = "not_started"
+    integration_mode: Literal["synthetic","personal_demo","meta"] = "meta"
+    live_connected: bool = False
     connected: bool
     status: str
     waba_id: Optional[str] = None

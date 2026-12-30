@@ -530,13 +530,29 @@ def refresh_customer_report(
         "updated_at": now_iso,
     }
 
+    from .reviews import lock_contact
+    lock_contact(db, customer)
     extra = dict(customer.extra_data or {})
     extra["report"] = report_payload
     customer.extra_data = extra
     customer.last_seen_at = utcnow()
     db.commit()
     db.refresh(customer)
-    return report_payload
+    return _current_advice(db, customer, report_payload)
+
+
+def _current_advice(db, customer, report, holds=None):
+    from application.lead_summary import restrictions, phone_key
+    phone = phone_key(customer.phone)
+    if holds is None:
+        holds, _ = restrictions(db, customer.workspace_id, {phone})
+    reasons = holds[phone]
+    if not reasons:
+        return report
+    advice = "Do not contact." if "Opted out" in reasons else "Review restrictions in Inbox."
+    message = ", ".join(reasons) + ". " + advice
+    return dict(report, owner_suggestion=message, pondo_suggestion=message,
+                next_recommended_action=message, restrictions=reasons)
 
 
 def get_customer_report(db: Session, workspace_id: str, customer_id: str) -> Optional[dict[str, Any]]:
@@ -551,7 +567,7 @@ def get_customer_report(db: Session, workspace_id: str, customer_id: str) -> Opt
         return None
     report = (customer.extra_data or {}).get("report")
     if isinstance(report, dict) and report.get("summary"):
-        return report
+        return _current_advice(db, customer, report)
     return refresh_customer_report(db, workspace_id, customer_id, use_llm=False)
 
 
@@ -565,11 +581,13 @@ def list_customer_reports(db: Session, workspace_id: str, limit: int = 100) -> l
             .limit(limit)
         )
     )
+    from application.lead_summary import restrictions, phone_key
+    holds, _ = restrictions(db, workspace_id, {phone_key(cust.phone) for cust in customers})
     reports: list[dict[str, Any]] = []
     for cust in customers:
         rep = (cust.extra_data or {}).get("report")
         if not isinstance(rep, dict) or not rep.get("summary"):
             rep = refresh_customer_report(db, workspace_id, cust.id, use_llm=False)
         if rep:
-            reports.append(rep)
+            reports.append(_current_advice(db, cust, rep, holds))
     return reports

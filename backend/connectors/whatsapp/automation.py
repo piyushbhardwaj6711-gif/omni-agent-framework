@@ -126,6 +126,7 @@ def sync_lead(db,customer,body,facts,slots=None):
     parsed=MockAIProvider().extract_intent(preference_text(body),{})
     data=dict(customer.extra_data or {})
     stated=dict(data.get("stated_sales_preferences") or {})
+    before=stated.copy()
     for k,key in (("location","location"),("budget_lakhs","budget_max"),("bhk","bhk"),("financing","financing")):
         if parsed.get(k) is not None:
             stated[key]=parsed[k]
@@ -141,6 +142,12 @@ def sync_lead(db,customer,body,facts,slots=None):
         "score":score,"temperature":temp,"budget_max":stated.get("budget_max"),"bhk_preference":stated.get("bhk"),
         "preferred_locations":stated["preferred_locations"],"financing_needed":stated.get("financing")},
         key=f"whatsapp/{customer.id}",db=db,publish=False)
+    # Only the date of a changed field counts. A new greeting cannot refresh an old budget.
+    dates=dict(data.get("sales_preference_dates") or {})
+    for key,value in stated.items():
+        if key != "preferred_locations" and value != before.get(key):
+            dates[key]=utcnow().isoformat()+"Z"
+    data["sales_preference_dates"]=dates
     data["stated_sales_preferences"]=stated
     data["sales_context"]={**data.get("sales_context",{}),"lead_id":lead.id}
     customer.extra_data=data

@@ -329,7 +329,7 @@ export default function BatchPanel({
     if (s === 'no_reply') return (batch?.no_reply || 0) > 0;
     return (counts[s] || 0) > 0;
   });
-  const ready = connection?.connected && !connection.automation_paused;
+  const ready = connection?.connected && connection.transport !== 'wa_web_bridge' && !connection.automation_paused && !connection.emergency_stop && !connection.tenant_restricted;
   const completeSummary = reviewCount
     ? `${reviewCount} staged in Review messages`
     : sentLikeCount > 0
@@ -368,7 +368,7 @@ export default function BatchPanel({
         <input ref={fileInput} type="file" className="hidden" accept=".csv,.xlsx,.xls,.pdf,.txt,.tsv" aria-label="Upload contacts"
           onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file); }} />
         {(!ready || !connection) && <p className="rounded-xl border border-bronze bg-canvas-soft p-3 text-xs" role="status">
-          {connection?.connected ? 'Resume automation to send messages.' : 'Link WhatsApp in Connectors to send. You can still save contacts.'}
+          {connection?.transport === 'wa_web_bridge' ? 'Bulk sends require Meta Cloud API. You can still save contacts.' : connection?.connected ? 'Review workspace restrictions and automation in setup.' : 'Link WhatsApp in Connectors to send. You can still save contacts.'}
         </p>}
         {(error || loadError) && <p role="alert" className="break-words rounded-xl border border-danger-200 bg-danger-100 px-4 py-3 text-danger-700">{error || loadError}</p>}
         {!id ? (

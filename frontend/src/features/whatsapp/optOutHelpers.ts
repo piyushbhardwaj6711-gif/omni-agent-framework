@@ -47,7 +47,7 @@ export function isReportOptedOut(
 
 export function getConversationComplianceState(
   conversation:
-    | Pick<WhatsAppConversation, 'status' | 'handler_type' | 'last_message_preview'>
+    | Pick<WhatsAppConversation, 'status' | 'handler_type' | 'last_message_preview' | 'opted_out'>
     | null
     | undefined,
   report?: Pick<CustomerIntelligenceReport, 'detected_intent' | 'interest_level' | 'summary'> | null,
@@ -79,12 +79,12 @@ export function getConversationComplianceState(
 
   return {
     isServerPaused,
-    isOptedOut:
+    isOptedOut: conversation.opted_out ?? (
       serverOptOutHold ||
       reportIndicatesOptOut ||
       executionOptOut ||
       inboundStopMessage ||
-      previewIndicatesStop,
+      previewIndicatesStop),
     rawStateLabel: `status: ${conversation.status}, handler: ${conversation.handler_type}`,
   };
 }

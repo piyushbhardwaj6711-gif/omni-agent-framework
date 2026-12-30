@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from api.middleware import get_tenant_context
 from application.lead_service import lead_service
+from application.lead_summary import summaries
 from auth.permissions import has_permission
 from config.settings import settings
 from core.observability import ActivityLog, activity_logger
@@ -40,7 +41,8 @@ def list_leads(tenant_ctx: TenantContext = Depends(get_tenant_context)) -> list[
     leads = lead_service.list_leads(tenant_ctx.tenant_id)
     # Sort with hottest leads first
     leads.sort(key=lambda x: x.score, reverse=True)
-    return [l.model_dump(mode="json") for l in leads]
+    info = summaries(tenant_ctx.tenant_id, leads)
+    return [dict(l.model_dump(mode="json"), summary=info[l.id]) for l in leads]
 
 
 @router.get("/{lead_id}", summary="Get lead intelligence details")
@@ -53,9 +55,13 @@ def get_lead(
     if not lead or str(lead.tenant_id) != str(tenant_ctx.tenant_id):
         raise HTTPException(status_code=404, detail="Lead not found")
 
-    nbas = lead_service.get_next_best_actions(lead)
+    info = summaries(tenant_ctx.tenant_id, [lead])[lead.id]
+    nbas = [] if info["restrictions"] else lead_service.get_next_best_actions(lead)
+    for nba in nbas:
+        nba.action = info["next_action"]
+        nba.reason = "Review the dated customer statements and missing details."
     return {
-        "lead": lead.model_dump(mode="json"),
+        "lead": dict(lead.model_dump(mode="json"), summary=info),
         "next_actions": [nba.model_dump(mode="json") for nba in nbas],
     }
 
@@ -73,7 +79,7 @@ def execute_lead_action(
 
     updated = lead_service.update_lead(
         LeadId(lead_id),
-        {"notes_append": f"Action Executed: {payload.action}. Notes: {payload.notes}"},
+        {"notes_append": f"Operator note: {payload.action}. Notes: {payload.notes}"},
         tenant_id=tenant_ctx.tenant_id,
     )
 
@@ -90,7 +96,7 @@ def execute_lead_action(
     return {
         "success": True,
         "lead": updated.model_dump(mode="json") if updated else None,
-        "message": f"Action '{payload.action}' executed successfully.",
+        "message": f"Recorded '{payload.action}' as a note. No message was sent.",
     }
 
 

@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 from sqlalchemy import delete, or_, select, update
 from db.models import WhatsAppSignupState, InboundTurn, WhatsAppCustomer
-from . import automation, media
+from . import automation, media, setup
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -117,7 +117,8 @@ import hashlib as _hashlib
 def _store_signup_nonce(nonce: str, workspace_id: str, user_id: Optional[str]) -> None:
     now = utcnow()
     with open_session() as db:
-        db.execute(delete(WhatsAppSignupState).where(WhatsAppSignupState.expires_at <= now))
+        setup.record(db, workspace_id, "in_progress" if _embedded_signup_available() or not _signature_required() else "incomplete",
+                     attempt=_hashlib.sha256(nonce.encode()).hexdigest(), expires=now+timedelta(minutes=10))
         db.add(WhatsAppSignupState(id=_hashlib.sha256(nonce.encode()).hexdigest(),
             workspace_id=workspace_id, user_id=user_id or "", expires_at=now+timedelta(minutes=10)))
         db.commit()
@@ -197,18 +198,25 @@ def get_status(
     """Return status of the WhatsApp connector for the workspace."""
     conn = get_connection(db, workspace_id)
     # Reconcile DB row against live bridge state in BOTH directions so status is always honest.
-    live_override = _reconcile_live_bridge_status(db, conn, workspace_id)
+    blocked_personal = bool(conn and settings.is_production and bridge.is_bridge_connection(conn))
+    live_override = None if blocked_personal else _reconcile_live_bridge_status(db, conn, workspace_id)
+    missing = bool(conn and conn.status != "disconnected" and not bridge.is_bridge_connection(conn)
+                   and _signature_required() and not (conn.app_secret_encrypted or (settings.whatsapp_app_secret or "").strip()))
+    lifecycle = setup.describe(db, workspace_id, conn, missing_secret=missing)
+    if live_override == "reconnecting":
+        lifecycle.update(setup_state="incomplete", live_connected=False)
     public_base = (getattr(settings, "public_base_url", "") or "").strip()
     effective_base = public_base if (public_base or settings.is_production) else request_base_url
     webhook_url = f"{effective_base.rstrip('/')}/api/connectors/whatsapp/webhook" if effective_base else "/api/connectors/whatsapp/webhook"
     es_available = _embedded_signup_available()
     env_available = _env_credentials_available()
-    bridge_avail = bridge.is_bridge_installed()
+    bridge_avail = (not settings.is_production and lifecycle["integration_mode"] != "synthetic"
+                    and bridge.is_bridge_installed())
     meta_app_id = (settings.whatsapp_meta_app_id or "").strip() or None
     es_config_id = (settings.whatsapp_embedded_signup_config_id or "").strip() or None
 
     if live_override == "reconnecting" and conn is not None:
-        return WhatsAppStatusResponse(
+        return WhatsAppStatusResponse(**lifecycle,
             connected=False,
             status="reconnecting",
             waba_id=conn.waba_id,
@@ -226,10 +234,8 @@ def get_status(
             embedded_signup_config_id=es_config_id,
         )
 
-    if (conn is None or conn.status == "disconnected" or (
-            not bridge.is_bridge_connection(conn) and _signature_required()
-            and not (conn.app_secret_encrypted or (settings.whatsapp_app_secret or "").strip()))):
-        return WhatsAppStatusResponse(
+    if conn is None or conn.status == "disconnected" or missing or blocked_personal:
+        return WhatsAppStatusResponse(**lifecycle,
             connected=False,
             status="not_configured",
             webhook_url=webhook_url,
@@ -252,7 +258,7 @@ def get_status(
 
     stats = inbox.get_inbox_stats(db, workspace_id)
 
-    return WhatsAppStatusResponse(
+    return WhatsAppStatusResponse(**lifecycle,
         connected=(conn.status == "connected"),
         status=conn.status,
         waba_id=conn.waba_id,
@@ -265,7 +271,6 @@ def get_status(
         agent_name=agent_name,
         business_account_status=conn.business_account_status or "UNKNOWN",
         messaging_capability_status=conn.messaging_capability_status or "UNKNOWN",
-        automation_paused=bool(conn.automation_paused),
         handoff_enabled=bool(conn.handoff_enabled),
         connected_at=conn.connected_at or conn.created_at,
         last_webhook_at=conn.last_webhook_at,
@@ -292,6 +297,7 @@ def _save_verified_connection(
     agent_id: Optional[str],
     meta_info: dict[str, Any],
     user_id: Optional[str] = None,
+    setup_id: Optional[str] = None,
 ) -> WhatsAppConnection:
     display_phone = meta_info.get("display_phone_number")
     verified_name = meta_info.get("verified_name")
@@ -319,6 +325,9 @@ def _save_verified_connection(
             code="phone_number_already_in_use",
         )
 
+    if not setup.record(db, workspace_id, "connected", expected=setup_id):
+        db.rollback()
+        raise WhatsAppConnectorError("Setup changed. Restart WhatsApp setup.", "invalid_oauth_state")
     encrypted_access_token = encrypt_secret(access_token)
     app_secret = (app_secret or "").strip() or (settings.whatsapp_app_secret or "").strip()
     encrypted_app_secret = encrypt_secret(app_secret) if app_secret else None
@@ -401,18 +410,25 @@ def connect_whatsapp(
 
     if _signature_required() and not ((payload.app_secret or "").strip() or (settings.whatsapp_app_secret or "").strip()):
         raise WhatsAppConnectorError("Configure a webhook signing secret first.", "missing_app_secret")
+    setup_id = uuid.uuid4().hex
+    setup.record(db, workspace_id, "in_progress", attempt=setup_id, expires=utcnow()+timedelta(minutes=10))
+    db.commit()
     try:
         meta_info = whatsapp_client.verify_credentials(
             phone_number_id=payload.phone_number_id,
             access_token=payload.access_token,
         )
     except WhatsAppApiError as exc:
+        setup.record(db, workspace_id, "failed", expected=setup_id)
+        db.commit()
         raise WhatsAppConnectorError(
             f"Meta rejected credentials: {exc.message}", code="invalid_credentials"
         ) from exc
     except Exception as exc:
+        setup.record(db, workspace_id, "failed", expected=setup_id)
+        db.commit()
         raise WhatsAppConnectorError(
-            f"Failed to verify credentials with Meta: {exc}", code="meta_network_error"
+            "Failed to verify credentials with Meta. Retry setup.", code="meta_network_error"
         ) from exc
 
     conn = _save_verified_connection(
@@ -423,6 +439,7 @@ def connect_whatsapp(
         access_token=payload.access_token,
         verify_token=payload.verify_token,
         app_secret=payload.app_secret,
+        setup_id=setup_id,
         agent_id=payload.agent_id,
         meta_info=meta_info,
         user_id=user_id,
@@ -520,6 +537,19 @@ def complete_embedded_signup(
             code="invalid_oauth_state",
         )
 
+    attempt = _hashlib.sha256(payload.state_nonce.encode()).hexdigest()
+    try:
+        return _exchange_signup(db, workspace_id, payload, user_id, attempt)
+    except Exception as error:
+        db.rollback()
+        setup.record(db, workspace_id, "failed", expected=attempt)
+        db.commit()
+        if isinstance(error, WhatsAppConnectorError):
+            raise
+        raise WhatsAppConnectorError("Setup failed. Restart WhatsApp setup.", "signup_failed") from error
+
+
+def _exchange_signup(db, workspace_id, payload, user_id, attempt):
     app_id = (settings.whatsapp_meta_app_id or "").strip()
     app_secret = (settings.whatsapp_app_secret or "").strip()
 
@@ -583,6 +613,7 @@ def complete_embedded_signup(
         access_token=access_token,
         verify_token=settings.whatsapp_verify_token or None,
         app_secret=app_secret or None,
+        setup_id=attempt,
         agent_id=payload.agent_id,
         meta_info=meta_info,
         user_id=user_id,
@@ -643,7 +674,9 @@ def disconnect_whatsapp(
 ) -> dict[str, Any]:
     """Disconnect WhatsApp integration for the workspace and wipe stored secrets."""
     conn = get_connection(db, workspace_id)
+    setup.record(db, workspace_id, "disconnected")
     if not conn:
+        db.commit()
         return {"disconnected": False, "bridge_cleanup_ok": True}
     bridge_cleanup_ok = True
     if bridge.is_bridge_connection(conn):
@@ -795,7 +828,9 @@ def start_bridge_connection(
     *,
     user_id: Optional[str] = None,
 ) -> WhatsAppBridgeStatusResponse:
-    """Start QR / 8-digit pairing code setup for a workspace's personal number."""
+    """Personal pairing is only supported on a non-production demo."""
+    if settings.is_production:
+        raise WhatsAppConnectorError("Personal WhatsApp is demo-only. Connect Meta Cloud API.", "demo_only")
     workspace = db.get(Workspace, workspace_id)
     if not workspace:
         raise WhatsAppConnectorError("Workspace not found.", code="workspace_not_found")
@@ -1748,6 +1783,9 @@ def _complete_verified_turn(db, conn, customer, conv, inbound_record, bubbles, t
             db.rollback()
             reviews.lock_contact(db, customer)
         logger.error("WhatsApp reply failed connection=%s cause=%s", conn.id, type(exc).__name__)
+        if isinstance(exc, WhatsAppApiError) and (exc.code == 190 or exc.status == 401):
+            conn.status = "expired_auth"
+            conn.status_details = "Meta access expired. Reconnect WhatsApp."
         ambiguous = not isinstance(exc, WhatsAppApiError) or (exc.status or exc.code) in (0, 408) or 500 <= (exc.status or exc.code) < 600
         state = "UNKNOWN" if ambiguous else "REJECTED"
         if ambiguous:

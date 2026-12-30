@@ -10,7 +10,10 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select, or_, func
+from datetime import timedelta
+from sqlalchemy import select, or_, func, exists
+from sqlalchemy.orm import aliased
+from config.settings import settings
 
 from ai.gemini_provider import gemini_provider
 from application import retrieval
@@ -119,9 +122,27 @@ def listing(row):
             **Listing.model_validate(row,from_attributes=True).model_dump()}
 
 
+def current(model):
+    # Legacy approvals have no verified_at. Never extend them past their creation window.
+    checked = func.coalesce(model.verified_at, model.created_at)
+    return (model.status == "verified") & (checked >= utcnow() - timedelta(days=settings.knowledge_review_days))
+
+
+def approved_properties(wid):
+    """Reject inconsistent quotes before filtering by the buyer's budget or result limit."""
+    other = aliased(Property)
+    conflicts = exists(select(other.id).where(
+        other.workspace_id == wid, current(other),
+        func.lower(func.trim(other.project_name)) == func.lower(func.trim(Property.project_name)),
+        other.bhk.is_not_distinct_from(Property.bhk),
+        other.price_lakhs != Property.price_lakhs,
+    ))
+    return select(Property).where(Property.workspace_id == wid, current(Property), ~conflicts)
+
+
 def ranked(db,wid,query):
     terms = set(retrieval.terms(query))
-    scope = select(Chunk).join(Doc).where(Doc.workspace_id==wid,Doc.status=="verified",Chunk.workspace_id==wid)
+    scope = select(Chunk).join(Doc).where(Doc.workspace_id==wid,current(Doc),Chunk.workspace_id==wid)
     if terms and db.bind.dialect.name=="postgresql":
         rank = func.ts_rank(func.to_tsvector("simple",Chunk.content),
                             func.plainto_tsquery("simple",query))
@@ -151,7 +172,7 @@ def ranked(db,wid,query):
 
 
 def inventory(db,wid,text,facts):
-    query = select(Property).where(Property.workspace_id==wid, Property.status=="verified")
+    query = approved_properties(wid)
     sizes = re.findall(r"\b(\d{1,2})\s*bhk\b", text, re.I)
     size = int(sizes[-1]) if sizes else facts.get("preferred_bhk")
     if size:

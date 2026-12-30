@@ -234,7 +234,7 @@ class SalesAgent(BaseAgent):
             for i, p in enumerate(matched_properties, 1):
                 p_emi = calculate_emi(p["price_lakhs"] * 0.8, 8.5, 20)
                 monthly_emi_str = format_inr(p_emi["emi_monthly"])
-                price_str = format_lakhs(p["price_lakhs"])
+                price_str = p.get("price_display") or format_lakhs(p["price_lakhs"])
                 area_str = f" ({p['area_sqft']} sq.ft)" if p.get("area_sqft") else ""
 
                 reply_lines.append(
@@ -354,9 +354,9 @@ class SalesAgent(BaseAgent):
                         "Mujhe baat clear nahi hui. Aap kya check karwana chahte hain?",
                         "मुझे बात साफ़ समझ नहीं आई। आप क्या जाँचना चाहते हैं?")
             suggestions = [
-                "Baner mein 3BHK chahiye budget 90 lakh tak",
-                "Hinjewadi mein 2BHK options dikhao",
-                "Kharadi mein investment properties",
+                "What options match my requirements?",
+                "Which prices have been verified?",
+                "What details do you need from me?",
             ]
 
         if "gemini_response" in actions_taken:

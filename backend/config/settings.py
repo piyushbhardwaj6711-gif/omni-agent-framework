@@ -113,6 +113,7 @@ class AppSettings(BaseSettings):
     run_background_workers: bool = True
     trust_proxy_headers: bool = False
     trusted_proxies: str = "127.0.0.1/32,::1/128"
+    knowledge_review_days: int = Field(30, ge=1, le=3650)
     whatsapp_debounce_seconds: float = Field(3.5, ge=0, le=30)
     feature_advanced_studio: bool = False
     whatsapp_bridge_autostart: bool = True

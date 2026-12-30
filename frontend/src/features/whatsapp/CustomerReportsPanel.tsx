@@ -229,7 +229,7 @@ export default function CustomerReportsPanel({
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase ${interestClass}`}
                       >
-                        {optedOut ? 'Opted out · Paused' : rep.interest_level.replace('_', ' ')}
+                        {optedOut ? 'Opted out · Paused' : rep.interest_level?.replace('_', ' ') || 'Unknown'}
                       </span>
                       <span className={`text-xs font-semibold capitalize ${sentClass}`}>
                         · {rep.sentiment}
@@ -294,13 +294,13 @@ export default function CustomerReportsPanel({
                     <span className="text-ivory-muted">·</span>
                     <span className="font-semibold text-ivory">Style:</span>
                     <span className="text-ivory-muted">
-                      {rep.communication_profile.language} ({rep.communication_profile.tone.replace('_', ' ')},{' '}
-                      {rep.communication_profile.verbosity})
+                      {rep.communication_profile?.language || 'Unknown'} ({rep.communication_profile?.tone?.replace('_', ' ') || 'tone unknown'},{' '}
+                      {rep.communication_profile?.verbosity || 'length unknown'})
                     </span>
                   </div>
                   <p className="text-xs text-ivory-muted">
                     <strong className="text-ivory">Adaptation:</strong>{' '}
-                    {rep.communication_profile.adaptation_guidance}
+                    {rep.communication_profile?.adaptation_guidance || 'No style information recorded.'}
                   </p>
                 </div>
 

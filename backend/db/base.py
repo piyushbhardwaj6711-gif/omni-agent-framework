@@ -128,7 +128,7 @@ def init_db() -> None:
 
     if settings.is_production:
         from sqlalchemy import inspect
-        for table, column in (("whatsapp_signup_states", "expires_at"), ("workspaces", "tenant_restricted"), ("whatsapp_customers", "unknown_delivery_id")):
+        for table, column in (("whatsapp_setup", "state"), ("whatsapp_signup_states", "expires_at"), ("workspaces", "tenant_restricted"), ("whatsapp_customers", "unknown_delivery_id")):
             if not inspect(engine).has_table(table) or column not in {c["name"] for c in inspect(engine).get_columns(table)}:
                 raise RuntimeError("Apply alembic upgrade head before serving traffic.")
         if not inspect(engine).has_table("inbound_turns") or not {

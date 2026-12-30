@@ -245,8 +245,10 @@ _startup_lock = threading.Lock()
 
 
 def _require_bridge_auth() -> None:
-    if settings.is_production and not (settings.whatsapp_bridge_secret or "").strip():
-        raise WhatsAppBridgeError("Configure personal WhatsApp bridge authentication before connecting.")
+    if settings.is_production:
+        raise WhatsAppBridgeError("Personal WhatsApp is demo-only. Use Meta Cloud API in production.")
+    if settings.environment == "test" or settings.allow_mock_whatsapp:
+        raise WhatsAppBridgeError("Live bridge disabled in synthetic mode.", status=403, sent=False)
 
 
 def ensure_bridge_running() -> None:

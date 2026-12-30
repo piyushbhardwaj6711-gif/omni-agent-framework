@@ -94,16 +94,32 @@ def _negated_req_groups(text: str) -> list[re.Pattern[str]]:
 
 def preference_text(text):
     """Keep customer statements separate from questions about a property."""
+    # Preserve declarations embedded in a question, but never infer a budget
+    # from "if I stretch", a historical amount, or another person's quote.
+    explicit = []
+    for clause in re.split(r"[.!?？।;\n](?!\d)", text):
+        if re.search(r"\b(?:if|suppose|assuming|hypothetically|maybe|agar|would|could i|what if|was|used to|earlier)\b|अगर|यदि|पहले", clause, re.I):
+            continue
+        match = re.search(
+            r"(?:\b(?:my|our|mera|hamara|updated|revised|new) (?:new |revised |updated )?budget"
+            r"|(?:change|revise|update|reduce|raise|set|lower) (?:my |our )?budget|मेरा (?:नया )?बजट)"
+            r"\s*(?:(?:is|now|to|ab|hai|actually|of|has changed to|अब|है|:|=)\s*)*"
+            r"(?:₹|rs\.?)?\s*\d+(?:\.\d+)?\s*(?:lakhs?|lacs?|crores?|cr|l|लाख|करोड़)(?!\w)",
+            clause, re.I)
+        if match and not re.search(r"\b(?:is|was|remember|confirm|did i say)\s*$", clause[:match.start()],re.I):
+            explicit.append(match.group())
+    text = re.sub(r"(?i)(?:^|(?<=[.!?।;]))\s*(?:what if|if |suppose |agar |assuming |hypothetically |अगर |यदि )[^!?।;\n]*", " ", text)
     # Split declarative corrections before a trailing question, even without a comma.
     text = re.sub(r"(?i)(?<=\w)\s+(?=(?:any (?:options|suggestions|matches)|what (?:can|do)|"
                   r"can you|could you|koi (?:options?|flat)|क्या कोई)\b)", ". ", text)
     parts = re.split(
         r"(?<=[?？!।])\s*|\n+|(?<!\d)\.\s+|[,;]\s*(?=(?:can|could|is|are|what|any|do|"
         r"which|how|show|have|will|kya|koi|क्या|कोई)\s)", text, flags=re.I)
-    return ". ".join(p for p in parts if not re.search(
+    statement = ". ".join(p for p in parts if not re.search(
         r"[?？]|\b(?:how much|is there|is it|can you confirm|what (?:is|was)|"
         r"another builder|they quoted|my friend|my neighbour|other builder|kitne ka|kitni hai)\b"
         r"|(?:कितने का|कितनी है|क्या है)", p, re.I))
+    return ". ".join([statement, *[v for v in explicit if v not in statement]])
 
 
 def _learn(facts, messages):

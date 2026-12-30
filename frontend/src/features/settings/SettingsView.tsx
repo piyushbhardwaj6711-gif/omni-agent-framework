@@ -202,7 +202,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
   };
 
   return (
-    <div className="max-w-3xl space-y-6 pb-16">
+    <div className="max-w-3xl min-w-0 space-y-5 pb-16 [overflow-wrap:anywhere]">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-ivory tracking-tight">Settings</h1>
@@ -211,7 +211,7 @@ export default function SettingsView({ onNavigate }: SettingsViewProps) {
         </p>
       </div>
 
-      <button className="rounded-xl px-4 py-3 bg-brand-500 font-semibold text-ink" onClick={()=>onNavigate('connectors')}>Set up WhatsApp</button>
+      <button className="rounded-xl px-4 py-3 bg-brand-500 font-semibold text-ink" onClick={()=>onNavigate('connectors')}>WhatsApp setup &amp; automation</button>
       {isAuthenticated && role==='owner' && <Sources key={'sources-'+workspaceId}/>}
       {isAuthenticated && role === 'owner' && <KnowledgeCard key={workspaceId} />}
 

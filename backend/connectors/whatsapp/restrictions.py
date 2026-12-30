@@ -16,6 +16,8 @@ def workspace_block(db, wid, conn, *, manual=False):
         return "tenant_restricted: Messaging is disabled for this workspace."
     from config.settings import settings
     from .bridge import is_bridge_connection
+    if settings.is_production and is_bridge_connection(conn):
+        return "demo_only: Personal WhatsApp is disabled in production. Connect Meta Cloud API."
     if (not is_bridge_connection(conn) and (settings.is_production or
             (not settings.allow_mock_whatsapp and settings.environment != "test"))
             and not (conn.app_secret_encrypted or (settings.whatsapp_app_secret or "").strip())):
@@ -53,6 +55,13 @@ def dispatch_attempt(db, customer, source):
         yield
     except Exception as exc:
         if isinstance(exc, WhatsAppApiError):
+            if exc.code == 190 or exc.status == 401:
+                connection = db.scalar(select(WhatsAppConnection).filter_by(workspace_id=customer.workspace_id))
+                if connection and connection.status == "connected" and connection.waba_id != "wa_web_bridge":
+                    connection.status = "expired_auth"
+                    connection.status_details = "Meta access expired. Reconnect WhatsApp."
+                    db.commit()
+                raise
             code = exc.status or exc.code
             if code and code != 408 and not 500 <= code < 600:
                 raise

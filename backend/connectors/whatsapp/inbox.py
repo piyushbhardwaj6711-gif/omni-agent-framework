@@ -36,14 +36,24 @@ def _conv_to_dict(
     conv: WhatsAppConversation,
     customer: Optional[WhatsAppCustomer] = None,
     agent_name: Optional[str] = None,
+    holds: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Serialize a conversation for the inbox API."""
+    if holds is None and customer:
+        from sqlalchemy.orm import object_session
+        from .reviews import stopped
+        session = object_session(customer)
+        if session is not None:
+            holds = ["Opted out"] if stopped(session, customer) else []
+
     return {
         "id": conv.id,
         "workspace_id": conv.workspace_id,
         "customer_id": conv.customer_id,
         "customer_name": customer.name if customer else "",
         "customer_phone": customer.phone if customer else "",
+        "opted_out": "Opted out" in holds if holds is not None else None,
+        "unknown_delivery": bool(customer and customer.unknown_delivery_id),
         "agent_id": conv.agent_id,
         "agent_name": agent_name or ("PONDO AI Sales Agent" if not conv.agent_id else ""),
         "status": conv.status,
@@ -175,12 +185,16 @@ def list_conversations(
         ):
             agents_map[ag.id] = ag.name
 
+    from application.lead_summary import restrictions, phone_key
+    phones = {cid: phone_key(c.phone) for cid,c in customers_map.items()}
+    holds, _ = restrictions(db, workspace_id, set(phones.values()))
     return {
         "conversations": [
             _conv_to_dict(
                 c,
                 customers_map.get(c.customer_id),
                 agents_map.get(c.agent_id) if c.agent_id else None,
+                holds.get(phones.get(c.customer_id)),
             )
             for c in conversations
         ],

@@ -243,7 +243,10 @@ def test_real_pdf_transport_shape_then_stop(sample):
         pdf.new_page()
         raw=pdf.tobytes()
     client=service.whatsapp_client
-    with patch.object(httpx,"post") as upload, patch.object(client,"_execute_with_retry",
+    # Exercise the real multipart shape only inside mocked transport boundaries.
+    # Synthetic mode intentionally rejects the request before building an upload.
+    with patch.object(httpx,"post") as upload, patch.multiple(settings, environment="development",
+            allow_mock_whatsapp=False), patch.object(client,"_execute_with_retry",
             return_value={"messages":[{"id":"test-doc"}]}) as post:
         upload.return_value.json.return_value={"id":"asset"}
         with f.sessions() as db:
@@ -256,6 +259,8 @@ def test_real_pdf_transport_shape_then_stop(sample):
             assert db.get(WhatsAppMessage,"test-doc").message_type=="document"
             assert post.call_args.kwargs["data"]["document"]=={"id":"asset","filename":"qa.pdf"}
             assert upload.call_args.kwargs["files"]["file"][1]==raw
+            assert upload.call_args.args[0].endswith("/channel/media")
+            assert post.call_args.args[0].endswith("/channel/messages")
         f.inbound("STOP",mid="stop",phone=PHONE)
         with f.sessions() as db,pytest.raises(service.WhatsAppConnectorError):
             service.send_brochure(db,"one",cid,"owner",raw,"qa.pdf")

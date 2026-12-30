@@ -84,6 +84,11 @@ export interface WhatsAppInboxStats {
 }
 
 export interface WhatsAppStatus {
+  tenant_restricted?: boolean;
+  emergency_stop?: boolean;
+  setup_state?: 'not_started' | 'in_progress' | 'incomplete' | 'connected' | 'failed' | 'expired_auth' | 'disconnected';
+  integration_mode?: 'synthetic' | 'personal_demo' | 'meta';
+  live_connected?: boolean;
   connected: boolean;
   status: string;
   waba_id?: string | null;
@@ -148,6 +153,8 @@ export type ConversationStatusType = 'active' | 'human_handling' | 'paused' | 'c
 export type HandlerType = 'ai' | 'human' | 'paused';
 
 export interface WhatsAppConversation {
+  opted_out?: boolean | null;
+  unknown_delivery?: boolean;
   id: string;
   workspace_id: string;
   customer_id: string;

@@ -6,7 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from ai import whatsapp_voice as voice
 from ai.gemini_provider import gemini_provider
-from application.inventory import inventory, ranked
+from application.inventory import inventory, ranked, listing
+from db.models import WorkspaceProperty
 from domains.real_estate.calculators import calculate_emi
 
 
@@ -247,6 +248,23 @@ def run_whatsapp_turn(db,wid,text,history,memory,tools,tone,media=None):
         or (not verified and (voice.unverified_sales_claim(reply) or re.search(
             r"(?i)\b(?:available|include[sd]|we offer|in stock|price is|costs?|open from|possession|rera)\b",reply)))):
         return result("", "Requires evidence or owner approval","OPERATOR_DECISION")
+    # Generation runs outside the contact lock. A broker can withdraw or
+    # correct evidence during that time. Refresh without another model call.
+    if not conversational_reply(reply):
+        from application.inventory import approved_properties, current, Chunk, Doc, BusinessAnswer
+        from db.base import utcnow
+        from sqlalchemy import select
+        if sources:
+            rows = db.scalars(approved_properties(wid).where(
+                WorkspaceProperty.id.in_(ids)).execution_options(populate_existing=True))
+            if {row.id: listing(row) for row in rows} != {row["id"]: row for row in sources}:
+                return result("", "Listing changed during review", "OPERATOR_DECISION")
+        if passages:
+            chunks = db.scalars(select(Chunk.content).join(Doc).where(
+                Chunk.workspace_id == wid, Doc.workspace_id == wid, current(Doc), Chunk.content.in_(passages)))
+            answers = db.scalars(select(BusinessAnswer.answer).where(BusinessAnswer.workspace_id == wid,
+                BusinessAnswer.expires_at > utcnow(), BusinessAnswer.answer.in_(passages)))
+            passages = list(set(chunks) | set(answers))
     approved = approved_reply(reply, passages, sources)
     if not approved:
         return result("", "Draft contains unverified details", "OPERATOR_DECISION")

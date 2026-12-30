@@ -729,6 +729,15 @@ class LeadOutcome(WorkspaceRecord, Base):
     outcome: Mapped[str] = mapped_column(String(32))
 
 
+class WhatsAppSetup(Base):
+    """Setup attempt is distinct from the last working connection."""
+    __tablename__ = "whatsapp_setup"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    state: Mapped[str] = mapped_column(String(24), nullable=False)
+    attempt_id: Mapped[Optional[str]] = mapped_column(String(64))
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
 class WhatsAppSignupState(WorkspaceRecord, Base):
     """Only a digest of the browser state is stored."""
     __tablename__ = "whatsapp_signup_states"

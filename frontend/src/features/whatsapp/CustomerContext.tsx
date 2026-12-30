@@ -262,13 +262,13 @@ export default function CustomerContext({
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="rounded-full border border-brand-500/40 bg-brand-100 px-2.5 py-0.5 font-semibold text-brand-800 capitalize">
-              {customer.report.interest_level.replace('_', ' ')}
+              {customer.report.interest_level?.replace('_', ' ') || 'Unknown'}
             </span>
             <span className="rounded-full border border-bronze bg-canvas-soft px-2.5 py-0.5 font-medium text-ivory capitalize">
               {customer.report.sentiment}
             </span>
             <span className="max-w-full break-words rounded-full border border-bronze bg-canvas-soft px-2.5 py-0.5 text-ivory-muted">
-              {customer.report.communication_profile.language}
+              {customer.report.communication_profile?.language || 'Language unknown'}
             </span>
           </div>
 

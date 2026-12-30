@@ -104,7 +104,11 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
                 .limit(5)
             )
         )
+        from application.lead_summary import restrictions, phone_key
+        blocked, _ = restrictions(db, workspace_id, {phone_key(d.customer_phone) for d in deals_list})
         for d in deals_list[:2]:
+            if blocked[phone_key(d.customer_phone)]:
+                continue
             cname = d.customer_name or f"+{d.customer_phone}"
             if d.status in ("negotiating", "pending"):
                 suggestions.append(
@@ -146,7 +150,10 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
                 .limit(5)
             )
         )
+        blocked, _ = restrictions(db, workspace_id, {phone_key(c.phone) for c in customers})
         for c in customers[:2]:
+            if blocked[phone_key(c.phone)]:
+                continue
             rep = (c.extra_data or {}).get("report")
             if isinstance(rep, dict) and rep.get("owner_suggestion"):
                 suggestions.append(
@@ -175,8 +182,8 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
             suggestions.append(
                 {
                     "id": f"sug-handoff-{handoff_conv.id}",
-                    "title": "Customer waiting for your human reply in Inbox",
-                    "subtitle": f"Preview: {handoff_conv.last_message_preview or 'Open WhatsApp Inbox to reply directly.'}",
+                    "title": "Review a human handoff in Inbox",
+                    "subtitle": f"Preview: {handoff_conv.last_message_preview or 'Review the conversation and restrictions.'}",
                     "category": "inbox",
                     "prompt": "Check my WhatsApp messages",
                     "target_view": "whatsapp-inbox",

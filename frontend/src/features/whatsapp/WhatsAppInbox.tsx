@@ -322,17 +322,27 @@ export default function WhatsAppInbox({
           <button onClick={() => void loadConversations()} className="font-semibold underline">Try again</button>
         </div>
       )}
+      {waStatus && (waStatus.emergency_stop || waStatus.tenant_restricted || waStatus.automation_paused) &&
+        <div role="alert" className="bg-warning-100 text-warning-700 px-3 py-2 text-sm font-semibold">
+          {waStatus.tenant_restricted && 'Workspace restricted. '}
+          {waStatus.emergency_stop && 'Emergency stop active. All sends blocked. '}
+          {waStatus.automation_paused && 'Automation manually paused. '}
+          {onNavigate && <button className="underline" onClick={()=>onNavigate('connectors')}>Review setup</button>}
+        </div>}
       {/* Top Stats & Navigation Strip */}
       <div className="space-y-2 border-b border-bronze bg-canvas-soft px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <MessageCircle className="w-4 h-4 shrink-0 text-brand-700" />
             <h1 className="text-base font-semibold text-ivory">WhatsApp</h1>
+            {waStatus?.connected && !waStatus.emergency_stop && !waStatus.tenant_restricted && !waStatus.automation_paused &&
+              <span className="text-xs text-ivory-muted">Automation on · subject to chat holds</span>}
             {waStatus && (
               waStatus.connected ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-success-600/40 bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700 tabular-nums">
                   <span className="h-1.5 w-1.5 rounded-full bg-current status-dot-live" aria-hidden="true" />
-                  {waStatus.display_phone_number ? `Connected · ${waStatus.display_phone_number}` : 'Connected'}
+                  {waStatus.integration_mode === 'synthetic' ? 'Test mode · Simulated' :
+                   waStatus.integration_mode === 'personal_demo' ? 'Personal demo' : waStatus.display_phone_number ? `Connected · ${waStatus.display_phone_number}` : 'Connected'}
                 </span>
               ) : waStatus.status === 'reconnecting' ? (
                 <span
@@ -611,6 +621,9 @@ export default function WhatsAppInbox({
             messages={messages}
             executions={executions}
             templates={templates.filter(t => t.status === 'APPROVED')}
+            automationPaused={Boolean(waStatus?.automation_paused)}
+            workspaceHold={Boolean(listError || !waStatus?.connected || waStatus?.emergency_stop || waStatus?.tenant_restricted)}
+            simulated={waStatus?.integration_mode === 'synthetic'}
             allowTemplates={waStatus?.transport !== 'wa_web_bridge'}
             loading={loadingThread}
             sending={sending}

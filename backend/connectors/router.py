@@ -254,6 +254,8 @@ def sync_whatsapp_bridge_status(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     _verify_bridge(request, x_bridge_secret)
+    if settings.is_production:
+        raise HTTPException(403, "Personal WhatsApp is demo-only.")
     whatsapp_service._sync_bridge_connection_state(
         db,
         workspace_id=payload.workspaceId,
@@ -271,6 +273,8 @@ def receive_whatsapp_bridge_receipt(
 ) -> dict[str, Any]:
     from connectors.whatsapp import delivery
     _verify_bridge(request, x_bridge_secret)
+    if settings.is_production:
+        raise HTTPException(403, "Personal WhatsApp is demo-only.")
     conn = whatsapp_service.get_connection(db, payload.workspaceId)
     if not bridge.is_bridge_connection(conn):
         raise HTTPException(404, "WhatsApp bridge not linked.")
@@ -286,6 +290,8 @@ def receive_whatsapp_bridge_inbound(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     _verify_bridge(request, x_bridge_secret)
+    if settings.is_production:
+        raise HTTPException(403, "Personal WhatsApp is demo-only.")
     return whatsapp_service.handle_bridge_inbound(db, payload)
 
 

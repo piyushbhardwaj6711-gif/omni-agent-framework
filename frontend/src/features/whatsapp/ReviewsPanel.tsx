@@ -228,7 +228,7 @@ export default function ReviewsPanel({
             ) : null}
             {report?.interest_level && !compliance.isOptedOut && (
               <span className="inline-flex rounded-full border border-brand-500/35 bg-brand-100 px-2 py-0.5 font-semibold capitalize text-brand-800">
-                {report.interest_level.replace('_', ' ')}
+                {report.interest_level?.replace('_', ' ') || 'Unknown'}
               </span>
             )}
           </div>

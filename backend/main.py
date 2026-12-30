@@ -139,7 +139,7 @@ async def lifespan(_app: FastAPI):
             if pending:
                 time.sleep(1.5)
 
-    if settings.whatsapp_bridge_autostart and not wa_bridge._is_test_runtime():
+    if not settings.is_production and settings.whatsapp_bridge_autostart and not wa_bridge._is_test_runtime():
         threading.Thread(
             target=_autostart_and_reconcile_wa_bridge,
             name="wa-bridge-startup-sync",
