@@ -51,7 +51,7 @@ def verify_meta_signature(
         hashlib.sha256,
     ).hexdigest()
 
-    return hmac.compare_digest(given_signature, expected_signature)
+    return given_signature.isascii() and hmac.compare_digest(given_signature, expected_signature)
 
 
 def parse_webhook_payload(
@@ -105,6 +105,8 @@ def parse_webhook_payload(
                     elif itype == "list_reply":
                         body = interactive.get("list_reply", {}).get("title", "")
 
+                if msg_type in ("audio","image") and not body:
+                    body = "[Voice note]" if msg_type=="audio" else "[Image]"
                 if msg_id and from_num and body:
                     contact_name = contacts_map.get(from_num)
                     messages.append(

@@ -236,7 +236,22 @@ def first_run_setup(
     response: Response,
     db: OrmSession = Depends(get_db),
 ) -> TokenResponse:
+    import hmac as _hmac
+
     _limit_or_429(request, f"setup:{client_ip(request) or 'unknown'}", 10)
+    expected_setup_token = (getattr(settings, "setup_bootstrap_token", "") or "").strip()
+    if settings.is_production and not expected_setup_token:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "setup_disabled", "message": "First-run setup requires ESTATEIQ_SETUP_BOOTSTRAP_TOKEN in production."},
+        )
+    if expected_setup_token:
+        provided = (request.headers.get("X-Setup-Token") or "").strip()
+        if not provided or not _hmac.compare_digest(provided, expected_setup_token):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "invalid_setup_token", "message": "Valid setup bootstrap token required."},
+            )
     try:
         result = service.create_first_owner(
             db,
@@ -299,6 +314,12 @@ def signup(
             workspace_name=payload.workspace_name,
             ip_address=client_ip(request),
         )
+    except registration.ResendTooSoon as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": exc.code, "message": exc.message},
+            headers={"Retry-After": str(settings.resend_cooldown_seconds)},
+        ) from exc
     except registration.EmailInUse as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -628,6 +649,8 @@ def change_password(
     auth: service.AuthContext = Depends(get_current_auth),
     db: OrmSession = Depends(get_db),
 ) -> ChangePasswordResponse:
+    _limit_or_429(request, f"change_pw:ip:{client_ip(request) or 'unknown'}", 10)
+    _limit_or_429(request, f"change_pw:user:{auth.user.id}", 5)
     try:
         revoked = service.change_password(
             db,

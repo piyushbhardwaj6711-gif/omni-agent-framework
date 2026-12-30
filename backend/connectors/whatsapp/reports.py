@@ -134,15 +134,19 @@ def _infer_intent_and_interest(
 ) -> tuple[str, str, str]:
     joined_lower = " ".join(inbound_texts).lower()
 
-    if conv and conv.status in ("paused", "closed") and _FRUSTRATED_RE.search(joined_lower):
-        return "Opt-out / Paused by Customer", "paused", "frustrated"
+    if conv and conv.status in ("paused", "closed"):
+        return "Conversation paused or closed", "paused", "neutral"
     if any(ex.intent == "CUSTOMER_DEESCALATED" for ex in executions[:3]):
         return "De-escalated / Paused", "paused", "frustrated"
 
     active_deal = deals[0] if deals else None
     if active_deal:
-        if active_deal.status in ("agreed", "closed_won"):
-            return f"Deal Agreed ({active_deal.title})", "closed_won", "positive"
+        if active_deal.status == "closed_won":
+            return f"Deal closed ({active_deal.title})", "closed_won", "positive"
+        if active_deal.status == "agreed":
+            return f"Offer awaiting owner confirmation ({active_deal.title})", "hot", "positive"
+        if active_deal.status in ("closed_lost", "cancelled"):
+            return "Deal no longer active", "paused", "neutral"
         if active_deal.status == "paused":
             return f"Deal Paused ({active_deal.title})", "paused", "hesitant"
         if active_deal.status == "negotiating":
@@ -157,13 +161,20 @@ def _infer_intent_and_interest(
         sentiment = "hesitant" if _HESITANT_RE.search(joined_lower) else ("positive" if inbound_texts else "neutral")
         return f"Task: {task_label}", interest, sentiment
 
-    if re.search(r"\b(visit|tour|dekha|dekhna|saturday|sunday|kal|site)\b", joined_lower):
+    latest = inbound_texts[-1].lower() if inbound_texts else ""
+    if (re.search(r"\b(?:visit|tour|viewing)\b|विज़िट", latest)
+            and re.search(r"\b(?:book|schedule|arrange|want|can i|can we|available|karna|karo|when)\b|बुक", latest)
+            and not re.search(r"\b(?:cancel|no|not|don't|cannot|can't|nahi)\b|नहीं", latest)):
         return "Site Visit / Scheduling", "hot", "positive"
     if re.search(r"\b(emi|loan|bank|finance|down\s*payment)\b", joined_lower):
         return "Financing / EMI Guidance", "warm", "neutral"
-    if re.search(r"\b(bhk|flat|villa|apartment|property|budget|baner|kharadi|hinjewadi|price)\b", joined_lower):
+    if re.search(r"\b(bhk|flat|villa|apartment|property|baner|kharadi|hinjewadi)\b", joined_lower):
         return "Property Discovery", "warm" if len(inbound_texts) >= 2 else "cold", "positive"
 
+    if re.search(r"\b(?:demo|walkthrough)\b|डेमो", latest):
+        return "Product demo inquiry", "warm", "neutral"
+    if re.search(r"\b(?:pricing|price|cost|budget|fees?|discount)\b|कीमत|बजट|छूट", latest):
+        return "Pricing inquiry", "warm", "neutral"
     sentiment = "hesitant" if _HESITANT_RE.search(joined_lower) else ("positive" if len(inbound_texts) >= 2 else "neutral")
     interest = "warm" if inbound_texts else "cold"
     return "General Conversation", interest, sentiment
@@ -215,9 +226,9 @@ def _default_dual_suggestions(
     display_name: str,
 ) -> tuple[str, str]:
     """Return (owner_suggestion, pondo_suggestion) tailored to overall chat state."""
-    if sentiment == "frustrated" or (conv and conv.status == "paused"):
+    if interest == "paused" or sentiment == "frustrated" or (conv and conv.status == "paused"):
         return (
-            f"Give {display_name} breathing room right now — only reach out personally if it is truly urgent or wait for them to reply.",
+            "Do not contact this customer. Review consent and the last inbound message.",
             "Stay completely paused on automated outreach and protect customer trust unless resumed manually.",
         )
     if conv and conv.status == "human_handling":
@@ -225,11 +236,11 @@ def _default_dual_suggestions(
             f"Reply directly in WhatsApp Inbox to address {display_name}'s request, then hand back to AI when ready.",
             "Stand by quietly while you handle the thread personally, ready to resume when toggled back to AI.",
         )
-    if deals and deals[0].status in ("agreed", "closed_won"):
-        return (
-            f"Verify final terms for '{deals[0].title}' and issue booking / closing paperwork.",
-            "Send a warm closing confirmation message and track paperwork follow-up cleanly.",
-        )
+    if deals and deals[0].status == "agreed":
+        return ("Review the buyer's offer and confirm terms before marking this deal won.",
+                "Keep the offer pending owner confirmation.")
+    if deals and deals[0].status == "closed_won":
+        return ("Review the closing record.", "Keep a record of the confirmed terms.")
     if deals and deals[0].status == "negotiating":
         offer_note = (
             f" (buyer offered ₹{deals[0].current_offer:,})"
@@ -383,7 +394,8 @@ def refresh_customer_report(
     last_ai_message = outbound_msgs[-1].body if outbound_msgs else None
     conversation_highlights = [
         {
-            "sender": "Customer" if m.direction == "inbound" else "PONDO AI",
+            "sender": "Customer" if m.direction == "inbound" else (
+                "PONDO AI" if (m.extra_data or {}).get("sender_type") == "ai" else "Team"),
             "direction": m.direction,
             "text": (m.body or "")[:240],
             "created_at": m.created_at.isoformat() if m.created_at else None,
@@ -392,58 +404,86 @@ def refresh_customer_report(
     ]
 
     summary = (
-        f"Overall chat with {display_name} ({len(outbound_msgs)} PONDO AI messages, {len(inbound_msgs)} customer replies): "
+        f"Overall chat with {display_name} ({len(outbound_msgs)} outbound messages, {len(inbound_msgs)} customer replies): "
         f"PONDO AI has engaged around {detected_intent}, and the customer responds in {comm_profile['language']} "
         f"({comm_profile['tone'].replace('_', ' ')}, sentiment: {sentiment}, interest: {interest_level})."
     )
 
-    if use_llm and gemini_provider.is_configured() and msgs:
+    if use_llm and gemini_provider.is_configured() and msgs and not deals and interest_level != "paused":
         try:
+            def _mask_pii(raw_text: str) -> str:
+                masked = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b", "[email]", str(raw_text or ""))
+                masked = re.sub(r"(?<!\d)(?:\+?\d[\d\s\-]{8,14}\d)(?!\d)", "[phone]", masked)
+                return masked
+
             transcript = "\n".join(
-                f"{'Customer' if m.direction == 'inbound' else 'PONDO'}: {m.body}"
+                f"{'Customer' if m.direction == 'inbound' else 'PONDO'}: {_mask_pii(m.body)}"
                 for m in msgs[-25:]
             )
+            masked_phone_tail = f"***{str(customer.phone)[-4:]}" if customer.phone else "unknown"
+            report_schema: dict[str, Any] = {
+                "type": "OBJECT",
+                "properties": {
+                    "summary": {"type": "STRING"},
+                    "detected_intent": {"type": "STRING"},
+                    "interest_level": {"type": "STRING", "enum": ["hot", "warm", "cold", "paused", "closed_won"]},
+                    "sentiment": {"type": "STRING", "enum": ["positive", "neutral", "hesitant", "frustrated"]},
+                    "owner_suggestion": {"type": "STRING"},
+                    "pondo_suggestion": {"type": "STRING"},
+                },
+                "required": ["summary", "detected_intent", "interest_level", "sentiment", "owner_suggestion", "pondo_suggestion"],
+            }
             llm_raw = gemini_provider.generate_response(
                 (
-                    "Analyze the overall WhatsApp conversation between PONDO AI and this phone number, "
-                    "and produce a crisp JSON CRM intelligence report for the AI creator.\n"
-                    f"Customer: {display_name} (+{customer.phone})\n"
+                    "Analyze the overall WhatsApp conversation between PONDO AI and this contact, "
+                    "and produce a crisp JSON CRM intelligence report for the AI creator. "
+                    "Only summarize facts explicitly present in the transcript below — never invent numbers, bookings, or promises.\n"
+                    f"Customer: {display_name} ({masked_phone_tail})\n"
                     f"Active Deal: {deals[0].title if deals else 'None'} ({deals[0].status if deals else '-'})\n"
-                    f"Notes: {customer.notes or 'None'}\n\n"
-                    f"Full Conversation Transcript (Customer + PONDO AI):\n{transcript}\n\n"
-                    "Return JSON ONLY with keys: "
-                    '{"summary": string (cover BOTH what PONDO AI discussed AND how the customer responded), '
-                    '"detected_intent": string, '
-                    '"interest_level": "hot"|"warm"|"cold"|"paused"|"closed_won", '
-                    '"sentiment": "positive"|"neutral"|"hesitant"|"frustrated", '
-                    '"communication_adaptation": string, '
-                    '"key_facts": [string], '
-                    '"owner_suggestion": string (what YOU the business owner should do now), '
-                    '"pondo_suggestion": string (what PONDO AI should do next)}'
+                    f"Notes: {_mask_pii(customer.notes or 'None')}\n\n"
+                    f"Full Conversation Transcript (Customer + PONDO AI):\n{transcript}"
                 ),
-                {"instructions": "Output valid JSON only with concise, practical CRM insights covering both sides of the chat."},
+                {"instructions": "Output valid grounded JSON only covering both sides of the chat."},
+                response_mime_type="application/json",
+                response_schema=report_schema,
+                temperature=0.0,
             )
-            cleaned = llm_raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-            llm_data = json.loads(cleaned)
+            llm_data = json.loads(llm_raw.strip())
             if isinstance(llm_data, dict):
-                summary = str(llm_data.get("summary") or summary)
-                detected_intent = str(llm_data.get("detected_intent") or detected_intent)
-                if llm_data.get("interest_level") in ("hot", "warm", "cold", "paused", "closed_won"):
-                    interest_level = llm_data["interest_level"]
+                from ai import grounding
+                # Never let unverified LLM text overwrite deterministic key_facts or communication_guidance.
+                cand_summary = str(llm_data.get("summary") or "").strip()
+                if cand_summary:
+                    ok_sum, _ = grounding.validate_ai_reply(
+                        cand_summary,
+                        verified_context=transcript,
+                        allow_booking=False,
+                        allow_schedule=False,
+                        allow_handoff=True,
+                        check_language=False,
+                    )
+                    if ok_sum:
+                        summary = cand_summary
+                # Pipeline stage and priority are computed from records, never a generated label.
                 if llm_data.get("sentiment") in ("positive", "neutral", "hesitant", "frustrated"):
                     sentiment = llm_data["sentiment"]
-                if llm_data.get("communication_adaptation"):
-                    comm_profile["adaptation_guidance"] = str(llm_data["communication_adaptation"])
-                if isinstance(llm_data.get("key_facts"), list) and llm_data["key_facts"]:
-                    key_facts = [str(f) for f in llm_data["key_facts"][:8]]
-                if llm_data.get("owner_suggestion"):
-                    owner_suggestion = str(llm_data["owner_suggestion"])
-                if llm_data.get("pondo_suggestion"):
-                    pondo_suggestion = str(llm_data["pondo_suggestion"])
-                    next_action = pondo_suggestion
-                elif llm_data.get("next_recommended_action"):
-                    pondo_suggestion = str(llm_data["next_recommended_action"])
-                    next_action = pondo_suggestion
+                cand_owner = str(llm_data.get("owner_suggestion") or "").strip()
+                if cand_owner:
+                    ok_o, _ = grounding.validate_ai_reply(
+                        cand_owner, verified_context=transcript, allow_booking=False,
+                        allow_schedule=False, allow_handoff=True, check_language=False,
+                    )
+                    if ok_o:
+                        owner_suggestion = cand_owner
+                cand_pondo = str(llm_data.get("pondo_suggestion") or "").strip()
+                if cand_pondo:
+                    ok_p, _ = grounding.validate_ai_reply(
+                        cand_pondo, verified_context=transcript, allow_booking=False,
+                        allow_schedule=False, allow_handoff=True, check_language=False,
+                    )
+                    if ok_p:
+                        pondo_suggestion = cand_pondo
+                        next_action = pondo_suggestion
         except Exception as exc:
             logger.debug("Gemini deep report refresh skipped (using fast report): %s", exc)
 
@@ -490,13 +530,29 @@ def refresh_customer_report(
         "updated_at": now_iso,
     }
 
+    from .reviews import lock_contact
+    lock_contact(db, customer)
     extra = dict(customer.extra_data or {})
     extra["report"] = report_payload
     customer.extra_data = extra
     customer.last_seen_at = utcnow()
     db.commit()
     db.refresh(customer)
-    return report_payload
+    return _current_advice(db, customer, report_payload)
+
+
+def _current_advice(db, customer, report, holds=None):
+    from application.lead_summary import restrictions, phone_key
+    phone = phone_key(customer.phone)
+    if holds is None:
+        holds, _ = restrictions(db, customer.workspace_id, {phone})
+    reasons = holds[phone]
+    if not reasons:
+        return report
+    advice = "Do not contact." if "Opted out" in reasons else "Review restrictions in Inbox."
+    message = ", ".join(reasons) + ". " + advice
+    return dict(report, owner_suggestion=message, pondo_suggestion=message,
+                next_recommended_action=message, restrictions=reasons)
 
 
 def get_customer_report(db: Session, workspace_id: str, customer_id: str) -> Optional[dict[str, Any]]:
@@ -511,7 +567,7 @@ def get_customer_report(db: Session, workspace_id: str, customer_id: str) -> Opt
         return None
     report = (customer.extra_data or {}).get("report")
     if isinstance(report, dict) and report.get("summary"):
-        return report
+        return _current_advice(db, customer, report)
     return refresh_customer_report(db, workspace_id, customer_id, use_llm=False)
 
 
@@ -525,11 +581,13 @@ def list_customer_reports(db: Session, workspace_id: str, limit: int = 100) -> l
             .limit(limit)
         )
     )
+    from application.lead_summary import restrictions, phone_key
+    holds, _ = restrictions(db, workspace_id, {phone_key(cust.phone) for cust in customers})
     reports: list[dict[str, Any]] = []
     for cust in customers:
         rep = (cust.extra_data or {}).get("report")
         if not isinstance(rep, dict) or not rep.get("summary"):
             rep = refresh_customer_report(db, workspace_id, cust.id, use_llm=False)
         if rep:
-            reports.append(rep)
+            reports.append(_current_advice(db, cust, rep, holds))
     return reports

@@ -29,7 +29,7 @@ If the project environment was created with uv and has no pip module, install wi
 1. Use a test workspace and an opted-in number you control. Connect WhatsApp. In **Connectors → WhatsApp → Send Test Message**, try a short invalid number first. Confirm an actionable error and no dispatch.
 2. Enter the full international number and a short message. Double-click Send. Expect one request, a busy button and a confirmation. Check one matching outbound message in the inbox and on the receiving device. On Meta, use an open reply window for text.
 3. In the inbox, simulate an offline request, send a draft and verify the text remains in the composer. Restore the connection and check the actual chat before retrying an unconfirmed send. For a stale session, reconnect the same account.
-4. Transient connection failures and retryable API responses get up to three attempts with exponential delays. A Meta read timeout after posting has an unknown outcome, so the API requests manual checking. The bridge reuses a request ID for retries. Provider acceptance requires a message ID.
+4. Sends retry only on explicit HTTP 429 throttling or, for Meta, a refused connection. The bridge reuses the request ID on retries. Timeouts and server errors may occur after acceptance. Check the chat before attempting another send. Provider acceptance requires a message ID.
 
 ## 2. Verify a batch and its receipts
 

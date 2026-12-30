@@ -17,6 +17,7 @@ from connectors.catalog import (
     ConnectorManifest,
 )
 from connectors.schemas import ConnectorOut
+from config.settings import settings
 from db.models import WhatsAppConnection
 
 
@@ -34,17 +35,24 @@ def _to_out(
     available = manifest.id in REGISTERED_ADAPTERS
     connected = False
     status = "not_configured" if available else "not_available"
-    status_label = "Not configured" if available else "Not built yet"
+    status_label = "Not connected" if available else "Coming later"
 
     if manifest.id == "whatsapp" and db is not None and workspace_id:
         conn = db.query(WhatsAppConnection).filter_by(workspace_id=workspace_id).first()
-        if conn and conn.status == "connected":
+        live_override = None
+        if conn is not None and conn.waba_id == "wa_web_bridge":
+            from connectors.whatsapp import service as whatsapp_service
+            live_override = whatsapp_service._reconcile_live_bridge_status(db, conn, workspace_id)
+        if live_override == "reconnecting":
+            status = "reconnecting"
+            status_label = "Reconnecting…"
+        elif conn and conn.status == "connected":
             connected = True
             status = "connected"
             status_label = "Connected"
         elif conn and conn.status == "error":
             status = "error"
-            status_label = "Error"
+            status_label = "Needs attention"
 
     return ConnectorOut(
         id=manifest.id,
@@ -76,7 +84,8 @@ def _to_out(
 def list_connectors(
     db: Optional[Session] = None, workspace_id: Optional[str] = None
 ) -> list[ConnectorOut]:
-    return [_to_out(manifest, db=db, workspace_id=workspace_id) for manifest in CONNECTORS]
+    return [_to_out(manifest, db=db, workspace_id=workspace_id) for manifest in CONNECTORS
+            if settings.feature_advanced_studio or manifest.id in REGISTERED_ADAPTERS]
 
 
 def get_connector(
@@ -85,7 +94,7 @@ def get_connector(
     workspace_id: Optional[str] = None,
 ) -> ConnectorOut:
     manifest: Optional[ConnectorManifest] = CONNECTOR_BY_ID.get(connector_id)
-    if manifest is None:
+    if manifest is None or (not settings.feature_advanced_studio and connector_id not in REGISTERED_ADAPTERS):
         raise ConnectorNotFound()
     return _to_out(manifest, db=db, workspace_id=workspace_id)
 

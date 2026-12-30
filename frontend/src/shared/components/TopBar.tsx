@@ -45,7 +45,8 @@ interface SearchTarget {
  * Client-side jump list. This searches the destinations that actually exist —
  * it does not pretend to search workspace data.
  */
-const SEARCH_TARGETS: SearchTarget[] = [
+import { advanced } from '../../studio';
+const ALL_TARGETS: SearchTarget[] = [
   { view: 'home', label: 'Home', description: 'Composer and quick actions' },
   { view: 'chat', label: 'PONDO Chat', description: 'Messages and conversation history' },
   { view: 'whatsapp-inbox', label: 'WhatsApp Inbox', description: 'Customer conversations and deals' },
@@ -58,6 +59,7 @@ const SEARCH_TARGETS: SearchTarget[] = [
   { view: 'vision', label: 'Product Roadmap', description: 'Architecture blueprint' },
 ];
 
+const SEARCH_TARGETS = ALL_TARGETS.filter(t=>advanced || ['whatsapp-inbox','analytics','leads','settings'].includes(t.view));
 export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopBarProps) {
   const account = useActionMenu();
   const { open: menuOpen, setOpen: setMenuOpen } = account;
@@ -510,7 +512,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                       Workspace {workspaceId}
                     </div>
                   </div>
-                  <button
+{advanced && (                  <button
                     role="menuitem"
                     tabIndex={-1}
                     onClick={() => {
@@ -521,7 +523,7 @@ export default function TopBar({ activeView, onOpenMobileNav, onNavigate }: TopB
                   >
                     <Route className="w-4 h-4 text-ivory-muted" />
                     Product Roadmap
-                  </button>
+                  </button>)}
                   {!user && (
                     <>
                       <button

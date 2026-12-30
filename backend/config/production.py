@@ -59,6 +59,11 @@ def production_configuration_problems() -> list[str]:
             problems.append(
                 "ESTATEIQ_EMAIL_CODE_SECRET must be at least 32 characters when set."
             )
+    enc_key = (settings.encryption_key or "").strip()
+    if enc_key and (len(enc_key) < 32 or _is_placeholder(enc_key)):
+        problems.append(
+            "ESTATEIQ_ENCRYPTION_KEY must be a random value of at least 32 characters when set."
+        )
 
     if not settings.cookie_secure:
         problems.append(
@@ -89,6 +94,10 @@ def production_configuration_problems() -> list[str]:
                 "single-writer and unsafe for concurrent auth traffic."
             )
 
+    elif not settings.database_url.startswith(("postgresql+psycopg://","postgresql://")):
+        problems.append("Production requires PostgreSQL with the psycopg driver.")
+    if settings.allow_mock_whatsapp:
+        problems.append("Disable ESTATEIQ_ALLOW_MOCK_WHATSAPP in production.")
     if settings.access_token_minutes < 5 or settings.access_token_minutes > 60:
         problems.append("ESTATEIQ_ACCESS_TOKEN_MINUTES must be between 5 and 60.")
     if settings.refresh_token_days < 1 or settings.refresh_token_days > 90:
@@ -100,6 +109,31 @@ def production_configuration_problems() -> list[str]:
     if settings.resend_cooldown_seconds < 30:
         problems.append(
             "ESTATEIQ_RESEND_COOLDOWN_SECONDS must be at least 30 in production."
+        )
+
+    bridge_secret = (settings.whatsapp_bridge_secret or "").strip()
+    bridge_url = (settings.whatsapp_bridge_url or "").strip()
+    if bridge_secret and (len(bridge_secret) < 24 or _is_placeholder(bridge_secret)):
+        problems.append(
+            "ESTATEIQ_WHATSAPP_BRIDGE_SECRET must be a random value of at least 24 characters."
+        )
+    elif (settings.whatsapp_bridge_autostart or bridge_url) and not bridge_secret:
+        problems.append(
+            "ESTATEIQ_WHATSAPP_BRIDGE_SECRET must be set when the WhatsApp Web bridge is enabled in production."
+        )
+    if bridge_url:
+        try:
+            bp = urlsplit(bridge_url)
+            is_loopback = (bp.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
+            if bp.scheme not in {"https", "http"} or not bp.hostname or (bp.scheme == "http" and not is_loopback):
+                raise ValueError
+        except ValueError:
+            problems.append(
+                "ESTATEIQ_WHATSAPP_BRIDGE_URL must use https:// (or loopback http://) in production."
+            )
+    if (settings.whatsapp_access_token or "").strip() and not (settings.whatsapp_app_secret or "").strip():
+        problems.append(
+            "ESTATEIQ_WHATSAPP_APP_SECRET must be set when ESTATEIQ_WHATSAPP_ACCESS_TOKEN is configured in production."
         )
 
     problems.extend(production_email_problems())

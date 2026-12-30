@@ -54,6 +54,8 @@ frontend/.env
 # SQLite databases (local development)
 *.db
 *.db-wal
+.pondo-chat-locks/
+.pondo-gemini/
 *.db-shm
 *.sqlite3
 backend/pondo.db
@@ -80,3 +82,15 @@ $RECYCLE.BIN/
 # macOS
 .DS_Store
 .vercel
+
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.backup
+baileys_auth/
+dev_mail/

@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Float,
     Integer,
     String,
     Text,
@@ -61,8 +62,13 @@ class Workspace(Base):
     name: Mapped[str] = mapped_column(Unicode(160), nullable=False)
     slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
     industry: Mapped[str] = mapped_column(String(80), default="general", nullable=False)
+    broker_alert_email: Mapped[Optional[str]] = mapped_column(String(254))
+    broker_alert_phone: Mapped[Optional[str]] = mapped_column(String(32))
+    bridge_down_since: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    bridge_alert_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    tenant_restricted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
     ai_kill_switch: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("0"), nullable=False
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
     ai_kill_switch_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     ai_kill_switch_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
@@ -371,6 +377,9 @@ class WhatsAppMessage(Base):
 
 
 class WhatsAppCustomer(Base):
+    unknown_delivery_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    notice_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    first_inbound_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     """A WhatsApp contact that has messaged the business."""
 
     __tablename__ = "whatsapp_customers"
@@ -424,6 +433,8 @@ class WhatsAppConversation(Base):
     agent_id: Mapped[Optional[str]] = mapped_column(
         ForeignKey("agents.id"), nullable=True
     )
+
+    operator_message_id: Mapped[Optional[str]] = mapped_column(String(128))
 
     # Conversation state
     status: Mapped[str] = mapped_column(
@@ -629,3 +640,118 @@ class WhatsAppScheduledTask(Base):
 
 # Register WhatsApp queue and memory tables for create_all and Alembic.
 from db import whatsapp as _whatsapp  # noqa: E402,F401
+
+
+class SalesLead(Base):
+    __tablename__ = "leads"
+    __table_args__ = (Index("ix_lead_tier", "workspace_id","temperature","score"),
+                      Index("ix_lead_phone","workspace_id","phone"))
+    phone: Mapped[Optional[str]] = mapped_column(String(32))
+    score: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    temperature: Mapped[str] = mapped_column(String(16), default="COLD", server_default="COLD")
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime, default=utcnow)
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), index=True)
+    details: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class BusinessAnswer(Base):
+    """One reviewed customer-facing passage per workspace and question."""
+    __tablename__ = "business_answers"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    question: Mapped[str] = mapped_column(Unicode(240), primary_key=True)
+    answer: Mapped[str] = mapped_column(UnicodeText)
+    source: Mapped[str] = mapped_column(Unicode(240))
+    approved_by: Mapped[str] = mapped_column(String(64))
+    approved_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    retrieval: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+
+
+class WorkspaceRecord:
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class KnowledgeDoc(WorkspaceRecord, Base):
+    __tablename__ = "knowledge_docs"
+    filename: Mapped[str] = mapped_column(Unicode(240))
+    status: Mapped[str] = mapped_column(String(24), default="draft_extracted")
+    verified_by: Mapped[Optional[str]] = mapped_column(String(64))
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
+class KnowledgeChunk(WorkspaceRecord, Base):
+    __tablename__ = "knowledge_chunks"
+    doc_id: Mapped[str] = mapped_column(ForeignKey("knowledge_docs.id", ondelete="CASCADE"), index=True)
+    content: Mapped[str] = mapped_column(UnicodeText)
+    embedding: Mapped[Optional[list]] = mapped_column(JSON)
+
+
+class WorkspaceProperty(WorkspaceRecord, Base):
+    __tablename__ = "workspace_properties"
+    __table_args__ = (Index("ix_verified_inventory", "workspace_id","status","bhk","price_lakhs"),)
+    doc_id: Mapped[str] = mapped_column(ForeignKey("knowledge_docs.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="draft_extracted")
+    verified_by: Mapped[Optional[str]] = mapped_column(String(64))
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    project_name: Mapped[str] = mapped_column(Unicode(200))
+    developer: Mapped[Optional[str]] = mapped_column(Unicode(200))
+    city: Mapped[Optional[str]] = mapped_column(Unicode(120))
+    locality: Mapped[Optional[str]] = mapped_column(Unicode(120))
+    bhk: Mapped[Optional[int]] = mapped_column(Integer)
+    config_label: Mapped[Optional[str]] = mapped_column(Unicode(120))
+    carpet_area_sqft: Mapped[Optional[float]] = mapped_column(Float)
+    price_lakhs: Mapped[Optional[float]] = mapped_column(Float)
+    price_display: Mapped[Optional[str]] = mapped_column(Unicode(160))
+    possession_date: Mapped[Optional[str]] = mapped_column(Unicode(120))
+    rera_id: Mapped[Optional[str]] = mapped_column(Unicode(120))
+    highlights: Mapped[Optional[str]] = mapped_column(UnicodeText)
+
+
+class TurnLog(WorkspaceRecord, Base):
+    __tablename__ = "ai_turn_logs"
+    __table_args__ = (UniqueConstraint("workspace_id","message_id"),)
+    conversation_id: Mapped[str] = mapped_column(String(64), index=True)
+    message_id: Mapped[str] = mapped_column(String(128))
+    intent: Mapped[str] = mapped_column(String(80))
+    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer)
+    candidate_tokens: Mapped[Optional[int]] = mapped_column(Integer)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    burst_count: Mapped[int] = mapped_column(Integer, default=1)
+    model: Mapped[Optional[str]] = mapped_column(String(100))
+
+
+class LeadOutcome(WorkspaceRecord, Base):
+    __tablename__ = "lead_outcomes"
+    lead_id: Mapped[str] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), index=True)
+    outcome: Mapped[str] = mapped_column(String(32))
+
+
+class WhatsAppSetup(Base):
+    """Setup attempt is distinct from the last working connection."""
+    __tablename__ = "whatsapp_setup"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    state: Mapped[str] = mapped_column(String(24), nullable=False)
+    attempt_id: Mapped[Optional[str]] = mapped_column(String(64))
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
+class WhatsAppSignupState(WorkspaceRecord, Base):
+    """Only a digest of the browser state is stored."""
+    __tablename__ = "whatsapp_signup_states"
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+
+
+class InboundTurn(WorkspaceRecord, Base):
+    __tablename__ = "inbound_turns"
+    __table_args__ = (UniqueConstraint("workspace_id","wa_message_id"),)
+    wa_message_id: Mapped[str] = mapped_column(String(128))
+    conversation_id: Mapped[str] = mapped_column(String(64), index=True)
+    message_id: Mapped[str] = mapped_column(String(128))
+    pending: Mapped[bool] = mapped_column(Boolean, default=True)
+    lease_token: Mapped[Optional[str]] = mapped_column(String(32))
+    lease_until: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    dispatch_state: Mapped[Optional[str]] = mapped_column(String(20))

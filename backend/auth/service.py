@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 
@@ -166,6 +166,14 @@ def create_first_owner(
 
     if user_count(db) > 0:
         raise SetupUnavailable("Setup already completed.")
+    existing_owner = db.scalar(
+        select(Membership).where(
+            Membership.workspace_id == str(DEMO_TENANT_ID),
+            Membership.role == "owner",
+        )
+    )
+    if existing_owner is not None:
+        raise SetupUnavailable("Setup already completed.")
 
     email = normalize_email(email)
     existing = get_user_by_email(db, email)
@@ -288,11 +296,13 @@ def _issue_new_session(
         ip_address=ip_address,
     )
     db.add(session)
+    db.flush()
 
     access_token, expires_in = create_access_token(
         user_id=user.id,
         workspace_id=workspace.id,
         role=membership.role,
+        session_id=session.id,
     )
     memberships = active_memberships(db, user.id)
     return AuthResult(
@@ -514,27 +524,48 @@ def rotate_refresh(
         raise TokenError("invalid_refresh", "Workspace access is no longer available.")
 
     raw_new = new_refresh_token()
+    now = utcnow()
     replacement = RefreshSession(
         id=uuid.uuid4().hex,
         user_id=user.id,
         workspace_id=workspace.id,
         family_id=session.family_id,
         token_hash=hash_refresh_token(raw_new),
-        expires_at=utcnow() + timedelta(days=settings.refresh_token_days),
+        expires_at=now + timedelta(days=settings.refresh_token_days),
         user_agent=(user_agent or "")[:300] or session.user_agent,
         ip_address=ip_address,
     )
+    # Atomic conditional claim prevents concurrent refresh replays from minting
+    # parallel token families.
+    claim = db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.id == session.id, RefreshSession.revoked_at.is_(None))
+        .values(revoked_at=now, replaced_by=replacement.id, last_used_at=now)
+    )
+    if claim.rowcount != 1:
+        revoked = _revoke_family(db, session.family_id)
+        record_audit(
+            db,
+            event="refresh_reuse",
+            user_id=session.user_id,
+            workspace_id=session.workspace_id,
+            ip_address=ip_address,
+            detail={"revoked_sessions": revoked, "race": True},
+        )
+        db.commit()
+        raise TokenError("refresh_reuse", "Session is no longer valid.")
+
     db.add(replacement)
     db.flush()
-
-    session.revoked_at = utcnow()
+    session.revoked_at = now
     session.replaced_by = replacement.id
-    session.last_used_at = utcnow()
+    session.last_used_at = now
 
     access_token, expires_in = create_access_token(
         user_id=user.id,
         workspace_id=workspace.id,
         role=membership.role,
+        session_id=replacement.id,
     )
     record_audit(
         db,
@@ -710,6 +741,17 @@ def resolve_access_context(db: OrmSession, payload: dict) -> Optional[AuthContex
     user = db.get(User, str(payload.get("sub", "")))
     if user is None or user.disabled_at is not None:
         return None
+
+    sid = payload.get("sid")
+    if sid:
+        session = db.get(RefreshSession, str(sid))
+        if (
+            session is None
+            or session.user_id != user.id
+            or session.revoked_at is not None
+            or session.expires_at <= utcnow()
+        ):
+            return None
 
     workspace_id = str(payload.get("ws", ""))
     membership = db.scalar(

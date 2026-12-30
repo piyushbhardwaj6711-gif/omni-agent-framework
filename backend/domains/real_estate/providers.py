@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from typing import Any, Optional, Protocol
 
@@ -17,7 +18,7 @@ from domains.real_estate.models import Address, PropertyStatus
 
 load_dotenv()
 
-APIFY_TOKEN = os.getenv("APIFY_TOKEN", "")
+APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
 APIFY_ACTOR = os.getenv("APIFY_ACTOR", "memo23~99acres-property-scraper")
 CACHE_TTL_SECONDS = 60 * 60  # results are paid per row; cache for 1 hour
 LAKH = 100_000
@@ -93,7 +94,7 @@ class ApifyProvider:
             payload["maxPrice"] = int(budget_max * 1.15 * LAKH)
 
         url = f"https://api.apify.com/v2/acts/{APIFY_ACTOR}/run-sync-get-dataset-items"
-        resp = httpx.post(url, params={"token": APIFY_TOKEN}, json=payload, timeout=300)
+        resp = httpx.post(url, headers={"Authorization": f"Bearer {APIFY_TOKEN}"}, json=payload, timeout=20)
         resp.raise_for_status()
 
         props = [p for item in resp.json() if (p := self._to_property(item, city))]
@@ -129,11 +130,27 @@ class ApifyProvider:
             ) if part
         )
 
-        # ADJUST: match these arguments to the real fields in models.py.
+        area_sqft = int(float(item.get("area") or 0)) if isinstance(item.get("area"), (int, float, str)) and str(item.get("area")).replace(".", "", 1).isdigit() else 0
+        price_lakhs = round(price / LAKH, 2)
+        price_per_sqft = round(price / area_sqft, 2) if area_sqft > 0 else 0.0
+        slug = re.sub(r"[^a-z0-9]+", "-", f"{city}-{locality}-{project}".lower()).strip("-")[:40]
+        item_id = str(item.get("id") or item.get("listingId") or f"apify-{slug}-{bhk}-{int(price)}")
+        raw_amenities = [str(a) for a in (item.get("amenities") or []) if a]
+        developer = str(item.get("developerName") or item.get("dealerName") or "Listed Seller")
+
         return Property(
-            title=f"{bhk} BHK in {project}" if bhk else project,
+            id=item_id,  # type: ignore[arg-type]
+            project_id=f"proj-{slug}" if slug else "proj-external",  # type: ignore[arg-type]
+            name=f"{bhk} BHK in {project}" if bhk else project,
+            developer=developer,
             bhk=bhk,
-            price_lakhs=round(price / LAKH, 2),
+            area_sqft=area_sqft,
+            price_lakhs=price_lakhs,
+            price_per_sqft=price_per_sqft,
+            floor=int(item.get("floor") or 0),
+            total_floors=int(item.get("totalFloors") or 0),
+            amenities=raw_amenities,
+            rera_id=str(item.get("reraId") or ""),
             description=description,
             address=Address(area=locality, city=city.strip().title()),
             status=PropertyStatus.AVAILABLE,
@@ -141,4 +158,6 @@ class ApifyProvider:
 
 
 def get_provider() -> ListingProvider:
+    if os.environ.get("PYTEST_CURRENT_TEST") or (os.getenv("ESTATEIQ_ENVIRONMENT") or "").strip().lower() == "test":
+        return MockProvider()
     return ApifyProvider() if APIFY_TOKEN else MockProvider()

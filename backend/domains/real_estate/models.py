@@ -112,12 +112,13 @@ class Property(BaseModel):
     name: str
     developer: str
     address: Address
-    bhk: int
-    area_sqft: int
-    price_lakhs: float
-    price_per_sqft: float
-    floor: int
-    total_floors: int
+    bhk: Optional[int] = None
+    area_sqft: Optional[float] = None
+    price_lakhs: Optional[float] = None
+    price_display: Optional[str] = None
+    price_per_sqft: Optional[float] = None
+    floor: Optional[int] = None
+    total_floors: Optional[int] = None
     amenities: list[str] = Field(default_factory=list)
     status: PropertyStatus = PropertyStatus.AVAILABLE
     rera_id: str = ""
@@ -154,9 +155,9 @@ class Lead(BaseModel):
     budget_max: Optional[float] = None
     preferred_locations: list[str] = Field(default_factory=list)
     bhk_preference: Optional[int] = None
-    financing_needed: bool = False
+    financing_needed: Optional[bool] = None
     score: int = 0
-    conversion_probability: float = 0.0
+    conversion_probability: Optional[float] = None
     assigned_to: Optional[str] = None
     notes: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

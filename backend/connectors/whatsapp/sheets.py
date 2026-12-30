@@ -11,10 +11,39 @@ from python_calamine import CalamineWorkbook
 from .phones import e164
 
 MAX_BYTES = 5 * 1024 * 1024
+MAX_UNZIPPED_BYTES = 25 * 1024 * 1024
 MAX_ROWS = 10_000
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "|", "＝", "＋", "－", "＠")
+_CSV_DANGER_EMBEDDED_RE = re.compile(r"[\r\n][ \t]*[=+\-@|＝＋－＠]")
 VARIABLE = re.compile(r"{{\s*([^{}]+?)\s*}}")
-PHONE_FIELDS = ("phone", "phonenumber", "whatsapp", "whatsappnumber", "mobile", "mobilenumber",
-                "contactnumber", "number", "tel", "telephone", "contact", "whatsappphone")
+NAME_FIELDS = ("name", "fullname", "customername", "clientname", "contactname", "firstname")
+PHONE_FIELDS = ("number", "contact", "phoneno", "mobileno", "whatsappno", "contactno", "phone", "phonenumber", "whatsapp", "whatsappnumber", "mobile", "mobilenumber",
+                "contactnumber", "tel", "telephone", "whatsappphone")
+
+
+def header_key(label):
+    return re.sub(r"[\W_]", "", label.casefold())
+
+
+def contact_name(fields):
+    for alias in NAME_FIELDS:
+        for key, value in fields.items():
+            if header_key(key) == alias and value:
+                return value.strip()
+    return ""
+
+
+def classify(fields, column, local_india, seen, line):
+    if not column:
+        return None, "invalid", "Choose the column containing WhatsApp numbers."
+    try:
+        phone = e164(fields[column], indian_local=local_india)
+    except ValueError as exc:
+        return None, "invalid", str(exc)
+    if phone in seen:
+        return phone, "duplicate", f"Same number as row {seen[phone]}."
+    seen[phone] = line
+    return phone, "valid", None
 
 
 def _cell(value):
@@ -26,7 +55,41 @@ def _cell(value):
     return str(value if value is not None else "").strip()
 
 
+def _text_contacts(data, suffix):
+    if suffix == ".pdf":
+        from application.knowledge_files import _pdf
+        text = "\n".join(_pdf(data, layout=True))
+    else:
+        text = data.decode("utf-8-sig")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or "\x00" in text:
+        raise ValueError("Use a text-based contact list. Scanned PDFs need a CSV export.")
+    if all(re.fullmatch(r"\+?\d[\d ()-]{6,46}\d", line) for line in lines):
+        yield ["phone"]
+        yield from ([line] for line in lines)
+        return
+    delimiter = next((sep for sep in ("\t", ",", ";", "|") if sep in lines[0]), None)
+    def split(line):
+        if delimiter:
+            return [s.strip() for s in next(csv.reader([line], delimiter=delimiter, strict=True))]
+        return re.split(r"\s{2,}", line)
+    headers = split(lines[0])
+    if not any(re.sub(r"[\W_]", "", h.casefold()) in PHONE_FIELDS for h in headers):
+        raise ValueError("Use a table with a phone header or one international number per line. No contacts were added.")
+    yield headers
+    for line in lines[1:]:
+        cells = split(line)
+        if cells == headers:
+            continue
+        if len(cells) != len(headers):
+            raise ValueError("Contact columns are unclear. Export the table as CSV to preserve each row.")
+        yield cells
+
+
 def _rows(data, suffix):
+    if suffix in (".pdf", ".txt", ".tsv"):
+        yield from _text_contacts(data, suffix)
+        return
     if suffix == ".csv":
         try:
             text = data.decode("utf-8-sig")
@@ -42,12 +105,23 @@ def _rows(data, suffix):
         return
     if suffix == ".xlsx":
         with ZipFile(io.BytesIO(data)) as archive:
-            if len(archive.infolist()) > 2000 or sum(f.file_size for f in archive.infolist()) > 40*1024*1024:
+            infos = archive.infolist()
+            if len(infos) > 2000:
                 raise ValueError("Workbook is too large when unpacked. Export a smaller CSV.")
+            total_unpacked = 0
+            for info in infos:
+                with archive.open(info, "r") as member:
+                    while True:
+                        chunk = member.read(65536)
+                        if not chunk:
+                            break
+                        total_unpacked += len(chunk)
+                        if total_unpacked > MAX_UNZIPPED_BYTES:
+                            raise ValueError("Workbook is too large when unpacked. Export a smaller CSV.")
             if "xl/workbook.xml" not in archive.namelist():
                 raise ValueError("Invalid Excel workbook.")
     elif suffix != ".xls" or not data.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
-        raise ValueError("Select a valid .xlsx, .xls or .csv file.")
+        raise ValueError("Choose XLSX, XLS, CSV, TSV, TXT or a text-based PDF contact table.")
     with CalamineWorkbook.from_filelike(io.BytesIO(data)) as book:
         sheet = book.get_sheet_by_index(0)
         if sheet.height > MAX_ROWS + 1 or sheet.width > 50 or (sheet.end and sheet.end[0] > MAX_ROWS):
@@ -76,23 +150,16 @@ def parse(data: bytes, filename: str, phone_column: str = "", local_india: bool 
                     len({h.casefold() for h in headers}) != len(headers)
                 ):
                     raise ValueError("Use unique, non-empty column headers of up to 100 characters without braces.")
-                keys = {re.sub(r"[\W_]", "", h.casefold()): h for h in headers}
-                phone_column = phone_column or next((keys[k] for k in PHONE_FIELDS if k in keys), headers[0])
-                if phone_column not in headers:
+                candidates = [h for h in headers if re.sub(r"[\W_]", "", h.casefold()) in PHONE_FIELDS]
+                if not phone_column and len(candidates) == 1:
+                    phone_column = candidates[0]
+                if phone_column and phone_column not in headers:
                     raise ValueError("Choose a phone column from this sheet.")
                 continue
             if len(cells) > len(headers):
                 raise ValueError(f"Row {line} has more values than headers.")
             fields = dict(zip(headers, cells + [""] * (len(headers) - len(cells))))
-            try:
-                phone = e164(fields[phone_column], indian_local=local_india)
-                if phone in seen:
-                    state, error = "duplicate", f"Same number as row {seen[phone]}."
-                else:
-                    seen[phone] = line
-                    state, error = "valid", None
-            except ValueError as exc:
-                phone, state, error = None, "invalid", str(exc)
+            phone, state, error = classify(fields, phone_column, local_india, seen, line)
             records.append(dict(row_number=line, fields=fields, phone=phone, state=state, error=error))
     except ValueError:
         raise
@@ -107,8 +174,14 @@ def render(pattern, fields, template=False):
     values = []
     def replace(match):
         key = match.group(1).strip()
+        if not template and key.casefold() == "name|there":
+            return contact_name(fields) or "there"
+        key = next((h for h in fields if h.casefold() == key.casefold()), key)
         if key not in fields:
-            raise ValueError(f"Unknown column '{key[:100]}'. Use the exact header.")
+            if key.casefold() == "name" and contact_name(fields):
+                values.append(contact_name(fields))
+                return values[-1]
+            raise ValueError(f"Unknown column '{key[:100]}'. Pick a column from this sheet.")
         if not fields[key]:
             raise ValueError(f"Missing value for '{key}'.")
         values.append(fields[key])
@@ -129,9 +202,17 @@ def render(pattern, fields, template=False):
 
 def csv_line(values):
     # Prevent formula execution when the exported sheet is opened in Excel.
+    def _escape(v: str) -> str:
+        if (
+            v.lstrip().startswith(_CSV_FORMULA_PREFIXES)
+            or v.startswith(("\t", "\r", "\n"))
+            or _CSV_DANGER_EMBEDDED_RE.search(v)
+        ):
+            return "'" + v
+        return v
+
     stream = io.StringIO()
     csv.writer(stream).writerow(
-        ("'" + v if v.lstrip().startswith(("=", "+", "-", "@")) or v.startswith(("\t", "\r", "\n")) else v)
-        for v in (str(x if x is not None else "") for x in values)
+        _escape(v) for v in (str(x if x is not None else "") for x in values)
     )
     return stream.getvalue()

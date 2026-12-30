@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Flame, Sun, Snowflake, Users, RefreshCw } from 'lucide-react';
+import { useAuth } from '../auth/AuthProvider';
 import LeadCard from '../dashboard/LeadCard';
 import ViewSkeleton from '../../shared/components/ViewSkeleton';
 import CountUp from '../../shared/components/CountUp';
@@ -14,6 +15,17 @@ import type { Lead } from '../../services/types';
  * no simulated data is introduced here.
  */
 export default function LeadsView() {
+  const {hasPermission}=useAuth();
+  const [busy,setBusy]=useState(false);
+  const change=async(id:string,value:string)=>{
+    if (busy || !window.confirm(value==='erase'?'Permanently erase this lead and its linked WhatsApp history? This cannot be undone.':'Mark this lead as '+value+'?')) return;
+    setBusy(true);
+    try {
+      if(value==='erase') await api.eraseLead(id); else await api.recordOutcome(id,value);
+      await fetchLeads();
+    } catch {setError('Could not update the lead. Refresh and check your permissions.')}
+    finally {setBusy(false)}
+  };
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -127,7 +139,11 @@ export default function LeadsView() {
       {/* Lead list */}
       <div className="space-y-3">
         {leads.map((lead) => (
-          <LeadCard key={lead.id} lead={lead} isNew={newIds.has(lead.id)} />
+          <div key={lead.id}><LeadCard lead={lead} isNew={newIds.has(lead.id)} />
+            <div className="flex flex-wrap gap-3 p-2 text-sm font-medium">
+             {hasPermission('leads:write') && ['won','lost'].map(v=><button key={v} disabled={busy} className="rounded-lg border border-bronze px-3 py-2" onClick={()=>void change(lead.id,v)}>Mark {v}</button>)}
+             {hasPermission('leads:delete') && <button className="ml-auto text-danger-700" disabled={busy} onClick={()=>void change(lead.id,'erase')}>Erase data</button>}
+            </div></div>
         ))}
         {leads.length === 0 && (
           <Card className="p-10 text-center">

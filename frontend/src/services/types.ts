@@ -21,6 +21,13 @@ export interface Property {
 }
 
 export interface Lead {
+  source?: string;
+  summary?: {
+    confirmed: Record<string,string|number>;
+    stated_at: Record<string,string|null>;
+    unknown: string[]; stale: string[]; conflicts: string[];
+    restrictions: string[]; next_action: string; review_days: number;
+  };
   id: string;
   customer_name: string;
   phone: string;

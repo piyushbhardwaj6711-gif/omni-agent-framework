@@ -104,7 +104,11 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
                 .limit(5)
             )
         )
+        from application.lead_summary import restrictions, phone_key
+        blocked, _ = restrictions(db, workspace_id, {phone_key(d.customer_phone) for d in deals_list})
         for d in deals_list[:2]:
+            if blocked[phone_key(d.customer_phone)]:
+                continue
             cname = d.customer_name or f"+{d.customer_phone}"
             if d.status in ("negotiating", "pending"):
                 suggestions.append(
@@ -146,7 +150,10 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
                 .limit(5)
             )
         )
+        blocked, _ = restrictions(db, workspace_id, {phone_key(c.phone) for c in customers})
         for c in customers[:2]:
+            if blocked[phone_key(c.phone)]:
+                continue
             rep = (c.extra_data or {}).get("report")
             if isinstance(rep, dict) and rep.get("owner_suggestion"):
                 suggestions.append(
@@ -175,8 +182,8 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
             suggestions.append(
                 {
                     "id": f"sug-handoff-{handoff_conv.id}",
-                    "title": "Customer waiting for your human reply in Inbox",
-                    "subtitle": f"Preview: {handoff_conv.last_message_preview or 'Open WhatsApp Inbox to reply directly.'}",
+                    "title": "Review a human handoff in Inbox",
+                    "subtitle": f"Preview: {handoff_conv.last_message_preview or 'Review the conversation and restrictions.'}",
                     "category": "inbox",
                     "prompt": "Check my WhatsApp messages",
                     "target_view": "whatsapp-inbox",
@@ -208,6 +215,16 @@ def get_workspace_suggestions(workspace_id: str) -> dict[str, Any]:
             select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == workspace_id)
         )
         based_on_previous = bool(context_notes or last_chat or customers or deals_list or scheds)
+        from db.whatsapp import Batch
+        if db.scalar(select(Batch.id).where(Batch.workspace_id == workspace_id,
+                                             Batch.started_at.is_not(None)).limit(1)):
+            suggestions.insert(1 if ks_active else 0, {
+                "id": "bulk-results", "title": "Review bulk results",
+                "subtitle": "Check a contact, a group or the entire campaign.",
+                "category": "reports", "prompt": "Latest bulk report",
+                "target_view": "whatsapp", "chat_id": None,
+            })
+
         if not suggestions:
             if not conn or conn.status != "connected":
                 suggestions.append(

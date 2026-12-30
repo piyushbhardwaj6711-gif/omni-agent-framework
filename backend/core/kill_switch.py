@@ -49,7 +49,7 @@ def looks_like_kill_switch_command(text: str) -> Optional[str]:
     """Return 'activate' or 'deactivate' if user explicitly issued an emergency stop/resume command."""
     if not text:
         return None
-    if _RESUME_CMD_RE.search(text):
+    if _RESUME_CMD_RE.fullmatch(re.sub(r"^please\s+", "", text.strip(" .!\t\r\n"), flags=re.I)):
         return "deactivate"
     if _KILL_CMD_RE.search(text):
         return "activate"
@@ -69,8 +69,7 @@ def is_kill_switch_active(db: Optional[Session], workspace_id: str) -> bool:
 
     if session is not None:
         try:
-            ws = session.get(Workspace, workspace_id)
-            active = bool(ws and getattr(ws, "ai_kill_switch", False))
+            active = bool(session.scalar(select(Workspace.ai_kill_switch).where(Workspace.id == workspace_id)))
             with _CACHE_LOCK:
                 if active:
                     _ACTIVE_WORKSPACES.add(workspace_id)
@@ -152,14 +151,7 @@ def activate_kill_switch(
         if session is not None:
             ws = session.get(Workspace, workspace_id)
             if ws is None:
-                ws = Workspace(
-                    id=workspace_id,
-                    name=workspace_id,
-                    slug=f"ws-{uuid.uuid4().hex[:8]}",
-                    industry="general",
-                )
-                session.add(ws)
-                session.flush()
+                raise ValueError(f"Workspace '{workspace_id}' not found.")
 
             ws.ai_kill_switch = True
             ws.ai_kill_switch_at = now
@@ -176,12 +168,12 @@ def activate_kill_switch(
                 ag.status = "paused"
                 agents_killed += 1
 
-            # 2. Cancel ALL scheduled / pending / running tasks & self-reminders
+            # 2. Cancel ALL scheduled / pending / running / awaiting_review tasks & pending follow-up reviews
             live_tasks = list(
                 session.scalars(
                     select(WhatsAppScheduledTask).where(
                         WhatsAppScheduledTask.workspace_id == workspace_id,
-                        WhatsAppScheduledTask.status.in_(["scheduled", "pending", "running"]),
+                        WhatsAppScheduledTask.status.in_(["scheduled", "pending", "running", "awaiting_review"]),
                     )
                 )
             )
@@ -192,28 +184,24 @@ def activate_kill_switch(
                 t.updated_at = now
                 tasks_killed += 1
 
-            # 3. Pause WhatsApp Connection automation & ALL active AI conversations
-            conns = list(
+            from db.whatsapp import FollowUp
+            pending_reviews = list(
                 session.scalars(
-                    select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == workspace_id)
-                )
-            )
-            for conn in conns:
-                conn.automation_paused = True
-
-            ai_convs = list(
-                session.scalars(
-                    select(WhatsAppConversation).where(
-                        WhatsAppConversation.workspace_id == workspace_id,
-                        WhatsAppConversation.status.in_(["active"]),
+                    select(FollowUp).where(
+                        FollowUp.workspace_id == workspace_id,
+                        FollowUp.state == "pending",
                     )
                 )
             )
-            for conv in ai_convs:
-                conv.handler_type = "paused"
-                conv.status = "paused"
-                conv.updated_at = now
-                conversations_paused += 1
+            for rev in pending_reviews:
+                rev.state = "cancelled"
+                rev.reason = "Cancelled by Emergency AI Kill Switch."
+                rev.decided_at = now
+
+            # The workspace flag gates every thread. Never overwrite manual or human state.
+            conversations_paused = session.scalar(select(func.count()).where(
+                WhatsAppConversation.workspace_id == workspace_id,
+                WhatsAppConversation.status == "active")) or 0
 
             # 4. Pause ALL pending / negotiating deals
             open_deals = list(
@@ -325,14 +313,7 @@ def deactivate_kill_switch(
             if ws is not None:
                 ws.ai_kill_switch = False
                 ws.ai_kill_switch_reason = ""
-            conns = list(
-                session.scalars(
-                    select(WhatsAppConnection).where(WhatsAppConnection.workspace_id == workspace_id)
-                )
-            )
-            for conn in conns:
-                conn.automation_paused = False
-
+            # Existing manual, human and legacy pauses require explicit review.
             session.add(
                 AuthAuditLog(
                     id=f"aud-{uuid.uuid4().hex[:12]}",

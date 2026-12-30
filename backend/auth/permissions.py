@@ -42,8 +42,16 @@ PERMISSIONS: frozenset[str] = frozenset(
         "agents:delete",
         "connectors:read",
         "connectors:connect",
+        "connectors:connect_env",
         "connectors:configure",
         "connectors:disconnect",
+        "deals:read_floor",
+        "deals:write",
+        "batches:start",
+        "batches:export",
+        "reviews:approve",
+        "schedules:manage",
+        "kill_switch:use",
         "analytics:read",
         "settings:read",
         "settings:write",
@@ -55,7 +63,7 @@ _READ_ONLY: frozenset[str] = frozenset(p for p in PERMISSIONS if p.endswith(":re
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ROLE_OWNER: frozenset({"*"}),
     ROLE_ADMIN: frozenset(
-        PERMISSIONS - {"billing:manage", "workspace:manage", "members:manage"}
+        PERMISSIONS - {"billing:manage", "workspace:manage", "members:manage", "connectors:connect_env"}
     )
     | {"members:manage"},
     ROLE_MANAGER: frozenset(
@@ -69,6 +77,13 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
             "agents:read",
             "agents:write",
             "connectors:read",
+            "deals:read_floor",
+            "deals:write",
+            "batches:start",
+            "batches:export",
+            "reviews:approve",
+            "schedules:manage",
+            "kill_switch:use",
             "analytics:read",
             "settings:read",
         }

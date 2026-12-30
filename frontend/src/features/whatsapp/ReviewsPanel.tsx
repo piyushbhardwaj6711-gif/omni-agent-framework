@@ -12,6 +12,15 @@ import type {
 } from '../../services/connectorTypes';
 import { getConversationComplianceState, phonesMatch } from './optOutHelpers';
 
+interface OperatorQuestion {
+  conversation_id: string;
+  message_id: string;
+  phone: string;
+  name: string;
+  request: string;
+  previous?: string | null;
+}
+
 interface Proposal {
   id: string;
   state: string;
@@ -23,6 +32,7 @@ interface Proposal {
   conversation_id?: string | null;
   task_id?: string;
   batch_id?: string | null;
+  is_update?: boolean;
   row_number?: number;
 }
 
@@ -58,6 +68,7 @@ export default function ReviewsPanel({
   onOpenConversation,
   onChanged,
 }: ReviewsPanelProps) {
+  const [questions, setQuestions] = useState<OperatorQuestion[]>([]);
   const [items, setItems] = useState<Proposal[]>();
   const [reviewed, setReviewed] = useState<Proposal>();
   const [busy, setBusy] = useState<{ id: string; action: 'approve' | 'reject' } | null>(null);
@@ -76,9 +87,12 @@ export default function ReviewsPanel({
     let timer: number;
     const refresh = async () => {
       try {
-        const next = await api.whatsappReview<Proposal[]>('');
+        const [next, waiting] = await Promise.all([
+          api.whatsappReview<Proposal[]>(''), api.whatsappReview<OperatorQuestion[]>('/questions'),
+        ]);
         if (!active) return;
         setItems(next);
+        setQuestions(waiting);
         setOffline('');
       } catch (e) {
         if (active) setOffline(failure(e));
@@ -214,7 +228,7 @@ export default function ReviewsPanel({
             ) : null}
             {report?.interest_level && !compliance.isOptedOut && (
               <span className="inline-flex rounded-full border border-brand-500/35 bg-brand-100 px-2 py-0.5 font-semibold capitalize text-brand-800">
-                {report.interest_level.replace('_', ' ')}
+                {report.interest_level?.replace('_', ' ') || 'Unknown'}
               </span>
             )}
           </div>
@@ -310,7 +324,10 @@ export default function ReviewsPanel({
     );
   };
 
-  const pending = items?.filter(p => p.state === 'pending') ?? [];
+  const waiting = items?.filter(p => p.state === 'pending') ?? [];
+  const openings = waiting.filter(p => p.batch_id);
+  const followUps = waiting.filter(p => !p.batch_id);
+  const pending = [...openings, ...followUps];
   const history = items?.filter(p => p.state !== 'pending') ?? [];
   return (
     <section aria-label="Message approvals" className="min-h-0 flex-1 overflow-y-auto bg-canvas p-4 sm:p-6">
@@ -319,16 +336,19 @@ export default function ReviewsPanel({
           <div>
             <h2 className="text-lg font-semibold text-ivory">Review messages</h2>
             <p className="mt-1 text-sm text-ivory-muted">
-              Check the number and text for each personal WhatsApp message. A new reply or opt-out cancels pending messages.
+              Review opening messages here. AI handles routine replies and pauses when a customer needs your decision. Reminders always need approval.
             </p>
           </div>
           {items && (
-            <div className="flex items-center gap-2 text-xs shrink-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-full border border-brand-500/40 bg-brand-100 px-3 py-1 font-semibold text-brand-800">
-                Pending: {pending.length}
+                Needs your reply ({questions.length})
+              </span>
+              <span className="rounded-full border border-brand-500/40 bg-brand-100 px-3 py-1 font-semibold text-brand-800">
+                Openings ({openings.length}) · Follow-ups ({followUps.length})
               </span>
               <span className="rounded-full border border-bronze bg-canvas-overlay px-3 py-1 font-medium text-ivory-muted">
-                Decisions: {history.length}
+                Decisions ({history.length})
               </span>
             </div>
           )}
@@ -343,12 +363,25 @@ export default function ReviewsPanel({
             <Check size={16} />{notice}
           </p>
         )}
+        {!!questions.length && <h3 className="font-semibold">Conversations waiting for you</h3>}
+        {questions.map(question => (
+          <article key={question.message_id} className="space-y-2 rounded-xl border border-warning-600/40 bg-canvas-overlay p-4">
+            <p className="text-xs font-semibold text-warning-700">AI paused · Your reply needed</p>
+            <p className="text-sm font-semibold break-words">{question.name} · {question.phone}</p>
+            {question.previous && <p className="text-xs text-ivory-muted whitespace-pre-wrap break-words">Last message sent · {question.previous}</p>}
+            <blockquote className="whitespace-pre-wrap break-words text-sm"><strong>Customer</strong> · {question.request}</blockquote>
+            <p className="text-sm text-ivory-muted">What would you like to say? Open the chat to answer directly. Resume AI only when ready.</p>
+            {onOpenConversation && <button type="button" className="rounded-lg bg-brand-500 px-3 py-2 text-sm font-semibold text-ink"
+              onClick={() => onOpenConversation(question.conversation_id)}>Open chat and reply</button>}
+          </article>
+        ))}
         {!items && !offline && <p className="text-sm text-ivory-muted">Loading reviews…</p>}
-        {items && !pending.length && (
+        {items && !pending.length && !questions.length && (
           <p className="rounded-2xl border border-bronze bg-canvas-overlay p-5 text-sm text-ivory-muted">
             No messages awaiting review.
           </p>
         )}
+        {!!pending.length && <h3 className="font-semibold">Messages to approve before sending</h3>}
         {pending.map(item => {
           const checked = reviewed?.id === item.id && reviewed.phone === item.phone && reviewed.body === item.body;
           const { conv, convId } = resolveContext(item);
@@ -366,7 +399,7 @@ export default function ReviewsPanel({
                   </strong>
                 </div>
                 <span className="text-xs text-ivory-muted">
-                  {item.row_number ? 'Sheet row ' + item.row_number : item.task_id ? 'Schedule' : 'Follow-up'} · {formatReviewTime(item.created_at)}
+                  {item.is_update ? 'Update reminder' : item.row_number ? 'Opening message · Row ' + item.row_number : item.task_id ? 'Schedule' : 'Follow-up'} · {formatReviewTime(item.created_at)}
                 </span>
               </div>
               {renderContactContext(item, true)}

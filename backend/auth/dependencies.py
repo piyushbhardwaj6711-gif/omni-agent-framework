@@ -18,7 +18,21 @@ _bearer = HTTPBearer(auto_error=False, description="PONDO access token")
 
 def client_ip(request: Request) -> Optional[str]:
     """Client IP as seen by the server. Do not trust proxy headers by default."""
-    return request.client.host if request.client else None
+    from config.settings import settings
+    from ipaddress import ip_address, ip_network
+    peer = request.client.host if request.client else None
+    if not settings.trust_proxy_headers or not peer:
+        return peer
+    try:
+        networks = [ip_network(x.strip()) for x in settings.trusted_proxies.split(",")]
+        origin = ip_address(peer)
+        for hop in reversed(request.headers.get("x-forwarded-for", "").split(",")):
+            if not hop.strip() or not any(origin in n for n in networks):
+                break
+            origin = ip_address(hop.strip())
+        return str(origin)
+    except ValueError:
+        return peer
 
 
 def user_agent(request: Request) -> Optional[str]:

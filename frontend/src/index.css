@@ -139,3 +139,10 @@
     overflow: hidden;
   }
 }
+
+/* Keep keyboard focus legible over both canvas and raised surfaces. */
+:where(main, nav, aside) :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+main button:disabled { cursor: not-allowed; opacity: .6; }

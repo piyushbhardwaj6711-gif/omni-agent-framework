@@ -47,7 +47,10 @@ function HandlerBadge({
   report?: CustomerIntelligenceReport;
 }) {
   const compliance = getConversationComplianceState(conv, report);
-  if (conv.status === 'closed') {
+  if (conv.unknown_delivery && !compliance.isOptedOut) {
+    return <span className="text-xs font-semibold text-danger-700">UNKNOWN delivery</span>;
+  }
+  if (conv.status === 'closed' && !compliance.isOptedOut) {
     return (
       <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-bronze bg-canvas-raised px-2.5 py-0.5 text-xs font-semibold text-ivory-muted">
         Closed

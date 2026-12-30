@@ -8,6 +8,7 @@ import {
   Users,
   Plug,
   ShieldAlert,
+  Loader2,
   MessageCircle,
   ClipboardCheck,
   type LucideIcon,
@@ -85,9 +86,19 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate, onOpenWhatsApp
   const greetingName = user?.name.split(/\s+/)[0] ?? getGreetingName();
 
   useEffect(() => {
+    let active = true;
+    const refreshWaStatus = (silent = false) => {
+      getWhatsAppStatus()
+        .then((status) => {
+          if (active) setWaStatus(status);
+        })
+        .catch(() => {
+          if (active && !silent) setWaStatus(null);
+        });
+    };
     const loadCtx = () => {
       api.getWorkspaceSuggestions().then(setWorkspaceCtx).catch(() => {});
-      getWhatsAppStatus().then(setWaStatus).catch(() => setWaStatus(null));
+      refreshWaStatus(false);
       api
         .whatsappReview<Array<{ state: string }>>('')
         .then((items) =>
@@ -96,8 +107,21 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate, onOpenWhatsApp
         .catch(() => setPendingReviews(0));
     };
     loadCtx();
+    const pollWa = () => {
+      if (!document.hidden) refreshWaStatus(true);
+    };
+    const timer = window.setInterval(pollWa, 15000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) refreshWaStatus(true);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pondo-kill-switch-changed', loadCtx);
-    return () => window.removeEventListener('pondo-kill-switch-changed', loadCtx);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pondo-kill-switch-changed', loadCtx);
+    };
   }, []);
 
   const handleSuggestionClick = (item: WorkspaceSuggestionItem) => {
@@ -147,30 +171,39 @@ export default function HomeView({ onAsk, onOpenChat, onNavigate, onOpenWhatsApp
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                   </button>
                 )}
-                {waStatus && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      waStatus.connected
-                        ? (onOpenWhatsAppTab ? onOpenWhatsAppTab('inbox') : onNavigate('whatsapp-inbox'))
-                        : onNavigate('connectors')
-                    }
-                    className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      waStatus.connected
-                        ? 'border-success-600/40 bg-success-100 text-success-700 hover:bg-success-200/60'
-                        : 'border-bronze bg-canvas-raised text-ivory hover:border-brand-600'
-                    }`}
-                  >
-                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {waStatus.connected
-                        ? waStatus.transport === 'wa_web_bridge'
-                          ? `Personal WA${waStatus.display_phone_number ? ` · ${waStatus.display_phone_number}` : ''}`
-                          : `Meta WA${waStatus.display_phone_number ? ` · ${waStatus.display_phone_number}` : ''}`
-                        : 'Connect WhatsApp'}
-                    </span>
-                  </button>
-                )}
+                {waStatus && (() => {
+                  const isReconnecting = !waStatus.connected && waStatus.status === 'reconnecting';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        waStatus.connected
+                          ? (onOpenWhatsAppTab ? onOpenWhatsAppTab('inbox') : onNavigate('whatsapp-inbox'))
+                          : onNavigate('connectors')
+                      }
+                      className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        waStatus.connected
+                          ? 'border-success-600/40 bg-success-100 text-success-700 hover:bg-success-200/60'
+                          : isReconnecting
+                            ? 'border-warning-600/45 bg-warning-100 text-warning-700 hover:bg-warning-200/70'
+                            : 'border-bronze bg-canvas-raised text-ivory hover:border-brand-600'
+                      }`}
+                    >
+                      {isReconnecting ? (
+                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {waStatus.connected
+                          ? `WhatsApp connected${waStatus.display_phone_number ? ` · ${waStatus.display_phone_number}` : ''}`
+                          : isReconnecting
+                            ? 'Reconnecting WhatsApp…'
+                            : 'WhatsApp not connected'}
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
             </div>
             <p className="text-sm leading-relaxed text-ivory-muted [@media(min-width:640px)_and_(max-height:680px)]:text-xs">

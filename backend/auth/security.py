@@ -159,7 +159,11 @@ def _jwt_secret() -> str:
 
 
 def create_access_token(
-    *, user_id: str, workspace_id: str, role: str
+    *,
+    user_id: str,
+    workspace_id: str,
+    role: str,
+    session_id: Optional[str] = None,
 ) -> tuple[str, int]:
     """Return ``(token, expires_in_seconds)``."""
     now = datetime.now(timezone.utc)
@@ -175,6 +179,8 @@ def create_access_token(
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
     }
+    if session_id:
+        payload["sid"] = session_id
     token = jwt.encode(payload, _jwt_secret(), algorithm="HS256")
     return token, settings.access_token_minutes * 60
 

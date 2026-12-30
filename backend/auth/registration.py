@@ -68,6 +68,10 @@ class InvalidInvitationRole(RegistrationError):
     code = "invalid_role"
 
 
+class ResendTooSoon(RegistrationError):
+    code = "resend_too_soon"
+
+
 # Verification mutates several rows and must behave as one unit. This lock
 # serialises the in-process path (important for SQLite, which can raise a stale
 # snapshot error when two writers race). The atomic claims below also protect
@@ -161,8 +165,34 @@ def start_signup(
         raise EmailInUse("An account with this email already exists. Sign in instead.")
 
     if existing is not None:
-        # A previous signup was never verified. Keep the original workspace and
-        # password; just issue a fresh code.
+        # Enforce cooldown on repeated /signup for unverified addresses so callers
+        # cannot bypass /resend-verification throttling.
+        from auth.security import auth_rate_limiter
+        seconds = settings.resend_cooldown_seconds
+        if seconds > 0 and not auth_rate_limiter.allow(
+            f"resend:cooldown:{PURPOSE_SIGNUP}:{email}", 1, seconds
+        ):
+            raise ResendTooSoon(
+                f"Please wait {seconds} seconds before requesting another code."
+            )
+        # C4 fix: overwrite pre-planted unverified signup credentials and pending
+        # workspace name so an attacker cannot pre-hijack a victim's email before
+        # verification (matching accept_invitation behavior).
+        display_name = (workspace_name or "PONDO Workspace").strip() or "PONDO Workspace"
+        existing.name = name.strip()[:160]
+        existing.password_hash = auth_service.hash_password(password)
+        pending_membership = db.scalar(
+            select(Membership)
+            .where(Membership.user_id == existing.id, Membership.status == "pending")
+            .order_by(Membership.created_at.asc())
+            .limit(1)
+        )
+        pending_ws_name: Optional[str] = None
+        if pending_membership is not None:
+            pending_ws = db.get(Workspace, pending_membership.workspace_id)
+            if pending_ws is not None:
+                pending_ws.name = display_name[:160]
+                pending_ws_name = pending_ws.name
         code, _expires = issue_code(
             db,
             email=email,
@@ -170,7 +200,7 @@ def start_signup(
             user_id=existing.id,
         )
         db.commit()
-        _send_code(email=email, code=code, purpose=PURPOSE_SIGNUP, workspace_name=None)
+        _send_code(email=email, code=code, purpose=PURPOSE_SIGNUP, workspace_name=pending_ws_name)
         return VerificationChallenge(
             email=email,
             purpose=PURPOSE_SIGNUP,
@@ -519,9 +549,10 @@ def accept_invitation(
     user = auth_service.get_user_by_email(db, email)
     if user is not None and user.disabled_at is not None:
         raise InvitationNotFound("This account is disabled.")
-    if user is None:
-        # Validate the profile before checking the code so a missing field does
-        # not burn a verification attempt.
+    if user is None or user.email_verified_at is None:
+        # Validate profile for new OR previously unverified accounts so an
+        # attacker's pre-planted unverified signup password can never survive
+        # when the real mailbox owner accepts an invitation.
         if not name or not name.strip():
             raise PasswordPolicyError("Enter your name to join the workspace.")
         if not password:
@@ -563,9 +594,21 @@ def accept_invitation(
         db.add(user)
         db.flush()
     elif user.email_verified_at is None:
-        # The emailed code proves control of the address. Existing accounts do
-        # not get their password changed by an invitation.
+        # The emailed code proves control of the address. Overwrite any
+        # pre-planted unverified password/name and suspend unverified signup
+        # memberships so a pre-hijacker cannot sign in later.
+        user.name = name.strip()[:160]
+        user.password_hash = auth_service.hash_password(password)
         user.email_verified_at = now
+        db.execute(
+            update(Membership)
+            .where(
+                Membership.user_id == user.id,
+                Membership.workspace_id != workspace.id,
+                Membership.status == "pending",
+            )
+            .values(status="revoked")
+        )
 
     membership = db.scalar(
         select(Membership).where(

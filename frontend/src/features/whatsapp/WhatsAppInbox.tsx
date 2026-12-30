@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ViewSkeleton from '../../shared/components/ViewSkeleton';
-import { Briefcase, FileBarChart2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
+import { Briefcase, FileBarChart2, Loader2, MessageCircle, Plug, RefreshCw } from 'lucide-react';
 import {
   assignWhatsAppConversationAgent,
   closeWhatsAppConversation,
@@ -46,6 +46,7 @@ import CustomerReportsPanel from './CustomerReportsPanel';
 import { getConversationComplianceState } from './optOutHelpers';
 import type { View } from '../../shared/components/Sidebar';
 
+import { advanced } from '../../studio';
 type WhatsAppTab = 'inbox' | 'deals' | 'reports' | 'bulk' | 'reviews';
 
 interface WhatsAppInboxProps {
@@ -124,13 +125,14 @@ export default function WhatsAppInbox({
       if (filter === 'ai') params.handler = 'ai';
       if (debouncedSearch) params.q = debouncedSearch;
 
-      const [convRes, statsRes, statusRes, dealsRes, repsRes, reviewsRes] = await Promise.all([
+      const [convRes, statsRes, statusRes, dealsRes, repsRes, reviewsRes, questionsRes] = await Promise.all([
         listWhatsAppConversations(params),
         getWhatsAppStats(),
         getWhatsAppStatus(),
         listWhatsAppDeals().catch(() => [] as WhatsAppDeal[]),
         listWhatsAppCustomerReports().catch(() => [] as CustomerIntelligenceReport[]),
         api.whatsappReview<Array<{ state: string }>>('').catch(() => []),
+        api.whatsappReview<unknown[]>('/questions').catch(() => []),
       ]);
       if (seq !== listRequestSeq.current) return;
       const nextReports = Array.isArray(repsRes) ? repsRes : [];
@@ -148,12 +150,16 @@ export default function WhatsAppInbox({
           : rawConvs;
 
       setConversations(nextConvs);
+      setSelectedConv((current) =>
+        current ? rawConvs.find((conv) => conv.id === current.id) ?? current : null,
+      );
       setStats(statsRes);
       setWaStatus(statusRes);
       setDeals(Array.isArray(dealsRes) ? dealsRes : []);
       setReports(nextReports);
       setPendingReviewsCount(
-        Array.isArray(reviewsRes) ? reviewsRes.filter((item) => item.state === 'pending').length : 0,
+        (Array.isArray(reviewsRes) ? reviewsRes.filter((item) => item.state === 'pending').length : 0) +
+        (Array.isArray(questionsRes) ? questionsRes.length : 0),
       );
       setListError(false);
     } catch {
@@ -203,20 +209,36 @@ export default function WhatsAppInbox({
     getWhatsAppTemplates().then(setTemplates).catch(() => setTemplates([]));
   }, [loadConversations]);
 
-  // Light background poll every 10s so incoming webhook messages appear live
+  useEffect(() => () => {
+    ++listRequestSeq.current;
+    ++requestSequence.current;
+  }, []);
+
+  // Light background poll every 10s (paused while tab is hidden) so incoming webhook messages appear live
   useEffect(() => {
-    const timer = setInterval(() => {
+    const poll = () => {
+      if (document.hidden) return;
       void loadConversations();
       if (selectedConv) {
         void loadThreadDetails(selectedConv);
       }
-    }, 10000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(poll, 10000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [loadConversations, loadThreadDetails, selectedConv]);
 
   const handleSelectConversation = (conv: WhatsAppConversation) => {
     activeThread.current = conv.id;
     setMessages([]);
+    setCustomer(null);
+    setExecutions([]);
     setSelectedConv(conv);
     setMobileThreadOpen(true);
     setMobileDetailsOpen(false);
@@ -224,6 +246,7 @@ export default function WhatsAppInbox({
   };
 
   const refreshSelected = async (updatedConv?: WhatsAppConversation) => {
+    if (updatedConv && updatedConv.id !== activeThread.current) return;
     if (updatedConv) {
       setSelectedConv(updatedConv);
       setConversations((prev) =>
@@ -299,16 +322,51 @@ export default function WhatsAppInbox({
           <button onClick={() => void loadConversations()} className="font-semibold underline">Try again</button>
         </div>
       )}
+      {waStatus && (waStatus.emergency_stop || waStatus.tenant_restricted || waStatus.automation_paused) &&
+        <div role="alert" className="bg-warning-100 text-warning-700 px-3 py-2 text-sm font-semibold">
+          {waStatus.tenant_restricted && 'Workspace restricted. '}
+          {waStatus.emergency_stop && 'Emergency stop active. All sends blocked. '}
+          {waStatus.automation_paused && 'Automation manually paused. '}
+          {onNavigate && <button className="underline" onClick={()=>onNavigate('connectors')}>Review setup</button>}
+        </div>}
       {/* Top Stats & Navigation Strip */}
       <div className="space-y-2 border-b border-bronze bg-canvas-soft px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <MessageCircle className="w-4 h-4 shrink-0 text-brand-700" />
             <h1 className="text-base font-semibold text-ivory">WhatsApp</h1>
-            {waStatus?.connected && waStatus?.display_phone_number && (
-              <span className="rounded-full border border-success-600/40 bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700 tabular-nums">
-                {waStatus.display_phone_number}
-              </span>
+            {waStatus?.connected && !waStatus.emergency_stop && !waStatus.tenant_restricted && !waStatus.automation_paused &&
+              <span className="text-xs text-ivory-muted">Automation on · subject to chat holds</span>}
+            {waStatus && (
+              waStatus.connected ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-success-600/40 bg-success-100 px-2.5 py-0.5 text-xs font-semibold text-success-700 tabular-nums">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current status-dot-live" aria-hidden="true" />
+                  {waStatus.integration_mode === 'synthetic' ? 'Test mode · Simulated' :
+                   waStatus.integration_mode === 'personal_demo' ? 'Personal demo' : waStatus.display_phone_number ? `Connected · ${waStatus.display_phone_number}` : 'Connected'}
+                </span>
+              ) : waStatus.status === 'reconnecting' ? (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-warning-600/45 bg-warning-100 px-2.5 py-0.5 text-xs font-semibold text-warning-700"
+                >
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                  Reconnecting…
+                </span>
+              ) : onNavigate ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('connectors')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-raised px-2.5 py-0.5 text-xs font-semibold text-ivory-muted transition-colors hover:border-brand-600 hover:text-ivory"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-current opacity-60" aria-hidden="true" />
+                  Not connected
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-bronze bg-canvas-raised px-2.5 py-0.5 text-xs font-semibold text-ivory-muted">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current opacity-60" aria-hidden="true" />
+                  Not connected
+                </span>
+              )
             )}
           </div>
 
@@ -356,7 +414,7 @@ export default function WhatsAppInbox({
           >
             Inbox
           </button>
-          <button
+{advanced && <>          <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'deals'}
@@ -406,7 +464,7 @@ export default function WhatsAppInbox({
             }`}
           >
             Bulk messages
-          </button>
+          </button></>}
           <button
             type="button"
             role="tab"
@@ -492,9 +550,7 @@ export default function WhatsAppInbox({
             </span>
             <h2 className="text-lg font-bold text-ivory">Connect Your WhatsApp Number</h2>
             <p className="text-xs leading-relaxed text-ivory-muted">
-              Attach your WhatsApp Business number in Connectors so your AI agents can message
-              customers and negotiate deals directly from your own number. You can also stage deals
-              in the Deals tab right now.
+              Connect Meta Cloud API to receive customer messages. Add your verified answers and listings in Settings.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {onNavigate && (
@@ -507,14 +563,14 @@ export default function WhatsAppInbox({
                   Connect WhatsApp
                 </button>
               )}
-              <button
+{advanced && (              <button
                 type="button"
                 onClick={() => setActiveTab('deals')}
                 className="inline-flex items-center gap-2 rounded-xl border border-bronze px-4 py-2 text-xs font-semibold text-ivory hover:border-brand-500/60 transition-colors"
               >
                 <Briefcase className="w-4 h-4" />
                 Prepare Deals
-              </button>
+              </button>)}
             </div>
           </div>
         </div>
@@ -565,6 +621,9 @@ export default function WhatsAppInbox({
             messages={messages}
             executions={executions}
             templates={templates.filter(t => t.status === 'APPROVED')}
+            automationPaused={Boolean(waStatus?.automation_paused)}
+            workspaceHold={Boolean(listError || !waStatus?.connected || waStatus?.emergency_stop || waStatus?.tenant_restricted)}
+            simulated={waStatus?.integration_mode === 'synthetic'}
             allowTemplates={waStatus?.transport !== 'wa_web_bridge'}
             loading={loadingThread}
             sending={sending}

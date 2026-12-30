@@ -1,3 +1,15 @@
 env/
 .vercel
 .env*
+
+.env
+.env.*
+!.env.example
+.vercel/
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.backup
+baileys_auth/
+dev_mail/

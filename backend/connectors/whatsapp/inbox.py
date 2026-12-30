@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 import logging
+from .restrictions import contact_block
 from typing import Any, Optional
 
 from sqlalchemy import func, select, or_, desc, update
@@ -35,14 +36,24 @@ def _conv_to_dict(
     conv: WhatsAppConversation,
     customer: Optional[WhatsAppCustomer] = None,
     agent_name: Optional[str] = None,
+    holds: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Serialize a conversation for the inbox API."""
+    if holds is None and customer:
+        from sqlalchemy.orm import object_session
+        from .reviews import stopped
+        session = object_session(customer)
+        if session is not None:
+            holds = ["Opted out"] if stopped(session, customer) else []
+
     return {
         "id": conv.id,
         "workspace_id": conv.workspace_id,
         "customer_id": conv.customer_id,
         "customer_name": customer.name if customer else "",
         "customer_phone": customer.phone if customer else "",
+        "opted_out": "Opted out" in holds if holds is not None else None,
+        "unknown_delivery": bool(customer and customer.unknown_delivery_id),
         "agent_id": conv.agent_id,
         "agent_name": agent_name or ("PONDO AI Sales Agent" if not conv.agent_id else ""),
         "status": conv.status,
@@ -68,7 +79,8 @@ def _msg_to_dict(msg: WhatsAppMessage) -> dict[str, Any]:
         "to_phone": msg.to_phone,
         "message_type": msg.message_type,
         "body": msg.body,
-        "status": msg.status,
+        "status": "unknown" if (msg.extra_data or {}).get("delivery_state") == "UNKNOWN" else msg.status,
+        "delivery_state": (msg.extra_data or {}).get("delivery_state", msg.status),
         "error_code": msg.error_code,
         "error_message": msg.error_message,
         "sender_type": extra.get("sender_type") or ("customer" if msg.direction == "inbound" else "ai"),
@@ -124,14 +136,16 @@ def list_conversations(
 
     # For search, join with customer to search by name or phone
     if search_query:
+        q_clean = search_query.strip()[:100]
         query = query.join(
             WhatsAppCustomer,
-            WhatsAppConversation.customer_id == WhatsAppCustomer.id,
+            (WhatsAppConversation.customer_id == WhatsAppCustomer.id)
+            & (WhatsAppCustomer.workspace_id == workspace_id),
         ).where(
             or_(
-                WhatsAppCustomer.name.ilike(f"%{search_query}%"),
-                WhatsAppCustomer.phone.ilike(f"%{search_query}%"),
-                WhatsAppConversation.last_message_preview.ilike(f"%{search_query}%"),
+                WhatsAppCustomer.name.icontains(q_clean, autoescape=True),
+                WhatsAppCustomer.phone.icontains(q_clean, autoescape=True),
+                WhatsAppConversation.last_message_preview.icontains(q_clean, autoescape=True),
             )
         )
 
@@ -156,22 +170,31 @@ def list_conversations(
     customers_map: dict[str, WhatsAppCustomer] = {}
     if customer_ids:
         for cust in db.scalars(
-            select(WhatsAppCustomer).where(WhatsAppCustomer.id.in_(customer_ids))
+            select(WhatsAppCustomer).where(
+                WhatsAppCustomer.id.in_(customer_ids),
+                WhatsAppCustomer.workspace_id == workspace_id,
+            )
         ):
             customers_map[cust.id] = cust
 
     agent_ids = list({c.agent_id for c in conversations if c.agent_id})
     agents_map: dict[str, str] = {}
     if agent_ids:
-        for ag in db.scalars(select(Agent).where(Agent.id.in_(agent_ids))):
+        for ag in db.scalars(
+            select(Agent).where(Agent.id.in_(agent_ids), Agent.workspace_id == workspace_id)
+        ):
             agents_map[ag.id] = ag.name
 
+    from application.lead_summary import restrictions, phone_key
+    phones = {cid: phone_key(c.phone) for cid,c in customers_map.items()}
+    holds, _ = restrictions(db, workspace_id, set(phones.values()))
     return {
         "conversations": [
             _conv_to_dict(
                 c,
                 customers_map.get(c.customer_id),
                 agents_map.get(c.agent_id) if c.agent_id else None,
+                holds.get(phones.get(c.customer_id)),
             )
             for c in conversations
         ],
@@ -194,8 +217,8 @@ def get_conversation(
     if conv is None:
         return None
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
-    agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    agent = db.scalar(select(Agent).filter_by(id=conv.agent_id, workspace_id=workspace_id)) if conv.agent_id else None
     data = _conv_to_dict(conv, customer, agent.name if agent else None)
     from . import deals
     data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
@@ -231,7 +254,7 @@ def assign_conversation_agent(
     db.commit()
     db.refresh(conv)
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
     return _conv_to_dict(conv, customer, agent_name)
 
 
@@ -295,7 +318,8 @@ def get_customer(
             WhatsAppMessage.workspace_id == workspace_id,
             WhatsAppMessage.conversation_id.in_(
                 select(WhatsAppConversation.id).where(
-                    WhatsAppConversation.customer_id == customer_id
+                    WhatsAppConversation.customer_id == customer_id,
+                    WhatsAppConversation.workspace_id == workspace_id,
                 )
             ),
         )
@@ -432,7 +456,7 @@ def get_or_create_conversation(
         if connection_id and conv.connection_id != connection_id:
             conv.connection_id = connection_id
             changed = True
-        if reopen and conv.status == "closed":
+        if reopen and conv.status == "closed" and not conv.operator_message_id:
             conv.status = "active"
             conv.handler_type = "ai"
             changed = True
@@ -509,6 +533,12 @@ def handoff_to_human(
     if conv is None:
         return None
 
+    from .reviews import lock_contact
+    customer=db.scalar(select(WhatsAppCustomer).filter_by(workspace_id=workspace_id,id=conv.customer_id))
+    if customer is None:
+        return None
+    lock_contact(db,customer)
+    db.refresh(conv)
     conv.handler_type = "human"
     conv.status = "human_handling"
     conv.handled_by_user_id = user_id
@@ -516,8 +546,8 @@ def handoff_to_human(
     db.commit()
     db.refresh(conv)
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
-    agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    agent = db.scalar(select(Agent).filter_by(id=conv.agent_id, workspace_id=workspace_id)) if conv.agent_id else None
     data = _conv_to_dict(conv, customer, agent.name if agent else None)
     from . import deals
     data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
@@ -537,6 +567,16 @@ def handoff_to_ai(
     if conv is None:
         return None
 
+    from . import reviews
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    if not customer or customer.workspace_id != workspace_id:
+        return None
+    reviews.lock_contact(db, customer)
+    db.refresh(conv)
+    if block := contact_block(db, customer):
+        raise ValueError(block)
+    if conv.operator_message_id:
+        raise ValueError("Answer the customer's pending question in this chat before resuming AI.")
     conv.handler_type = "ai"
     conv.status = "active"
     conv.handled_by_user_id = None
@@ -544,8 +584,8 @@ def handoff_to_ai(
     db.commit()
     db.refresh(conv)
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
-    agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    agent = db.scalar(select(Agent).filter_by(id=conv.agent_id, workspace_id=workspace_id)) if conv.agent_id else None
     data = _conv_to_dict(conv, customer, agent.name if agent else None)
     from . import deals
     data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
@@ -571,8 +611,8 @@ def pause_ai_conversation(
     db.commit()
     db.refresh(conv)
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
-    agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    agent = db.scalar(select(Agent).filter_by(id=conv.agent_id, workspace_id=workspace_id)) if conv.agent_id else None
     data = _conv_to_dict(conv, customer, agent.name if agent else None)
     from . import deals
     data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
@@ -598,22 +638,22 @@ def close_conversation(
     db.commit()
     db.refresh(conv)
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
-    agent = db.get(Agent, conv.agent_id) if conv.agent_id else None
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    agent = db.scalar(select(Agent).filter_by(id=conv.agent_id, workspace_id=workspace_id)) if conv.agent_id else None
     data = _conv_to_dict(conv, customer, agent.name if agent else None)
     from . import deals
     data["active_deal"] = deals.get_deal_summary_for_conversation(db, workspace_id, conversation_id)
     return data
 
 
-def is_human_handled(db: Session, conversation_id: str) -> bool:
+def is_human_handled(db: Session, conversation_id: str, workspace_id: str) -> bool:
     """Check if conversation is currently handled by a human (AI should not respond)."""
     conv = db.scalar(
-        select(WhatsAppConversation).where(WhatsAppConversation.id == conversation_id)
+        select(WhatsAppConversation).filter_by(id=conversation_id, workspace_id=workspace_id)
     )
     if conv is None:
-        return False
-    return conv.handler_type == "human" or conv.status in ("human_handling", "paused", "closed")
+        return True
+    return bool(conv.operator_message_id) or conv.handler_type == "human" or conv.status in ("human_handling", "paused", "closed")
 
 
 # ---------------------------------------------------------------------------
@@ -715,13 +755,13 @@ def send_human_message(
     if conv is None:
         return None
 
-    customer = db.get(WhatsAppCustomer, conv.customer_id)
-    if customer is None:
+    customer = db.scalar(select(WhatsAppCustomer).filter_by(id=conv.customer_id, workspace_id=workspace_id))
+    if customer is None or customer.workspace_id != workspace_id:
         return None
 
     # Get connection for this conversation
-    connection = db.get(WhatsAppConnection, conv.connection_id)
-    if connection is None or connection.status != "connected":
+    connection = db.scalar(select(WhatsAppConnection).filter_by(id=conv.connection_id, workspace_id=workspace_id))
+    if connection is None or connection.workspace_id != workspace_id or connection.status != "connected":
         return None
 
     return {

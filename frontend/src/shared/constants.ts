@@ -19,18 +19,18 @@ export interface Tenant {
 }
 
 export const CURRENT_USER: CurrentUser = {
-  name: 'Piyush Sharma',
+  name: 'Demo operator',
   role: 'Admin',
-  initials: 'PS',
+  initials: 'DO',
 };
 
 export const TENANT: Tenant = {
-  name: 'Kohinoor Realtors',
+  name: 'Demo workspace',
   id: '001',
   status: 'Online',
 };
 
-/** First name used in the home greeting, e.g. "Hi Piyush," */
+/** First name used in the home greeting, for a signed-in user */
 export function getGreetingName(): string {
   return CURRENT_USER.name.split(' ')[0] ?? CURRENT_USER.name;
 }

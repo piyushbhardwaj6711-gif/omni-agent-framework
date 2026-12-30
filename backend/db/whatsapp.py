@@ -15,6 +15,8 @@ class Batch(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
     filename: Mapped[str] = mapped_column(Unicode(180))
+    goal: Mapped[Optional[str]] = mapped_column(Unicode(500))
+    reminder_hours: Mapped[Optional[int]] = mapped_column()
     headers: Mapped[list] = mapped_column(JSON)
     phone_column: Mapped[str] = mapped_column(Unicode(100))
     local_india: Mapped[bool] = mapped_column(default=False)
@@ -124,3 +126,18 @@ class FollowUp(Base):
     message_id: Mapped[Optional[str]] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     decided_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+
+
+class CampaignReminder(Base):
+    """One opt-in review opportunity per accepted opening, never a send job."""
+    __tablename__ = "wa_campaign_reminders"
+    __table_args__ = (Index("ix_campaign_reminder_due", "state", "due_at"),
+                      Index("ix_campaign_reminder_contact", "workspace_id", "customer_id", "state"))
+    batch_id: Mapped[str] = mapped_column(ForeignKey("wa_batches.id", ondelete="CASCADE"), primary_key=True)
+    row_number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    workspace_id: Mapped[str] = mapped_column(String(64))
+    customer_id: Mapped[str] = mapped_column(String(64))
+    message_id: Mapped[str] = mapped_column(String(128), unique=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    state: Mapped[str] = mapped_column(String(24), default="scheduled")
+    review_id: Mapped[Optional[str]] = mapped_column(String(64), index=True)

@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session as OrmSession
 
 from agent_builder import service
+from config.settings import settings
+from connectors.catalog import REGISTERED_ADAPTERS
 from agent_builder.catalog import (
     AUTONOMY,
     CAPABILITIES,
@@ -108,11 +110,15 @@ def get_catalog(
 ) -> CatalogResponse:
     workspace = db.get(Workspace, actor.workspace_id)
     connected = service.connected_connectors_for_workspace(db, actor.workspace_id)
+    def visible(entry: CatalogEntry) -> bool:
+        return (settings.feature_advanced_studio or not entry.requires_connector
+                or entry.requires_connector in REGISTERED_ADAPTERS)
+
     return CatalogResponse(
         industry=workspace.industry if workspace else "general",
         generated_by="runtime",
-        capabilities=[_entry_out(item, connected) for item in CAPABILITIES],
-        channels=[_entry_out(item, connected) for item in CHANNELS],
+        capabilities=[_entry_out(item, connected) for item in CAPABILITIES if visible(item)],
+        channels=[_entry_out(item, connected) for item in CHANNELS if visible(item)],
         autonomy=[_entry_out(item, connected) for item in AUTONOMY],
     )
 

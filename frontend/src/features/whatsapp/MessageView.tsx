@@ -26,6 +26,7 @@ import type {
 import { getConversationComplianceState } from './optOutHelpers';
 import { formatDealPrice } from '../../domains/real-estate/utils';
 
+import { api } from '../../services/api';
 interface MessageViewProps {
   conversation: WhatsAppConversation | null;
   report?: CustomerIntelligenceReport | null;
@@ -33,6 +34,9 @@ interface MessageViewProps {
   executions?: AgentExecutionRecord[];
   templates: WhatsAppTemplateItem[];
   allowTemplates: boolean;
+  workspaceHold: boolean;
+  automationPaused: boolean;
+  simulated: boolean;
   loading: boolean;
   sending: boolean;
   /** Returns to the conversation list on phones. */
@@ -54,6 +58,7 @@ function DeliveryIcon({ status }: { status: string }) {
   if (status === 'delivered') {
     return <CheckCheck className="w-3.5 h-3.5 text-ivory-muted" aria-label="Delivered" />;
   }
+  if (status === 'unknown') return <strong className="text-danger-700">UNKNOWN</strong>;
   if (status === 'failed') {
     return <AlertCircle className="w-3.5 h-3.5 text-danger-700" aria-label="Failed" />;
   }
@@ -67,6 +72,9 @@ export default function MessageView({
   executions,
   templates,
   allowTemplates,
+  workspaceHold,
+  automationPaused,
+  simulated,
   loading,
   sending,
   onBack,
@@ -112,7 +120,7 @@ export default function MessageView({
 
   const send = async (template: boolean) => {
     const trimmed = draft.trim();
-    if (sending || inFlight.current || !(template ? selectedTpl : trimmed)) return;
+    if (blocked || actionBusy || sending || inFlight.current || !(template ? selectedTpl : trimmed)) return;
     inFlight.current = true;
     setNotice(null);
     try {
@@ -125,7 +133,7 @@ export default function MessageView({
         await onSendMessage(trimmed);
         setDraft('');
       }
-      setNotice({ error: false, text: template ? 'Template sent.' : 'Message sent.' });
+      setNotice({ error: false, text: simulated ? 'Simulation complete. No live message sent.' : 'Accepted by WhatsApp. Delivery pending.' });
     } catch (error) {
       setNotice({ error: true, text: error instanceof Error ? error.message : 'Check your WhatsApp connection and try again.' });
     } finally {
@@ -150,6 +158,8 @@ export default function MessageView({
 
   const compliance = getConversationComplianceState(conversation, report, messages, executions);
   const isClosed = conversation.status === 'closed';
+  const blocked = workspaceHold || compliance.isOptedOut || conversation.unknown_delivery || isClosed;
+  const aiHeld = blocked || automationPaused;
   const isHuman =
     conversation.handler_type === 'human' &&
     !compliance.isOptedOut &&
@@ -188,7 +198,7 @@ export default function MessageView({
                     ? 'border-danger-600/50 bg-danger-100 text-danger-700'
                     : isClosed
                       ? 'border-bronze bg-canvas-raised text-ivory-muted'
-                      : isPaused
+                      : isPaused || aiHeld
                         ? 'border-warning-600/45 bg-warning-100 text-warning-700'
                         : isHuman
                           ? 'border-warning-600/45 bg-warning-100 text-warning-700'
@@ -202,10 +212,10 @@ export default function MessageView({
                   </>
                 ) : isClosed ? (
                   'Closed'
-                ) : isPaused ? (
+                ) : isPaused || (aiHeld && !isHuman) ? (
                   <>
                     <PauseCircle className="w-3.5 h-3.5" />
-                    AI Paused
+                    AI paused
                   </>
                 ) : isHuman ? (
                   <>
@@ -250,7 +260,7 @@ export default function MessageView({
             </button>
           )}
 
-          {!compliance.isOptedOut && (isHuman || isPaused || isClosed) && (
+          {!automationPaused && !workspaceHold && !conversation.unknown_delivery && !compliance.isOptedOut && (isHuman || isPaused || isClosed) && (
             <button
               type="button"
               disabled={actionBusy}
@@ -318,7 +328,7 @@ export default function MessageView({
           >
             <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
             <p className="min-w-0 leading-snug">
-              <strong>Customer opted out (STOP)</strong> · Server state ({compliance.rawStateLabel}) — Automated AI, scheduled tasks, and bulk campaigns are suppressed unless customer opts back in.
+              <strong>Opted out.</strong> Do not contact this customer.
             </p>
           </motion.div>
         ) : compliance.isServerPaused ? (
@@ -331,7 +341,7 @@ export default function MessageView({
             className="px-4 py-2 bg-warning-100/70 border-b border-warning-600/35 flex items-center justify-between text-xs font-medium text-warning-700"
           >
             <span className="min-w-0 break-words">
-              Thread is paused on server ({compliance.rawStateLabel}). Automated AI replies are held until reviewed.
+              Chat paused. Review before returning control to AI.
             </span>
           </motion.div>
         ) : isHuman ? (
@@ -343,8 +353,7 @@ export default function MessageView({
             className="px-4 py-2 bg-warning-100/60 border-b border-warning-600/35 flex items-center justify-between text-xs font-medium text-warning-700"
           >
             <span className="min-w-0 break-words">
-              AI automation is paused on this thread so your reply won&apos;t
-              conflict with automated messages.
+              Human handoff · Automatic replies are off in this chat.
             </span>
           </motion.div>
         ) : null}
@@ -356,7 +365,7 @@ export default function MessageView({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
             {report && (
               <span className="text-ivory-muted truncate">
-                <strong className="text-ivory capitalize">{report.interest_level.replace('_', ' ')}</strong>
+                <strong className="text-ivory capitalize">{report.interest_level?.replace('_', ' ') || 'Unknown'}</strong>
                 {' · '}
                 {report.detected_intent}
                 {report.communication_profile?.language ? ` · ${report.communication_profile.language}` : ''}
@@ -461,7 +470,7 @@ export default function MessageView({
       </div>
 
       {/* Template Quick-Drawer (suppressed when customer opted out) */}
-      {allowTemplates && showTemplates && !compliance.isOptedOut && (
+      {allowTemplates && showTemplates && !blocked && (
         <div className="px-3 sm:px-4 py-2.5 border-t border-bronze-faint bg-canvas-soft flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-ivory-muted">
             Approved Template:
@@ -512,14 +521,17 @@ export default function MessageView({
 
       {/* Human Operator Composer */}
       <footer className="p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))] border-t border-bronze-faint bg-canvas-soft/90">
+        {conversation.unknown_delivery && <p role="alert" className="mb-2 text-sm text-danger-700 font-semibold">
+          UNKNOWN delivery · Check provider history with an administrator. Do not retry.
+        </p>}
         {compliance.isOptedOut && (
           <p className="mb-1.5 rounded-lg border border-danger-500/35 bg-danger-100/60 px-2.5 py-1 text-xs font-medium text-danger-700">
-            Opt-out active ({compliance.rawStateLabel}) — AI &amp; schedules blocked. Manual opt-out confirmation only.
+            All sends blocked, including manual replies.
           </p>
         )}
         {notice && <p role={notice.error ? 'alert' : 'status'} className={`mb-2 break-words text-xs font-medium ${notice.error ? 'text-danger-700' : 'text-success-700'}`}>{notice.text}</p>}
         <div className="flex items-end gap-2">
-          {allowTemplates && !compliance.isOptedOut && <button
+          {allowTemplates && !blocked && <button
             type="button"
             disabled={sending}
             title="Send approved WhatsApp template"
@@ -534,11 +546,22 @@ export default function MessageView({
             <FileText className="w-4 h-4" />
           </button>}
 
+          {allowTemplates && !blocked && <label className="cursor-pointer rounded-xl border border-bronze px-2 py-3 text-xs font-bold">
+            PDF<input type="file" className="sr-only" accept=".pdf,application/pdf" disabled={sending || actionBusy}
+              onChange={async e=>{
+                const file=e.target.files?.[0];e.target.value='';
+                if(!file||inFlight.current||!window.confirm('Send '+file.name+' to this conversation and take over?'))return;
+                setActionBusy(true);inFlight.current=true;
+                try{await api.sendBrochure(conversation.id,file);setNotice({error:false,text:simulated?'Simulated PDF. No live send.':'PDF accepted by WhatsApp. AI paused.'})}
+                catch(err){setNotice({error:true,text:err instanceof Error?err.message:'Check WhatsApp before retrying.'})}
+                finally{inFlight.current=false;setActionBusy(false)}
+              }}/>
+          </label>}
           <textarea
             rows={1}
             aria-label="Reply to conversation"
             value={draft}
-            disabled={sending}
+            disabled={sending || blocked || actionBusy}
             maxLength={4096}
             onChange={(e) => { setDraft(e.target.value); setNotice(null); }}
             onKeyDown={(e) => {
@@ -548,8 +571,8 @@ export default function MessageView({
               }
             }}
             placeholder={
-              compliance.isOptedOut
-                ? 'Manual confirmation only'
+              blocked
+                ? 'Sending unavailable'
                 : isHuman
                   ? 'Reply as human operator…'
                   : 'Write a manual reply…'
@@ -559,7 +582,7 @@ export default function MessageView({
 
           <button
             type="button"
-            disabled={!draft.trim() || sending}
+            disabled={!draft.trim() || sending || blocked || actionBusy}
             onClick={() => void send(false)}
             aria-busy={sending}
             aria-label={sending ? 'Sending message' : 'Send message'}
